@@ -1,6 +1,6 @@
 {
   "name": "@starsharryzhu/dsh-assistant",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "A general-purpose chat agent for DeepSeek Harness built on a parent-agent + worker sub-agent architecture: the parent plans, delegates, manages worker context, model and reasoning effort, workspace, and permission approval, and reports results. Requires DeepSeek Harness Desktop >=0.2.1-rc.5 <0.3.0.",
   "keywords": [
     "dsh-plugin",
@@ -19,10 +19,6 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
-    "./bundle": {
-      "types": "./lib/bundle.d.ts",
-      "default": "./lib/bundle.js"
-    },
     "./policy": {
       "types": "./lib/policy.d.ts",
       "default": "./lib/policy.js"
@@ -31,17 +27,28 @@
       "types": "./lib/compactor.d.ts",
       "default": "./lib/compactor.js"
     },
+    "./complete-subagent": {
+      "types": "./lib/complete-subagent.d.ts",
+      "default": "./lib/complete-subagent.js"
+    },
+    "./im-robot": {
+      "types": "./lib/im-robot.d.ts",
+      "default": "./lib/im-robot.js"
+    },
     "./client": {
       "default": "./lib/client.js"
     },
     "./locale/*.json": "./locale/*.json",
+    "./complete-subagent/locale/*.json": "./locale/complete-subagent/*.json",
+    "./im-robot/locale/*.json": "./locale/im-robot/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "vendor",
     "src",
     "cordis.patch.yml",
-    "locale/*.json",
+    "locale/**/*.json",
     "README.md",
     "README-zh.md",
     "AGENTS.md",
@@ -50,13 +57,10 @@
   ],
   "scripts": {
     "link-dev": "node scripts/link-dev.mjs",
+    "vendor": "node scripts/vendor.mjs",
     "build": "node build.js",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.client.json",
     "test": "node build.js && node node_modules/vitest/vitest.mjs run"
-  },
-  "dependencies": {
-    "@starsharryzhu/complete-subagent": "0.1.1",
-    "@starsharryzhu/im-robot": "0.3.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
@@ -75,7 +79,6 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-app-boot": ">=0.2.1-rc.5 <0.3.0-0",
     "@deepseek-ai/dsh-tools": ">=0.2.1-rc.5 <0.3.0-0",
     "@deepseek-ai/schemastery": "^3.18.5"
   },

@@ -5,7 +5,9 @@
  * call. The host would draw each as a "done" row. Only such a turn is marked: a
  * person's message, a reply, a tool call, or an error keeps it in view. Thinking alone does not count as saying
  * something, and neither does a model request the host retried before the turn
- * went on; a reply is the step's Markdown body.
+ * went on; a reply is the step's Markdown body. In such a turn that did do
+ * something, such as tidying the records, what it did stays in view and only the
+ * row that says nothing but {@link SILENT_REPLY} is marked.
  * @module dsh-assisstant/client/silent-turns
  */
 
@@ -26,15 +28,20 @@ const QUIET_KINDS = new Set(['turn-trigger', 'turn-process', 'turn-tail', 'assis
 /** Where a step's reply text is drawn; its thinking is drawn elsewhere. */
 const REPLY_BODY = '[data-text-interaction-source]'
 
-/** @returns whether a row says something to the user. */
-function speaks(row: Element): boolean {
+/** @returns what a row says to the user; undefined when it is no reply row. */
+function replyOf(row: Element): string | undefined {
   const bodies = [...row.querySelectorAll(REPLY_BODY)]
   const reply = bodies.map(body => body.textContent ?? '').join('').trim()
-  // Hosts before 0.2.2 (0.2.1-rc.5) mark the answer row and draw its text without a reply body: it speaks
-  // unless all it says is the silent reply.
-  if (row.hasAttribute('data-turn-process-answer')) return (bodies.length > 0 ? reply : (row.textContent ?? '').trim()) !== SILENT_REPLY
-  if (row.getAttribute('data-chat-flow-kind') !== 'assistant-step') return false
-  return reply !== '' && reply !== SILENT_REPLY
+  // Hosts before 0.2.2 (0.2.1-rc.5) mark the answer row and draw its text without a reply body.
+  if (row.hasAttribute('data-turn-process-answer')) return bodies.length > 0 ? reply : (row.textContent ?? '').trim()
+  return row.getAttribute('data-chat-flow-kind') === 'assistant-step' ? reply : undefined
+}
+
+/** @returns whether a row says something to the user. An answer row speaks unless all it says is the silent reply. */
+function speaks(row: Element): boolean {
+  const reply = replyOf(row)
+  if (reply === undefined || reply === SILENT_REPLY) return false
+  return reply !== '' || row.hasAttribute('data-turn-process-answer')
 }
 
 /** How long to wait for a burst of changes to end, in milliseconds. */
@@ -57,7 +64,8 @@ export function markSilentTurns(root: ParentNode): void {
     // No `user` row, which is not quiet: a person's turn stays. The trigger row is not required, since the
     // oldest turn on screen may have it above the loaded page.
     const silent = kinds.every(kind => QUIET_KINDS.has(kind)) && !rows.some(speaks)
-    for (const row of rows) row.toggleAttribute(SILENT_ATTRIBUTE, silent)
+    const fromUser = kinds.includes('user')
+    for (const row of rows) row.toggleAttribute(SILENT_ATTRIBUTE, silent || (!fromUser && replyOf(row) === SILENT_REPLY))
   }
 }
 

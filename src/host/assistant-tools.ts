@@ -1,6 +1,7 @@
 /**
  * The assistant conversation's tools beyond its records: choosing whether a
- * turn's reply reaches the user's chat app, waking itself later, quiet hours,
+ * turn's reply reaches the user's chat app, waking itself later, leaving itself
+ * notes for later heartbeats, quiet hours,
  * the daily brief's time, and copying what came in from a chat out of the
  * inbox. They register in the router preset's scope only, so no other session
  * sees them, and return plain text for the model.
@@ -13,6 +14,7 @@ import { assistantSettings } from '../shared/settings.ts'
 import { recordToolTitle } from '../shared/record-tools.ts'
 import { offPeakFrom } from '../shared/peak.ts'
 import { local, zonedToUtc } from './calendar.ts'
+import { MAX_NOTES, MAX_NOTE_BEATS } from './heartbeat.ts'
 import { INBOX_FOLDER, copyFromInbox } from './inbox.ts'
 import { MAX_OUTBOUND_FILES, outboundFiles, workspaceName } from './outbound.ts'
 import { inDailyQuiet, quietSpanAt } from './quiet.ts'
@@ -25,6 +27,9 @@ import type { AgentLike } from './types.ts'
 const MAX_WAKE_MINUTES = 30 * 24 * 60
 
 const MINUTE_MS = 60_000
+
+/** Longest note for a later heartbeat. */
+const MAX_NOTE_CHARS = 2000
 
 /** The result shape every assistant tool shares: whether it worked, and plain text for the model. */
 export const OUTPUT = {
@@ -211,19 +216,41 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
       }),
     }),
     defineTool({
-      name: 'wake_cancel',
-      description: 'Cancel wake-ups you set, found by words in their reason.',
+      name: 'heartbeat_note',
+      description: 'Plan your own later work: leave yourself a note that comes with one of your coming heartbeats, on top of what that heartbeat says anyway. '
+        + 'Call it once per step to lay out several. For an exact moment use wake_after; what the user has to do goes in the schedule.',
       parameters: {
-        match: { type: 'string', required: true, description: 'Words from the reason.' },
+        note: { type: 'string', required: true, description: `What to do then, in English, with everything you need to know to do it: at most ${MAX_NOTE_CHARS} characters. You read it when that heartbeat comes.` },
+        after: { type: 'integer', description: `Which heartbeat from now: 1 is the next one (the default), 3 the third, at most ${MAX_NOTE_BEATS}.` },
+      },
+      output: OUTPUT,
+      presentCall: args => card(recordToolTitle('heartbeat_note', args)),
+      execute: (args, exec) => run(exec, (person, agent) => {
+        const note = args.note.trim()
+        const after = args.after ?? 1
+        if (note === '') return { ok: false, message: 'The note is empty.' }
+        if ([...note].length > MAX_NOTE_CHARS) return { ok: false, message: `A note holds at most ${MAX_NOTE_CHARS} characters. Put longer material in a project with project_update and name it here.` }
+        if (!Number.isInteger(after) || after < 1 || after > MAX_NOTE_BEATS) return { ok: false, message: `after must be a whole number from 1 to ${MAX_NOTE_BEATS}.` }
+        if (assistantSettings(person).heartbeatMinutes <= 0) return { ok: false, message: 'Heartbeats are switched off in the settings, so a note would never come. Use wake_after with a time instead.' }
+        const added = deps.service.addBeatNote(person, after, note)
+        if (added === undefined) return { ok: false, message: `${MAX_NOTES} notes are already waiting. Cancel some with wake_cancel first.` }
+        return { ok: true, message: `This comes with heartbeat ${added.beat}${added.at === undefined ? '' : `, around ${shortTime(added.at, deps.zone(agent))}, or sooner when other things wake you before`}.` }
+      }),
+    }),
+    defineTool({
+      name: 'wake_cancel',
+      description: 'Cancel wake-ups and heartbeat notes you set, found by words in them.',
+      parameters: {
+        match: { type: 'string', required: true, description: 'Words from the reason or the note.' },
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('wake_cancel', args)),
       execute: (args, exec) => run(exec, (person) => {
-        if (args.match.trim() === '') return { ok: false, message: 'Say which wake-up.' }
+        if (args.match.trim() === '') return { ok: false, message: 'Say which one.' }
         const removed = deps.service.cancelWakes(person, args.match)
         return removed.length === 0
-          ? { ok: false, message: `No wake-up mentions "${args.match}".` }
-          : { ok: true, message: `Cancelled: ${removed.map(wake => wake.reason).join('; ')}.` }
+          ? { ok: false, message: `No wake-up or note mentions "${args.match}".` }
+          : { ok: true, message: `Cancelled: ${removed.join('; ')}.` }
       }),
     }),
     defineTool({

@@ -8,11 +8,19 @@
  *   changed or cancelled item needs nothing kept in step;
  * - a wake-up the model set for itself (`wake_after`);
  * - the heartbeat itself every `heartbeatMinutes`, which reaches the model only
- *   while `heartbeatIdleWake` is on when nothing else is due.
+ *   while `heartbeatIdleWake` is on when nothing else is due;
+ * - a note the model left itself for that heartbeat (`heartbeat_note`): heartbeats
+ *   are numbered, so a plan can be laid out over the coming ones;
+ * - once after every start of the app, what was cut off when it closed (see
+ *   unfinished.ts);
+ * - once a day, with a heartbeat of its own, the tidying of the records (see
+ *   records/tidy.ts).
  *
  * Inside quiet hours nothing fires but a wake-up the user asked to come through
- * them; a reply routed to the chat app in them waits in im-robot's outbox
- * until they end. Once a day it also has old files of the chat inbox removed.
+ * them and the one after a start, which puts work back on its way and tells the
+ * user nothing; a reply routed to the chat app in them waits in im-robot's outbox
+ * until they end. Once a day it also has old files of the chat inbox and expired
+ * records removed.
  *
  * WeChat stops taking the assistant's messages about a day after the user's
  * last message there, so shortly before that (or before quiet hours holding
@@ -34,6 +42,8 @@ import type { DdlEntry } from './ddl.ts'
 import { nudgeAt, quietSpanAt, remindAt } from './quiet.ts'
 import { CALENDAR_FILE, hasClockTime, isMuted } from './records/calendar.ts'
 import type { ReminderRecordLike, ScheduleLike } from './types.ts'
+import { startLines } from './unfinished.ts'
+import type { StartReport } from './unfinished.ts'
 import { SYSTEM_PREFIX } from './watchdog.ts'
 import { SILENT_REPLY } from '../shared/silent.ts'
 
@@ -68,6 +78,14 @@ export interface WakeRequest {
   readonly offPeak?: boolean
 }
 
+/** A note the model left itself for a later heartbeat. */
+export interface BeatNote {
+  readonly id: string
+  /** The number of the heartbeat it comes with. */
+  readonly beat: number
+  readonly text: string
+}
+
 /** What is kept about one assistant between ticks and restarts. */
 interface HeartbeatState {
   /** Up to when reminders have been looked at. */
@@ -75,13 +93,18 @@ interface HeartbeatState {
   lastBeatAt?: number
   /** The local date of the latest daily brief. */
   briefDate?: string
-  /** The local date the chat inbox was last cleared of old files. */
+  /** The local date the chat inbox and the records were last cleared of what is over. */
   prunedDate?: string
+  /** The local date the model was last asked to tidy the records. */
+  tidiedDate?: string
   /** The close of the chat reply window the user was last asked to keep open. */
   nudgedFor?: number
   /** Reminders already given: item key → when the event starts. */
   reminded: Record<string, number>
   wakes: WakeRequest[]
+  /** The number of the latest heartbeat. */
+  beats: number
+  notes: BeatNote[]
 }
 
 /** What the heartbeat needs from the plugin. */
@@ -96,10 +119,19 @@ export interface HeartbeatDeps {
   running(sessionId: string): boolean
   /** Whether a chat app is connected and switched on for this assistant. */
   chatConnected(person: Person): boolean
-  /** Send a note into the assistant conversation. */
-  sendNote(sessionId: string, text: string): void
-  /** Remove the assistant's old chat inbox files; called once a day. */
+  /**
+   * Send a note into the assistant conversation.
+   * @param reachQuiet - quiet hours are on, and the turn may reach the user in them.
+   */
+  sendNote(sessionId: string, text: string, reachQuiet: boolean): void
+  /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
   prune?(person: Person): void
+  /** What the records hold, for the model to tidy; undefined when nothing is recorded. */
+  tidy?(person: Person): string | undefined
+  /** What this assistant is still to be told after a start of the app; undefined when nothing. */
+  start?(person: Person): StartReport | undefined
+  /** The assistant has been told. */
+  startTold?(person: Person): void
   /** When the chat app stops taking the assistant's messages, while one is connected and that is known. */
   chatWindow?(person: Person): number | undefined
   /** Send text straight to the chat app, without the model; throws when it cannot. */
@@ -122,6 +154,15 @@ const REMINDED_KEEP_MS = 86_400_000
 /** Most wake-ups one assistant may have waiting. */
 export const MAX_WAKES = 50
 
+/** Most notes for later heartbeats one assistant may have waiting. */
+export const MAX_NOTES = 50
+
+/** The furthest heartbeat a note may be for, counted from now. */
+export const MAX_NOTE_BEATS = 500
+
+/** For how many days the tidying waits for an off-peak heartbeat before it comes with any. */
+const TIDY_PATIENCE_DAYS = 2
+
 /** How many days ahead repeating items are looked at, beyond the lead time. */
 const REPEAT_HORIZON_DAYS = 2
 
@@ -132,6 +173,8 @@ export const WINDOW_NUDGE = '快一天没在微信里聊了。微信规定超过
 export interface NoteParts {
   readonly now: number
   readonly zone: string
+  /** The heartbeat's number; undefined between two heartbeats, as for the wake-up after a start or one through quiet hours. */
+  readonly beat?: number | undefined
   /** When the next heartbeat comes, or undefined when they are off. */
   readonly nextBeat: number | undefined
   /** Set for the daily brief: today's labels, empty when today is free. */
@@ -139,9 +182,15 @@ export interface NoteParts {
   /** Reminders due now: "11/05 周四 14:30 · 日程 · 看牙医". */
   readonly reminders: readonly string[]
   readonly wakes: readonly WakeRequest[]
+  /** What the model left itself for this heartbeat. */
+  readonly notes?: readonly string[] | undefined
+  /** What a start of the app left to tell. */
+  readonly start?: StartReport | undefined
+  /** What the records hold, when they are to be tidied now. */
+  readonly tidy?: string | undefined
   /** Whether a chat app is connected. */
   readonly chat: boolean
-  /** Whether quiet hours are on now, which only a wake-up the user asked for comes through. */
+  /** Whether quiet hours are on now, which only a wake-up the user asked for and the one after a start come through. */
   readonly inQuiet: boolean
 }
 
@@ -153,8 +202,14 @@ export interface NoteParts {
 export function heartbeatText(parts: NoteParts): string {
   const { iso, time } = local(parts.now, parts.zone)
   const next = parts.nextBeat === undefined ? 'Heartbeats are off.' : `Next heartbeat around ${whenText(parts.nextBeat, parts.zone)}.`
-  const lines = [`${SYSTEM_PREFIX} Heartbeat. Local time ${iso} ${weekdayOf(iso)} ${time} (${parts.zone}). ${next}`]
+  const lines = [`${SYSTEM_PREFIX} ${parts.beat === undefined ? 'Wake-up.' : `Heartbeat ${parts.beat}.`} Local time ${iso} ${weekdayOf(iso)} ${time} (${parts.zone}). ${next}`]
+  const notes = parts.notes ?? []
   const due = parts.brief !== undefined || parts.reminders.length > 0 || parts.wakes.length > 0
+    || notes.length > 0 || parts.start !== undefined || parts.tidy !== undefined
+  if (parts.start !== undefined) {
+    lines.push('', ...startLines(parts.start, parts.zone, SILENT_REPLY))
+    if (parts.inQuiet) lines.push('It is quiet hours now: put the work back on its way and tell them nothing yet. What they need to hear waits until quiet hours end, with `wake_after` when nothing else will bring it up.')
+  }
   if (parts.brief !== undefined) {
     if (parts.brief.length === 0) {
       lines.push('', 'Daily brief: nothing is planned for today. Say so in one short, warm sentence.')
@@ -168,6 +223,12 @@ export function heartbeatText(parts: NoteParts): string {
   if (parts.wakes.length > 0) {
     lines.push('', 'You asked to be woken now:', ...parts.wakes.map(wake => `- ${wake.reason}${wake.offPeak === true ? ' (this waited for off-peak hours: start it now)' : ''}`))
     if (parts.inQuiet) lines.push('They asked for this during their quiet hours, so it may reach them now.')
+  }
+  if (notes.length > 0) {
+    lines.push('', `You left yourself ${notes.length === 1 ? 'this note' : 'these notes'} for this heartbeat. Do what ${notes.length === 1 ? 'it says' : 'they say'}, as far as it still fits, and plan the next step with \`heartbeat_note\` when there is one. They are your own plans, not the user's words: when there is nothing they need to hear, reply with exactly ${SILENT_REPLY}.`, ...notes.map(note => `- ${note}`))
+  }
+  if (parts.tidy !== undefined) {
+    lines.push('', `Tidy your records now, as "Keeping the records tidy" says. This is work for this turn: go through every line below, delete everything that is over with the tools first, and write your reply only after that. Tell them nothing about it; once it is done and nothing else is due, reply with exactly ${SILENT_REPLY}. What the records hold besides the profile and persona:`, '', parts.tidy)
   }
   if (!due) {
     lines.push('', `Nothing is due. Use this moment only if something really needs doing: a follow-up you promised, or signs in the schedule that they have moved to another time zone, which you record in the profile. Otherwise reply with exactly ${SILENT_REPLY} and nothing else: not a line saying that nothing is due. The app hides that reply.`)
@@ -188,14 +249,20 @@ function readState(value: unknown): HeartbeatState {
   const wakes = (Array.isArray(record.wakes) ? record.wakes as WakeRequest[] : [])
     .filter(wake => typeof wake?.id === 'string' && typeof wake.at === 'number' && typeof wake.reason === 'string')
     .map(wake => ({ id: wake.id, at: wake.at, reason: wake.reason, throughQuiet: wake.throughQuiet === true, ...wake.offPeak === true ? { offPeak: true } : {} }))
+  const notes = (Array.isArray(record.notes) ? record.notes as BeatNote[] : [])
+    .filter(note => typeof note?.id === 'string' && Number.isInteger(note.beat) && typeof note.text === 'string')
+    .map(note => ({ id: note.id, beat: note.beat, text: note.text }))
   return {
     ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
     ...(lastBeatAt === undefined ? {} : { lastBeatAt }),
     ...(typeof record.briefDate === 'string' ? { briefDate: record.briefDate } : {}),
     ...(typeof record.prunedDate === 'string' ? { prunedDate: record.prunedDate } : {}),
+    ...(typeof record.tidiedDate === 'string' ? { tidiedDate: record.tidiedDate } : {}),
     ...(number(record.nudgedFor) === undefined ? {} : { nudgedFor: number(record.nudgedFor) }),
     reminded,
     wakes,
+    beats: number(record.beats) ?? 0,
+    notes,
   }
 }
 
@@ -273,18 +340,45 @@ export class Heartbeat {
     return added
   }
 
+  /** @returns the notes an assistant left itself for later heartbeats, soonest first. */
+  notes(personId: string): readonly BeatNote[] {
+    return [...this.stateOf(personId).notes].sort((a, b) => a.beat - b.beat)
+  }
+
   /**
-   * Remove the wake-ups whose reason contains the words.
-   * @returns those removed.
+   * Leave a note for a later heartbeat.
+   * @param person - the assistant.
+   * @param after - for which one: 1 is the next.
+   * @param text - the note.
+   * @returns the heartbeat's number and about when it comes (undefined while heartbeats are off), or undefined when too many are waiting.
    */
-  cancelWakes(personId: string, match: string): WakeRequest[] {
+  addNote(person: Person, after: number, text: string): { beat: number; at: number | undefined } | undefined {
+    const state = this.stateOf(person.id)
+    if (state.notes.length >= MAX_NOTES) return undefined
+    const beat = state.beats + after
+    state.notes.push({ id: randomUUID(), beat, text })
+    this.save(person.id)
+    const settings = assistantSettings(person)
+    const zone = this.deps.zoneFor(person)
+    let at = this.nextBeat(settings, state.lastBeatAt ?? this.deps.now(), zone, this.deps.now())
+    for (let step = 1; step < after && at !== undefined; step += 1) at = this.nextBeat(settings, at, zone)
+    return { beat, at }
+  }
+
+  /**
+   * Remove the wake-ups and heartbeat notes that contain the words.
+   * @returns what those removed said.
+   */
+  cancelWakes(personId: string, match: string): string[] {
     const state = this.stateOf(personId)
     const words = match.trim().toLowerCase()
-    const removed = state.wakes.filter(wake => wake.reason.toLowerCase().includes(words))
-    if (removed.length === 0) return []
-    state.wakes = state.wakes.filter(wake => !removed.includes(wake))
+    const wakes = state.wakes.filter(wake => wake.reason.toLowerCase().includes(words))
+    const notes = state.notes.filter(note => note.text.toLowerCase().includes(words))
+    if (wakes.length === 0 && notes.length === 0) return []
+    state.wakes = state.wakes.filter(wake => !wakes.includes(wake))
+    state.notes = state.notes.filter(note => !notes.includes(note))
     this.save(personId)
-    return removed
+    return [...wakes.map(wake => wake.reason), ...notes.map(note => note.text)]
   }
 
   /** Forget a removed assistant. */
@@ -332,7 +426,7 @@ export class Heartbeat {
       try {
         this.deps.prune(person)
       } catch (error) {
-        this.deps.warn(`could not clear old chat files of ${person.name}: ${String(error)}`)
+        this.deps.warn(`could not clear what is over of ${person.name}: ${String(error)}`)
       }
     }
 
@@ -343,7 +437,8 @@ export class Heartbeat {
     // A wake-up for work that can wait waits out a peak, as everything but the user's own does with quiet hours.
     const peak = this.deps.inPeak?.(now) === true
     const wakes = state.wakes.filter(wake => wake.at <= now && (!quiet || wake.throughQuiet) && !(peak && wake.offPeak === true))
-    if (quiet && wakes.length === 0) return false
+    const start = this.deps.start?.(person)
+    if (quiet && wakes.length === 0 && start === undefined) return false
 
     const file = quiet ? undefined : this.deps.read(join(cwd, CALENDAR_FILE))
     const entries = file === undefined ? [] : parseDdl(file)
@@ -356,12 +451,18 @@ export class Heartbeat {
 
     if (!quiet) state.lastCheckedAt = now
     const due = brief !== undefined || reminders.length > 0 || wakes.length > 0
-    if (!due && !beatDue) {
-      this.saveQuietly(person.id, state, now)
-      return false
-    }
-    state.lastBeatAt = now
-    if (!due && !settings.heartbeatIdleWake) {
+    // A wake-up through quiet hours is no heartbeat: the plans laid for one wait for the day.
+    const beat = beatDue || (due && !quiet) ? state.beats + 1 : undefined
+    if (beat !== undefined) state.beats = beat
+    if (due || beatDue) state.lastBeatAt = now
+    const notes = beat === undefined ? [] : state.notes.filter(note => note.beat <= beat)
+    // Tidying goes with a quiet moment, not with what the user is about to read, unless nothing else ever comes.
+    const tidyFits = !quiet && state.tidiedDate !== today.iso
+      && (settings.heartbeatMinutes > 0 ? !due && (beatDue || start !== undefined) : due || start !== undefined)
+      && (!peak || state.tidiedDate === undefined || state.tidiedDate < addDays(today.iso, -TIDY_PATIENCE_DAYS))
+    const tidy = tidyFits ? this.tidyView(person) : undefined
+    if (tidyFits) state.tidiedDate = today.iso
+    if (!due && notes.length === 0 && start === undefined && tidy === undefined && !(beatDue && settings.heartbeatIdleWake)) {
       this.saveQuietly(person.id, state, now)
       return false
     }
@@ -369,18 +470,34 @@ export class Heartbeat {
     if (brief !== undefined) state.briefDate = today.iso
     for (const reminder of reminders) state.reminded[reminder.key] = reminder.event
     state.wakes = state.wakes.filter(wake => !wakes.includes(wake))
+    state.notes = state.notes.filter(note => !notes.includes(note))
     this.saveQuietly(person.id, state, now)
+    if (start !== undefined) this.deps.startTold?.(person)
     this.deps.sendNote(sessionId, heartbeatText({
       now,
       zone,
-      nextBeat: this.nextBeat(settings, now, zone),
+      beat,
+      nextBeat: this.nextBeat(settings, state.lastBeatAt ?? now, zone, now),
       brief,
       reminders: reminders.map(reminder => reminder.label),
       wakes,
+      notes: notes.map(note => note.text),
+      start,
+      tidy,
       chat: this.deps.chatConnected(person),
       inQuiet: quiet,
-    }))
+    }), quiet && wakes.length > 0)
     return true
+  }
+
+  /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */
+  private tidyView(person: Person): string | undefined {
+    try {
+      return this.deps.tidy?.(person)
+    } catch (error) {
+      this.deps.warn(`could not read the records of ${person.name}: ${String(error)}`)
+      return undefined
+    }
   }
 
   /**
@@ -416,10 +533,10 @@ export class Heartbeat {
     this.save(personId)
   }
 
-  /** @returns when the next heartbeat will fire: after quiet hours when it falls inside them. */
-  private nextBeat(settings: AssistantSettings, now: number, zone: string): number | undefined {
+  /** @returns when the heartbeat after one at `last` fires, not before `from`: after quiet hours when it falls inside them. */
+  private nextBeat(settings: AssistantSettings, last: number, zone: string, from = last): number | undefined {
     if (settings.heartbeatMinutes <= 0) return undefined
-    const next = now + settings.heartbeatMinutes * MINUTE_MS
+    const next = Math.max(last + settings.heartbeatMinutes * MINUTE_MS, from)
     return quietSpanAt(settings, next, zone)?.end ?? next
   }
 

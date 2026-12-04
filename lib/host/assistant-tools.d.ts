@@ -1,6 +1,7 @@
 /**
  * The assistant conversation's tools beyond its records: choosing whether a
- * turn's reply reaches the user's chat app, waking itself later, quiet hours,
+ * turn's reply reaches the user's chat app, waking itself later, leaving itself
+ * notes for later heartbeats, quiet hours,
  * the daily brief's time, and copying what came in from a chat out of the
  * inbox. They register in the router preset's scope only, so no other session
  * sees them, and return plain text for the model.

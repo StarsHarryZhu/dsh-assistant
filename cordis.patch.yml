@@ -1,56 +1,36 @@
 # @starsharryzhu/dsh-assistant bundle patch layer (package.json#dsh.bundle.patch).
 #
-# Four rows:
+# Five rows:
 # 1. The settings row, top level because the settings page edits only
 #    top-level rows. It holds every setting and the assistant list, hides both
 #    presets from the preset lists, polls the balance, links WeChat bindings,
 #    runs each assistant's heartbeat (reminders, the daily brief, wake-ups, quiet
 #    hours) in place of the host's automation tasks, and runs the watchdog.
-# 2. The sub-plugin group (as dsh-mnemon's group row): each child is an npm
-#    package pinned in package.json#dependencies, limited to this plugin's
-#    presets by its own `presets` setting, and switched off when the user also
-#    installed the same plugin standalone (the Loader evaluates each child's
-#    `disabled` at every mount decision). A profile that writes its composed
-#    tree back into its root file may store that expression as a fixed `true`;
-#    the group plugin drops such a literal, which this patch never sets.
-#    complete-subagent offers workers only the models the settings row sets
-#    through its service (`ownModel: false`), never the conversation's own.
-#    im-robot answers WeChat on its own only for turns a WeChat message started
-#    (`autoPush: false`): everything else reaches WeChat through the router's
-#    `im_route`, so nothing goes twice; a reply that is only the silent marker
-#    never goes at all (`silentReply`).
-# 3. The router preset: the user's own conversation. A strict router
+# 2. and 3. The two sub-plugins, complete-subagent (delegation) and im-robot
+#    (WeChat), so the Plugins page lists them and can switch each off. Their
+#    modules are this package's own entries over the copies in `vendor/`, never
+#    the packages of the same name: installing, switching off, or removing
+#    either plugin in the profile changes nothing here, and an installed one
+#    never serves the assistant, not even while the own one is off.
+# 4. The router preset: the user's own conversation. A strict router
 #    (as dsh-superagent-prototype's main Session): it reads, talks, records
 #    simple information with the policy's record tools over fixed files, and
 #    hands the rest to a worker with `delegate`; it has no general file writes,
 #    no shell, no web, no official subagent tool, and no automation tasks.
-# 4. The worker preset every `delegate` child runs on: the standard preset's
+# 5. The worker preset every `delegate` child runs on: the standard preset's
 #    working tools, with a shell whose foreground command moves to a
 #    background job after 5 seconds so a message from the router is taken at
-#    the next step.
+#    the next step, and the host's subagent controls (messaging, interrupting,
+#    waiting) for a worker with helpers. The helpers run on this preset too.
 # Neither preset mounts the host's time context, which knows only the browser's
 # and the device's zones: the policy gives the time in the user's own zone.
 - insert:
     - id: dsh-assisstant
       name: '@starsharryzhu/dsh-assistant'
-    - id: dsh-assisstant-subplugins
-      name: '@starsharryzhu/dsh-assistant/bundle'
-      group: true
-      config:
-        - id: dsh-assisstant-complete-subagent
-          name: '@starsharryzhu/complete-subagent'
-          config:
-            presets: [dsh-assisstant, dsh-assisstant-worker]
-            childPreset: dsh-assisstant-worker
-            ownModel: false
-          disabled: !!js "[...loader.entries()].some(e => e.options.id === 'complete-subagent' && !e.options.disabled)"
-        - id: dsh-assisstant-im-robot
-          name: '@starsharryzhu/im-robot'
-          config:
-            presets: [dsh-assisstant]
-            autoPush: false
-            silentReply: '[silent]'
-          disabled: !!js "[...loader.entries()].some(e => e.options.id === 'im-robot' && !e.options.disabled)"
+    - id: dsh-assisstant-subagents
+      name: '@starsharryzhu/dsh-assistant/complete-subagent'
+    - id: dsh-assisstant-wechat
+      name: '@starsharryzhu/dsh-assistant/im-robot'
     - id: preset-dsh-assisstant
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -125,6 +105,32 @@
             name: '@deepseek-ai/dsh-tool-jobs'
             config:
               waitTimeoutMs: 5000
+          # Skills, none filtered (the user's choice, 2026-12-01): the plugins' own (some
+          # plugins open their tools only after their skill is loaded), the user's local
+          # skill folders, and the host's built-in ones the standard preset has. The host
+          # package is not resolvable from this package, so the built-in folder is found
+          # next to the loader that evaluates this expression; nothing is added when it
+          # cannot be found.
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs: !!js |-
+                (() => {
+                  const { dirname, join } = process.getBuiltinModule('node:path')
+                  const { createRequire } = process.getBuiltinModule('node:module')
+                  const { fileURLToPath } = process.getBuiltinModule('node:url')
+                  const hit = /\(([^()]+?cordis-plugin-loader[\\/]lib[\\/]index\.[cm]?js)/.exec(new Error().stack ?? '')?.[1]
+                  const loader = hit?.startsWith('file:') ? fileURLToPath(hit) : hit
+                  for (const from of [loader, typeof baseUrl === 'string' ? baseUrl : undefined]) {
+                    if (from === undefined) continue
+                    try {
+                      return [join(dirname(createRequire(from).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')]
+                    } catch {}
+                  }
+                  return []
+                })()
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
           - id: compaction
             name: cordis:group
             group: true
@@ -146,6 +152,8 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:

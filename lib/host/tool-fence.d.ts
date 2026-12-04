@@ -1,15 +1,17 @@
 /**
- * Keep other plugins' global tools out of the assistant agents.
+ * Keep the global tools the assistant must not have out of its agents.
  *
  * The policy plugin is mounted once for the preset, and a restriction in its
- * scope applies to every agent composed from the preset. It must be a deny
- * list: tools registered by the preset's own rows are inherited by an agent
- * scope, so an allow list would mask them too (seen in the 2026-11-01 probe,
- * where `allow: []` left the agent with no tools at all). The deny list is
- * every global tool except the allowlist, recomputed whenever the tool
- * registry changes. The list comes from `schemas()`, which every supported host
- * has (`definitions()` only since 0.2.2-alpha.2); `run_code` can be in it, and
- * `restrict` refuses to name it.
+ * scope applies to every agent composed from the preset. It is a deny list of
+ * the global tools that match the role's block list (exact names, or prefixes
+ * written with a trailing `*`); every other global tool, from any plugin, gets
+ * through, so a newly installed plugin works in the assistant at once (the
+ * user's choice, 2026-11-30, replacing an allow list). The list is recomputed
+ * whenever the tool registry changes, since plugins register tools late. It
+ * comes from `schemas()`, which every supported host has (`definitions()` only
+ * since 0.2.2-alpha.2); `restrict` refuses to name `run_code`, so it is never
+ * denied. Tools registered by the preset's own rows are not global and never
+ * reach the list.
  * @module dsh-assisstant/host/tool-fence
  */
 import type { ToolsLike } from './types.ts';
@@ -23,9 +25,15 @@ export interface ToolFence {
     dispose(): void;
 }
 /**
+ * Whether a tool name matches a block list.
+ * @param blocked - exact names, or prefixes ending in `*`.
+ * @returns the matcher.
+ */
+export declare function blockMatcher(blocked: readonly string[]): (name: string) => boolean;
+/**
  * Create the fence and apply it once.
  * @param tools - the preset-scoped tools service.
- * @param allowed - global tools the assistant agents keep.
+ * @param blocked - gives the global tools the assistant agents must not get now: exact names, or prefixes ending in `*`.
  * @returns the fence.
  */
-export declare function createToolFence(tools: ToolsLike, allowed: readonly string[]): ToolFence;
+export declare function createToolFence(tools: ToolsLike, blocked: () => readonly string[]): ToolFence;

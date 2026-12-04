@@ -44,8 +44,8 @@ export interface RecordToolDeps {
   settings(): SharedSettings
 }
 
-/** Tools only the assistant conversation has: what it knows about them, and how it talks. */
-export const ROUTER_ONLY_TOOLS: readonly string[] = ['profile_set', 'persona_set']
+/** Tools only the assistant conversation has: deleting a whole record, what it knows about them, and how it talks. */
+export const ROUTER_ONLY_TOOLS: readonly string[] = ['record_delete', 'profile_set', 'persona_set']
 
 /** Every tool's result. */
 interface Outcome {
@@ -123,7 +123,7 @@ export function reminderSentence(entry: DdlEntry, target: Pick<RecordTarget, 'zo
 
 /**
  * Build the tools a role has.
- * @param role - `router` has all nine; `worker` has all but the profile and persona.
+ * @param role - `router` has them all; `worker` has all but {@link ROUTER_ONLY_TOOLS}.
  * @param deps - the target, settings, and reminder service.
  * @returns tool definitions to register in the preset's scope.
  */
@@ -248,17 +248,12 @@ export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): un
         check: { type: 'array', items: { type: 'string' }, description: 'Items that are done.' },
         uncheck: { type: 'array', items: { type: 'string' }, description: 'Items ticked by mistake.' },
         remove: { type: 'array', items: { type: 'string' }, description: 'Items to take off the list.' },
-        delete_list: { type: 'boolean', description: 'true deletes the whole list, when they no longer want it.' },
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('list_update', args)),
       execute: (args, exec) => run(exec, (target, now) => {
         if (args.list.trim() === '') return { ok: false, message: 'A list needs a name.' }
         const path = namedFile(LISTS_FOLDER, args.list)
-        if (args.delete_list === true) {
-          target.store.remove(path)
-          return { ok: true, message: `List "${args.list}" deleted.` }
-        }
         const { text, missing } = editList(target.store.read(path), args.list.trim(), args, local(now, target.zone).iso)
         target.store.write(path, text)
         const { open } = readList(text)
@@ -314,14 +309,16 @@ export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): un
     }),
     defineTool({
       name: 'project_update',
-      description: 'Quick edits of a long-running matter\'s file: its goal and status, its to-dos, a dated note, all in English. Created when new. Planning and long documents go to a worker.',
+      description: 'Quick edits of a long-running matter\'s file: its goal and status, its to-dos, a dated note, all in English; what no longer holds goes with the remove fields. Created when new. Planning and long documents go to a worker.',
       parameters: {
         project: { type: 'string', required: true, description: 'The project\'s short name.' },
         goal: { type: 'string', description: 'The new goal.' },
         status: { type: 'string', description: 'The new status.' },
         add_todo: { type: 'array', items: { type: 'string' }, description: 'To-dos to add.' },
         check_todo: { type: 'array', items: { type: 'string' }, description: 'To-dos that are done.' },
+        remove_todo: { type: 'array', items: { type: 'string' }, description: 'To-dos, done or not, to take out for good.' },
         note: { type: 'string', description: 'A note to add under today\'s date.' },
+        remove_note: { type: 'array', items: { type: 'string' }, description: 'Notes to take out for good, each by its words or its date.' },
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('project_update', args)),
@@ -333,10 +330,12 @@ export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): un
           status: args.status,
           addTodo: args.add_todo,
           checkTodo: args.check_todo,
+          removeTodo: args.remove_todo,
           note: args.note,
+          removeNote: args.remove_note,
         }, local(now, target.zone).iso)
         target.store.write(path, text)
-        return { ok: true, message: sentences(`Project "${args.project}" updated.`, missing.length === 0 ? '' : `To-dos not found: ${missing.join(', ')}.`) }
+        return { ok: true, message: sentences(`Project "${args.project}" updated.`, missing.length === 0 ? '' : `Not found: ${missing.join(', ')}.`) }
       }),
     }),
     defineTool({
@@ -365,6 +364,26 @@ export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): un
 
   return [
     ...shared,
+    defineTool({
+      name: 'record_delete',
+      description: 'Delete a whole list, log, or project record for good: when the user no longer wants it, or when it is over and you are tidying. A project\'s documents folder stays. Other things go with their own tools: schedule items with calendar_update remove, a memo with an empty memo_set.',
+      parameters: {
+        kind: { type: 'string', required: true, enum: ['list', 'log', 'project'], description: 'What it is.' },
+        name: { type: 'string', required: true, description: 'Its exact name.' },
+      },
+      output: OUTPUT,
+      presentCall: args => card(recordToolTitle('record_delete', args)),
+      execute: (args, exec) => run(exec, (target) => {
+        const folder = { list: LISTS_FOLDER, log: LOGS_FOLDER, project: PROJECTS_FOLDER }[args.kind as 'list' | 'log' | 'project']
+        const path = namedFile(folder, args.name)
+        if (args.name.trim() === '' || target.store.read(path) === undefined) {
+          const names = target.store.names(folder)
+          return { ok: false, message: `No ${args.kind} is named "${args.name}".${names.length === 0 ? '' : ` There are: ${names.join(', ')}.`}` }
+        }
+        target.store.remove(path)
+        return { ok: true, message: `The ${args.kind} "${args.name.trim()}" is deleted.` }
+      }),
+    }),
     defineTool({
       name: 'profile_set',
       description: 'Record a lasting fact about the user that you should always know. It shows in every turn, so keep it short; do not announce it.',

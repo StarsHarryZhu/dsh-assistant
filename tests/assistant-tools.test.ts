@@ -221,10 +221,37 @@ describe('wake_after with off_peak', () => {
   })
 })
 
+describe('heartbeat_note', () => {
+  it('leaves a note for the next heartbeat or a later one, and says which and about when', async () => {
+    const { service, call } = setup()
+    const added: unknown[] = []
+    service.addBeatNote = (person, after, text) => {
+      added.push([person.id, after, text])
+      return { beat: 40 + after, at: NOW + after * 3_600_000 }
+    }
+    expect(await call('heartbeat_note', { note: ' Look whether the parcel arrived. ' })).toEqual({ ok: true, message: 'This comes with heartbeat 41, around 11/05 15:00, or sooner when other things wake you before.' })
+    expect((await call('heartbeat_note', { note: 'Draft part two.', after: 3 })).message).toContain('heartbeat 43, around 11/05 17:00')
+    expect(added).toEqual([['mom', 1, 'Look whether the parcel arrived.'], ['mom', 3, 'Draft part two.']])
+  })
+
+  it('refuses what could never come or is malformed, and says when too many wait', async () => {
+    const { service, call } = setup()
+    service.addBeatNote = () => ({ beat: 1, at: undefined })
+    expect((await call('heartbeat_note', { note: '  ' })).ok).toBe(false)
+    expect((await call('heartbeat_note', { note: 'x', after: 0 })).ok).toBe(false)
+    expect((await call('heartbeat_note', { note: 'x', after: 501 })).ok).toBe(false)
+    expect((await call('heartbeat_note', { note: 'x'.repeat(2001) })).ok).toBe(false)
+    service.addBeatNote = () => undefined
+    expect((await call('heartbeat_note', { note: 'x' })).message).toContain('50 notes are already waiting')
+    const off = setup({ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's', settings: { heartbeatMinutes: 0 } })
+    expect((await off.call('heartbeat_note', { note: 'x' })).message).toContain('Use wake_after with a time instead')
+  })
+})
+
 describe('wake_cancel', () => {
   it('cancels by words, and says when none match', async () => {
     const { service, call } = setup()
-    service.cancelWakes = (_person, match) => (match === '快递' ? [{ id: 'w', at: 1, reason: '查快递', throughQuiet: false }] : [])
+    service.cancelWakes = (_person, match) => (match === '快递' ? ['查快递'] : [])
     expect((await call('wake_cancel', { match: '快递' })).message).toContain('查快递')
     expect((await call('wake_cancel', { match: '别的' })).ok).toBe(false)
     expect((await call('wake_cancel', { match: ' ' })).ok).toBe(false)

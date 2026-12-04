@@ -6,14 +6,34 @@ describe('the watchdog', () => {
     let now = 0
     const cancelled: string[] = []
     const notes: { to: string; text: string }[] = []
+    const leadNotes: { to: string; text: string }[] = []
     const dog = new Watchdog({
       now: () => now,
       stallMs: () => 10 * 60_000,
       cancel: (id) => { cancelled.push(id) },
       notify: (to, text) => { notes.push({ to, text }) },
+      notifyLead: (to, text) => { leadNotes.push({ to, text }) },
     })
-    return { dog, cancelled, notes, advance: (ms: number) => { now += ms } }
+    return { dog, cancelled, notes, leadNotes, advance: (ms: number) => { now += ms } }
   }
+
+  it('reports a quiet helper to the worker leading its task, and counts a helper\'s activity as its lead\'s', () => {
+    const { dog, notes, leadNotes, advance } = setup()
+    dog.observe('w1', 'worker', 'r1', 'turn/start')
+    dog.observe('h1', 'worker', 'r1', 'turn/start', 'w1')
+    dog.observe('h2', 'worker', 'r1', 'turn/start', 'w1')
+    // The lead waits for its helpers and records nothing of its own meanwhile.
+    for (let minute = 0; minute < 15; minute++) {
+      advance(60_000)
+      dog.observe('h2', 'worker', 'r1', 'tool/call', 'w1')
+    }
+    expect(dog.tick()).toEqual(['h1'])
+    expect(notes).toEqual([])
+    expect(leadNotes).toHaveLength(1)
+    expect(leadNotes[0]?.to).toBe('w1')
+    expect(leadNotes[0]?.text).toMatch(/^\[assistant-system\] Watchdog: your helper h1 has made no progress for 10 minutes/u)
+    expect(leadNotes[0]?.text).toContain('interrupt_agent')
+  })
 
   it('stops an assistant conversation stalled mid-turn once and tells it', () => {
     const { dog, cancelled, notes, advance } = setup()
@@ -73,6 +93,7 @@ describe('the watchdog', () => {
       stallMs: router => (router === 'patient' ? 120 : 10) * 60_000,
       cancel: (id) => { cancelled.push(id) },
       notify: () => undefined,
+      notifyLead: () => undefined,
     })
     dog.observe('patient', 'router', 'patient', 'turn/start')
     dog.observe('quick', 'router', 'quick', 'turn/start')

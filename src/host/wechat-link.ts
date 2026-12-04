@@ -1,8 +1,8 @@
 /**
- * The bridge between the page's WeChat requests and the im-robot service.
+ * The bridge between the page's WeChat requests and the assistant's own im-robot.
  *
  * The page writes a request into the settings row (`wechatRequest`, a new
- * nonce each time); this class runs it against `imRobot` and reports every
+ * nonce each time); this class runs it against the robot and reports every
  * state back through `writeState`, which the page reads to draw the QR code
  * and the binding status. A person's binding id is their person id.
  * @module dsh-assisstant/host/wechat-link
@@ -14,7 +14,7 @@ import type { ImBindingStatus, ImLoginState, ImRobotLike } from './types.ts'
 
 /** What the link needs from the plugin. */
 export interface WechatLinkDeps {
-  /** The im-robot service, or undefined while the sub-plugin is off. */
+  /** The assistant's own im-robot, or undefined while the host services it needs are not up. */
   robot(): ImRobotLike | undefined
   /** The current assistant list. */
   people(): readonly Person[]
@@ -31,12 +31,20 @@ export interface WechatLinkDeps {
 
 /** Plain-language reasons shown on the page. */
 export const REASONS = {
-  noRobot: '微信组件没有加载，请在插件页确认 im-robot 已启用。',
+  noRobot: '微信组件没有运行。应用刚打开的话，请等几秒再试；如果关掉了，请到左侧「插件」里的「助理」，打开「IM 机器人」。',
   noSession: '这个助理的对话还没建好，请稍等几秒再绑定。',
   unknown: '绑定没有成功，请再试一次。',
-  outdated: '微信组件版本太旧，不支持这个操作，请更新 im-robot。',
   failed: '操作没有成功，请再试一次。',
 } as const
+
+/** The longest error the page repeats. */
+const ERROR_CHARS = 200
+
+/** @returns a plain-language reason followed by the error itself, so that a failure never hides what went wrong. */
+export function reasonWith(reason: string, error: unknown): string {
+  const words = (error instanceof Error ? error.message : String(error)).trim()
+  return words === '' ? reason : `${reason}原因：${words.length > ERROR_CHARS ? `${words.slice(0, ERROR_CHARS)}…` : words}`
+}
 
 /** @returns the connection fields of an im-robot status, for merging into a stored bound state. */
 function connection(status: ImBindingStatus): Partial<WechatState> {
@@ -100,13 +108,25 @@ export class WechatLink {
   }
 
   /**
-   * Mirror an `im-robot/status` event into a bound person's stored state;
+   * Mirror a status report into a bound person's stored state;
    * other states (a login in progress, unbound) are left alone.
    */
   syncStatus(personId: string, status: ImBindingStatus): Promise<void> {
     const current = this.deps.readState(personId)
     if (current?.status !== 'bound' || !status.bound) return Promise.resolve()
     return this.merge(personId, connection(status))
+  }
+
+  /** The robot has just come up: a notice about an operation it could not run before no longer holds. */
+  ready(personId: string): Promise<void> {
+    return this.deps.readState(personId)?.notice === undefined ? Promise.resolve() : this.merge(personId, { notice: undefined })
+  }
+
+  /** The robot is not running: a bound account is not connected, and the page says why. */
+  stopped(personId: string): Promise<void> {
+    const current = this.deps.readState(personId)
+    if (current?.notice === REASONS.noRobot && current.connected === false) return Promise.resolve()
+    return this.merge(personId, { connected: false, notice: REASONS.noRobot })
   }
 
   /** Merge fields into a bound person's state, keeping what the page already shows. */
@@ -119,47 +139,41 @@ export class WechatLink {
   }
 
   /**
-   * Run one of im-robot's newer per-binding operations and merge its result.
+   * Run one per-binding operation and merge its result.
    * @param personId - the binding.
-   * @param run - the operation, or undefined when im-robot does not offer it.
    * @param label - for the warning when it throws.
+   * @param run - the operation.
    */
-  private async operate(personId: string, run: ((robot: ImRobotLike) => Promise<Partial<WechatState>>) | undefined, label: string): Promise<void> {
+  private async operate(personId: string, label: string, run: (robot: ImRobotLike) => Promise<Partial<WechatState>>): Promise<void> {
     const robot = this.deps.robot()
-    if (robot === undefined || run === undefined) {
-      await this.merge(personId, { notice: robot === undefined ? REASONS.noRobot : REASONS.outdated })
+    if (robot === undefined) {
+      await this.merge(personId, { notice: REASONS.noRobot })
       return
     }
     try {
       await this.merge(personId, { ...await run(robot), notice: undefined })
     } catch (error) {
       this.deps.warn(`WeChat ${label} for ${personId} failed: ${String(error)}`)
-      await this.merge(personId, { notice: REASONS.failed })
+      await this.merge(personId, { notice: reasonWith(REASONS.failed, error) })
     }
   }
 
   /** Restart a binding's connection now. */
   private reconnect(personId: string): Promise<void> {
-    const reconnect = this.deps.robot()?.reconnect
-    return this.operate(personId, reconnect === undefined ? undefined : async robot => connection(await (robot.reconnect as NonNullable<ImRobotLike['reconnect']>)(personId)), 'reconnect')
+    return this.operate(personId, 'reconnect', async robot => connection(await robot.reconnect(personId)))
   }
 
   /** Check a binding's connection and store the outcome. */
   private diagnose(personId: string): Promise<void> {
-    const diagnose = this.deps.robot()?.diagnose
-    return this.operate(personId, diagnose === undefined ? undefined : async (robot) => {
-      const result = await (robot.diagnose as NonNullable<ImRobotLike['diagnose']>)(personId)
+    return this.operate(personId, 'diagnosis', async (robot) => {
+      const result = await robot.diagnose(personId)
       return { diagnosis: { ok: result.ok, checks: result.checks.map(check => ({ ...check })), at: this.now() } }
-    }, 'diagnosis')
+    })
   }
 
   /** Change a binding's send mode or command handling. */
   private setOptions(personId: string, options: WechatOptions): Promise<void> {
-    const setBindingOptions = this.deps.robot()?.setBindingOptions
-    return this.operate(personId, setBindingOptions === undefined ? undefined : async (robot) => {
-      await (robot.setBindingOptions as NonNullable<ImRobotLike['setBindingOptions']>)(personId, options)
-      return { ...connection(await robot.status(personId)), ...options }
-    }, 'option change')
+    return this.operate(personId, 'option change', async robot => ({ ...connection(robot.setBindingOptions(personId, options)), ...options }))
   }
 
   /** Abort a running login for one person. */
@@ -198,7 +212,7 @@ export class WechatLink {
     } catch (error) {
       if (controller.signal.aborted) return
       this.deps.warn(`WeChat binding for ${personId} failed: ${String(error)}`)
-      await this.deps.writeState(personId, { status: 'failed', reason: REASONS.unknown, updatedAt: this.now() })
+      await this.deps.writeState(personId, { status: 'failed', reason: reasonWith(REASONS.unknown, error), updatedAt: this.now() })
     } finally {
       if (this.logins.get(personId) === controller) this.logins.delete(personId)
     }

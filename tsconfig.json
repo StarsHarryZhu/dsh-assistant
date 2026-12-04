@@ -17,5 +17,5 @@
     "moduleDetection": "force",
     "noEmit": true
   },
-  "include": ["src/index.ts", "src/bundle.ts", "src/policy.ts", "src/compactor.ts", "src/host", "src/shared"]
+  "include": ["src/index.ts", "src/policy.ts", "src/complete-subagent.ts", "src/im-robot.ts", "src/compactor.ts", "src/host", "src/shared"]
 }

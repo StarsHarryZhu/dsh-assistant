@@ -10,8 +10,8 @@
 # The npm CLI exchanges GitHub's OIDC token for a short-lived publish token, and
 # `--provenance` records which commit and workflow built the tarball.
 #
-# The two sub-plugins are separate npm packages outside this repository, so this
-# workflow publishes only the package at the repository root.
+# The two sub-plugins are part of this package (`vendor/`, committed), so nothing
+# else has to be published first.
 
 name: Publish to npm
 

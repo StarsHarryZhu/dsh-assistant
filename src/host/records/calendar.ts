@@ -179,6 +179,18 @@ function prune(lines: readonly string[], now: number): string[] {
   })
 }
 
+/**
+ * Remove what is over from the file: past dated items, and undated items done over a week ago.
+ * @param text - the file.
+ * @param now - the current instant.
+ * @returns the new text, or undefined when nothing is over.
+ */
+export function pruneCalendar(text: string, now: number): string | undefined {
+  const lines = linesOf(text)
+  const kept = prune(lines, now)
+  return kept.length === lines.length ? undefined : joinLines(kept)
+}
+
 /** Put the entry in its section, adding the section where an older file lacks it. */
 function place(lines: string[], entry: DdlEntry, doneAt?: number): void {
   if (entry.repeat !== undefined) {
@@ -274,12 +286,16 @@ export function updateItem(text: string | undefined, edit: CalendarEdit, now: nu
   if (invalid !== undefined) return { ok: false, message: invalid }
   if (edit.on !== undefined && !validDate(edit.on)) return { ok: false, message: `The date "${edit.on}" is wrong; write it as YYYY-MM-DD.` }
   const lines = linesOf(text ?? TEMPLATE)
-  const wanted = edit.action === 'reopen'
-  const all = lines.flatMap((line, index) => {
+  const every = lines.flatMap((line, index) => {
     const entry = parseDdl(line)[0]
-    return entry === undefined || entry.done !== wanted ? [] : [{ index, entry }]
+    return entry === undefined ? [] : [{ index, entry }]
   })
-  const found = matching(all, edit.match, item => item.entry.title).filter(item => edit.on === undefined || fallsOn(item.entry, edit.on, zone))
+  const among = (done: boolean) => every.filter(item => item.entry.done === done)
+  const named = (items: typeof every) => matching(items, edit.match, item => item.entry.title).filter(item => edit.on === undefined || fallsOn(item.entry, edit.on, zone))
+  const all = among(edit.action === 'reopen')
+  let found = named(all)
+  // What is done can be removed too, before its time comes; an open item of that name goes first.
+  if (found.length === 0 && edit.action === 'remove') found = named(among(true))
   if (found.length === 0) {
     const open = all.slice(0, MAX_CANDIDATES).map(item => `- ${describeEntry(item.entry, zone)}`)
     return { ok: false, message: [`Nothing matches "${edit.match}".`, ...(open.length === 0 ? ['The schedule has nothing to change.'] : ['What is there:', ...open])].join('\n') }

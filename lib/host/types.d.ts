@@ -2,11 +2,12 @@
  * Structural mirrors of the host services this plugin reads.
  *
  * At runtime the host half imports only `@deepseek-ai/cordis`,
- * `@deepseek-ai/schemastery`, `@deepseek-ai/dsh-tools`, Node built-ins, and
- * (lazily, in the sub-plugin group) `@deepseek-ai/dsh-app-boot`. These types
- * mirror only the fields it uses; each names its source.
+ * `@deepseek-ai/schemastery`, `@deepseek-ai/dsh-tools`, Node built-ins, and this
+ * package's own `vendor/`. These types mirror only the fields it uses; each names
+ * its source.
  * @module dsh-assisstant/host/types
  */
+import type { ImRobotService } from '../../vendor/im-robot/types.js';
 /** `SessionHeader` of `@deepseek-ai/dsh-session`. */
 export interface SessionHeaderLike {
     readonly id: string;
@@ -29,6 +30,8 @@ export interface AgentLike {
     readonly status?: string;
     /** Queue one message as a turn of its own, and wake the agent. */
     followup(message: unknown): unknown;
+    /** Queue one message for the running turn's next step. */
+    steer?(message: unknown): unknown;
 }
 /** `ctx.agents` (`AgentRegistry`). */
 export interface AgentsLike {
@@ -137,6 +140,8 @@ export interface ToolsLike {
     schemas(): readonly {
         readonly name: string;
     }[];
+    /** The tool of that name as the scope (an agent) sees it. */
+    get?(name: string, scope?: object): unknown;
 }
 /** `AssembleContext` fields the prompt providers read. */
 export interface AssemblyLike {
@@ -204,90 +209,10 @@ export interface TokenMeterLike {
 export interface CompactionLike {
     compactNow(agent: AgentLike, signal: AbortSignal): Promise<unknown>;
 }
-/** One login state of the im-robot service. */
-export type ImLoginState = {
-    readonly status: 'qr';
-    readonly qr: string;
-    readonly expiresAt: number;
-} | {
-    readonly status: 'scanned';
-} | {
-    readonly status: 'bound';
-    readonly user: string;
-} | {
-    readonly status: 'expired' | 'failed';
-    readonly reason: string;
-};
-/** One binding's status as im-robot reports it. */
-export interface ImBindingStatus {
-    readonly bound: boolean;
-    readonly user?: string;
-    readonly sessionId?: string;
-    readonly connected?: boolean;
-    readonly lastError?: string;
-    readonly sendMode?: 'queue' | 'steer';
-    readonly commands?: boolean;
-    /** When WeChat stops taking messages the account has not answered: a day after its latest one. Since im-robot 0.2.2. */
-    readonly windowClosesAt?: number;
-}
-/** One im-robot connection diagnosis. */
-export interface ImDiagnosis {
-    readonly ok: boolean;
-    readonly checks: readonly {
-        readonly label: string;
-        readonly ok: boolean;
-        readonly detail?: string;
-    }[];
-}
-/**
- * `ctx.imRobot`, the service of the im-robot sub-plugin. The per-binding
- * options, reconnect, and diagnose are newer than the rest; the link reports
- * an outdated sub-plugin when they are missing.
- */
-export interface ImRobotLike {
-    login(bindingId: string, channel: 'wechat', signal?: AbortSignal): AsyncIterable<ImLoginState>;
-    bind(bindingId: string, target: {
-        sessionId: string;
-    }): Promise<void>;
-    unbind(bindingId: string): Promise<void>;
-    status(bindingId: string): ImBindingStatus | Promise<ImBindingStatus>;
-    setBindingOptions?(bindingId: string, options: {
-        sendMode?: 'queue' | 'steer';
-        commands?: boolean;
-        enabled?: boolean;
-        replyMaxChars?: number;
-        mediaDir?: string;
-    }): unknown;
-    /**
-     * Send text, then `files` (absolute paths), to the account through its
-     * outbox, not before `notBefore`; throws when the binding cannot send or a
-     * file cannot go. Since im-robot 0.2.0; `notBefore` since 0.2.1; `files` since 0.3.0.
-     */
-    send?(bindingId: string, text: string, options?: {
-        notBefore?: number;
-        files?: readonly string[];
-    }): void;
-    /**
-     * Route the bound session's running turn: its final text, then `files`
-     * (absolute paths, only with `chat: true`), to the chat (not before
-     * `notBefore`) or kept off it; false when no turn is running; throws when the
-     * binding cannot send or a file cannot go. Since im-robot 0.2.1; `files` since 0.3.0.
-     */
-    route?(bindingId: string, route: {
-        chat: boolean;
-        notBefore?: number;
-        files?: readonly string[];
-    }): boolean;
-    reconnect?(bindingId: string): Promise<ImBindingStatus>;
-    diagnose?(bindingId: string): Promise<ImDiagnosis>;
-}
-/** `ctx.completeSubagent`: the models a `delegate` child may run. */
-export interface CompleteSubagentLike {
-    setChildModels(models: readonly {
-        readonly provider: string;
-        readonly model: string;
-    }[]): void;
-}
+/** What the assistant's own im-robot (`own-wechat.ts`) reports and takes; its types come from the vendored copy. */
+export type { BindingStatus as ImBindingStatus, LoginState as ImLoginState } from '../../vendor/im-robot/types.js';
+/** The calls this package makes to its own im-robot. */
+export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose'>;
 /** A stored automation task (`ScheduleRecord` of `@deepseek-ai/dsh-schedule`); 0.2.2 adds its target. */
 export interface ReminderRecordLike {
     readonly id: string;

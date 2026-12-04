@@ -27,4 +27,5 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - Removed (2026-11-16, user request): the mailbox shapes, the mail check interval, the hidden `mail` switch, and the mail tools' titles.
 - Removed (2026-11-17): the unused `INTERNAL_FIELDS`.
 - Open: nothing.
+- Removed (2026-12-03): each assistant's planner settings; the readers drop those an older version stored.
 - Goal later: nothing planned.

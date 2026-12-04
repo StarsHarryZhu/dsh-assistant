@@ -7,13 +7,17 @@
  * - hides the `dsh-assisstant` preset from every preset list;
  * - creates each new user's conversation (a session on the hidden
  *   preset in their folder) and writes it back into the assistant list;
- * - tells complete-subagent which models workers may run;
+ * - runs the assistant's own copies of complete-subagent and im-robot for as long
+ *   as their rows are on, tells the first which models workers may run, and keeps
+ *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
- * - runs the page's WeChat requests against the im-robot sub-plugin and
- *   stores each binding state for the page to draw;
+ * - runs the page's WeChat requests against its im-robot and stores each binding
+ *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
- *   versions left in the host.
+ *   versions left in the host;
+ * - writes down which turns are running, and tells each assistant at the next start
+ *   of the app what was cut off.
  * @module dsh-assisstant
  */
 
@@ -34,18 +38,20 @@ import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
 import { PROFILE_FILE, readProfileZone } from './host/records/profile.ts'
+import { RecordStore } from './host/records/store.ts'
+import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { presetOf } from './host/compat.ts'
-import { SettingsWriter, guarded, outsideTransactions, sendHostNote } from './host/service.ts'
+import { OwnSubagents, adoptWorkers, claimOwnPresets } from './host/own-subagents.ts'
+import { adoptAccounts, startWechat } from './host/own-wechat.ts'
+import { SettingsWriter, guarded, noteAgent, outsideTransactions, sendHostNote } from './host/service.ts'
 import { TitlePin } from './host/title.ts'
 import type { AssistantService, SharedSettings, InputChannel } from './host/service.ts'
 import type {
   AgentLike,
   AgentPresetsLike,
   AgentsLike,
-  CompleteSubagentLike,
   CredentialsLike,
   DeepseekAccountLike,
-  ImBindingStatus,
   ImRobotLike,
   ScheduleLike,
   SessionControllerLike,
@@ -55,6 +61,8 @@ import type {
   SettingsLike,
 } from './host/types.ts'
 import { WechatLink } from './host/wechat-link.ts'
+import { WorkLedger, launchId } from './host/unfinished.ts'
+import type { TurnEnd } from './host/unfinished.ts'
 import { Watchdog } from './host/watchdog.ts'
 
 export type { AssistantService, SharedSettings, InputChannel } from './host/service.ts'
@@ -107,6 +115,9 @@ export const Config: z<Config> = z.object({
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
 }) as unknown as z<Config>
 
+/** How long WeChat's row may be gone before the page says so; starting the app takes less. */
+const ROBOT_ABSENT_MS = 15_000
+
 /** The services this plugin reads, beyond what cordis types. */
 interface HostContext {
   get(name: 'agents'): AgentsLike
@@ -115,8 +126,8 @@ interface HostContext {
   get(name: 'settings'): SettingsLike | undefined
   get(name: 'credentials'): CredentialsLike | undefined
   get(name: 'deepseekAccount'): DeepseekAccountLike | undefined
+  /** An installed im-robot's service, which is never the assistant's own. */
   get(name: 'imRobot'): ImRobotLike | undefined
-  get(name: 'completeSubagent'): CompleteSubagentLike | undefined
   get(name: 'schedule'): ScheduleLike | undefined
   get(name: 'sessionProjections'): SessionProjectionsLike | undefined
   get(name: 'sessionTitle'): SessionTitleLike | undefined
@@ -192,6 +203,18 @@ export function apply(ctx: Context, config: Config): void {
   const writer = new SettingsWriter(() => host.get('settings'), PLUGIN_ID, warn, run => outsideTransactions(host.get('hmr'))(run))
 
   let people = storedPeople()
+  // ---- the assistant's own copies of its two sub-plugins ----
+  const subagents = new OwnSubagents(join(dataDirectory(), 'subagents'))
+  ctx.effect(claimOwnPresets)
+  /** The assistant's own im-robot, while its row is on. */
+  let robot: ImRobotLike | undefined
+  background('taking over what earlier versions stored', () => {
+    const shared = (plugin: string): string => join(dataDirectory(), '..', plugin)
+    const accounts = adoptAccounts(shared('im-robot'), join(dataDirectory(), 'wechat'), people.map(person => person.id))
+    const workers = adoptWorkers(shared('complete-subagent'), join(dataDirectory(), 'subagents'), new Set(people.flatMap(person => person.sessionId ?? [])))
+    if (accounts + workers > 0) ctx.logger.info(`took over ${accounts} WeChat account(s) and ${workers} worker binding(s) from the installed plugins' folders`)
+  })
+
   let balance: BalanceState = { status: 'unknown', checkedAt: 0 }
   const inputs = new Map<string, InputChannel>()
   /** Sessions whose running turn holds a message from the user. */
@@ -210,7 +233,7 @@ export function apply(ctx: Context, config: Config): void {
   const chatConnected = (person: Person): boolean =>
     assistantSettings(person).wechatEnabled
     && wechatStates()[person.id]?.status === 'bound'
-    && typeof host.get('imRobot')?.route === 'function'
+    && robot !== undefined
 
   const refreshBalance = async (): Promise<BalanceState> => {
     balance = await queryBalance({
@@ -231,8 +254,7 @@ export function apply(ctx: Context, config: Config): void {
     zoneFor: session => zoneOfFolder(session === undefined ? undefined : service.personForSession(session.id)?.cwd ?? session.header.cwd),
     chatConnected,
     routeChat: (person, sessionId, send, files = []) => {
-      const robot = host.get('imRobot')
-      if (!chatConnected(person) || robot?.route === undefined) return { status: 'unavailable' }
+      if (!chatConnected(person) || robot === undefined) return { status: 'unavailable' }
       if (!send) return robot.route(person.id, { chat: false }) ? { status: 'kept' } : { status: 'no-turn' }
       const quiet = quietSpanAt(assistantSettings(person), Date.now(), zoneOfFolder(person.cwd))
       const held = quiet !== undefined && !userTurns.has(sessionId) && !quietPasses.has(sessionId)
@@ -248,7 +270,13 @@ export function apply(ctx: Context, config: Config): void {
     },
     wakes: person => heartbeat.wakes(person.id),
     addWake: (person, wake) => heartbeat.addWake(person.id, wake),
+    beatNotes: person => heartbeat.notes(person.id),
+    addBeatNote: (person, after, text) => heartbeat.addNote(person, after, text),
     cancelWakes: (person, match) => heartbeat.cancelWakes(person.id, match),
+    runSubagents: (row) => { subagents.start(row) },
+    runWechat: (row) => { runWechat(row) },
+    delegating: () => subagents.running,
+    mountDelegation: (preset, changed) => { subagents.mount(preset, changed) },
     updateSettings: (personId, patch) => writer.write(() => {
       let changed = false
       const merged = storedPeople().map((person) => {
@@ -276,11 +304,9 @@ export function apply(ctx: Context, config: Config): void {
   const presetOfSession = (session: SessionLike): string | undefined =>
     presetOf({ agentPresets: host.get('agentPresets'), sessionProjections: host.get('sessionProjections') }, session)
 
-  // ---- the models ----
-  const pushWorkerModels = (): void => {
-    host.get('completeSubagent')?.setChildModels(settings().workerModels)
-  }
-  ctx.inject(['completeSubagent'], () => { pushWorkerModels() })
+  // ---- delegation ----
+  const pushWorkerModels = (): void => { subagents.setChildModels(settings().workerModels) }
+  pushWorkerModels()
 
   // ---- the conversation's title: its assistant's name ----
   const titles = new TitlePin({
@@ -334,14 +360,14 @@ export function apply(ctx: Context, config: Config): void {
     return { wechatState: states }
   })
   const link = new WechatLink({
-    robot: () => host.get('imRobot'),
+    robot: () => robot,
     people: () => people,
     writeState,
     readState: personId => wechatStates()[personId],
     warn,
     bound: (personId, sessionId) => {
       const person = people.find(entry => entry.id === personId)
-      if (person !== undefined) background('WeChat options', () => host.get('imRobot')?.setBindingOptions?.(person.id, robotOptions(person)))
+      if (person !== undefined) background('WeChat options', () => robot?.setBindingOptions(person.id, robotOptions(person)))
       quietPasses.add(sessionId)
       note(sessionId, introductionText())
     },
@@ -359,16 +385,46 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** Give each bound account its assistant's options; an account not logged in has none to change. */
   const pushRobotOptions = (): void => {
-    const robot = host.get('imRobot')
     const states = wechatStates()
     for (const person of people) {
       if (states[person.id]?.status !== 'bound') continue
-      background('WeChat options', () => robot?.setBindingOptions?.(person.id, robotOptions(person)))
+      background('WeChat options', () => robot?.setBindingOptions(person.id, robotOptions(person)))
     }
   }
-  ctx.inject(['imRobot'], () => { pushRobotOptions() })
-  host.on('im-robot/inbound', guarded(warn, 'WeChat input', (sessionId: string) => { service.markInput(sessionId, 'wechat') }) as never)
-  host.on('im-robot/status', guarded(warn, 'WeChat status', (bindingId: string, status: ImBindingStatus) => link.syncStatus(bindingId, status)) as never)
+  /** Say on the page that WeChat is off once its row has been gone for a while; a row that only restarts is back before that. */
+  let absent: ReturnType<typeof setTimeout> | undefined
+  const watchRobot = (): void => {
+    clearTimeout(absent)
+    absent = setTimeout(() => {
+      if (robot !== undefined) return
+      for (const person of people) background('WeChat state', () => link.stopped(person.id))
+    }, ROBOT_ABSENT_MS)
+    absent.unref?.()
+  }
+  watchRobot()
+  ctx.effect(() => () => clearTimeout(absent))
+  const runWechat = (row: Context): void => {
+    const own = startWechat(row, {
+      directory: join(dataDirectory(), 'wechat'),
+      status: (bindingId, status) => { background('WeChat status', () => link.syncStatus(bindingId, status)) },
+      inbound: guarded(warn, 'WeChat input', (sessionId: string) => { service.markInput(sessionId, 'wechat') }),
+    })
+    robot = own
+    row.effect(() => () => {
+      if (robot !== own) return
+      robot = undefined
+      watchRobot()
+    })
+    pushRobotOptions()
+    for (const person of people) background('WeChat state', () => link.ready(person.id))
+  }
+  // An installed im-robot that already runs one of the assistant's accounts, from before they were kept apart, lets go of it.
+  ctx.inject(['imRobot'], () => {
+    background('an installed im-robot', () => {
+      const other = host.get('imRobot')
+      for (const person of people) if (other?.status(person.id).bound === true) other.setBindingOptions(person.id, { enabled: false })
+    })
+  })
 
   // A QR code or a scan in progress cannot survive a restart.
   background('QR code expiry', () => writer.write(() => {
@@ -399,13 +455,63 @@ export function apply(ctx: Context, config: Config): void {
       }
     },
     notify: note,
+    notifyLead: (leadSessionId, text) => {
+      const agent = host.get('agents').get(leadSessionId)
+      if (agent === undefined) note(leadSessionId, text)
+      else noteAgent(agent, text)
+    },
   })
-  host.on('session/event', guarded(warn, 'session event', (session: SessionLike, event: { type: string }) => {
+  /** @returns whether any live agent was started by this session (a worker, or a worker's helper). */
+  const hasWorkers = (sessionId: string): boolean => {
+    for (const agent of host.get('agents').list()) {
+      if (agent.session.header.parentSession === sessionId) return true
+    }
+    return false
+  }
+  const runningNow = (sessionId: string): boolean => host.get('agents').get(sessionId)?.status === 'running'
+  // ---- what is running, for the next start of the app ----
+  const ledger = new WorkLedger({ now: Date.now, running: runningNow, warn, directory: join(dataDirectory(), 'work'), launch: launchId() })
+  for (const person of people) if (person.sessionId !== undefined) ledger.open(person.sessionId)
+  ctx.effect(() => () => ledger.dispose())
+  /** Follow the turns of an assistant conversation, its workers, and their helpers. */
+  const follow = (session: SessionLike, router: string, event: { type: string; data?: unknown }): void => {
+    if (service.personForSession(router) === undefined) return
+    if (event.type === 'turn/start') ledger.started(session.id, router, session.header.parentSession)
+    else if (event.type === 'turn/end') ledger.ended(session.id, router, event.data as TurnEnd | undefined)
+    else if (event.type === 'subagent/catalog') {
+      const { childId, label } = (event.data ?? {}) as { childId?: unknown; label?: unknown }
+      if (typeof childId === 'string' && typeof label === 'string') ledger.nameTask(childId, label)
+    }
+  }
+  /** Each worker's parent session, as its events name it: a helper's is the worker that started it. */
+  const parents = new Map<string, string>()
+  /** @returns the assistant conversation a worker works for, through any worker between them. */
+  const rootOf = (sessionId: string): string => {
+    let current = sessionId
+    for (let hop = 0; hop < 4; hop++) {
+      if (service.personForSession(current) !== undefined) return current
+      const parent = parents.get(current)
+      if (parent === undefined) return current
+      current = parent
+    }
+    return current
+  }
+  host.on('session/event', guarded(warn, 'session event', (session: SessionLike, event: { type: string; data?: unknown }) => {
     const preset = presetOfSession(session)
-    if (preset === PRESET_ID) watchdog.observe(session.id, 'router', session.id, event.type)
-    else if (preset === WORKER_PRESET_ID) {
+    if (preset === PRESET_ID) {
+      watchdog.observe(session.id, 'router', session.id, event.type)
+      follow(session, session.id, event)
+    } else if (preset === WORKER_PRESET_ID) {
       const parent = session.header.parentSession
-      watchdog.observe(session.id, 'worker', parent === undefined ? session.id : watchdog.routerOf(parent), event.type)
+      if (parent === undefined) watchdog.observe(session.id, 'worker', session.id, event.type)
+      else {
+        parents.set(session.id, parent)
+        const router = rootOf(parent)
+        watchdog.observe(session.id, 'worker', router, event.type, parent === router ? undefined : parent)
+        follow(session, router, event)
+      }
+      // Only a running worker needs its parent; one keeps it while its helpers may still be running.
+      if (event.type === 'turn/end' && !hasWorkers(session.id)) parents.delete(session.id)
     }
     if (preset === PRESET_ID && event.type === 'session/title' && session.header.parentSession === undefined) {
       titles.observe(session, (event as { data?: { title?: string; source?: { kind?: string } } }).data)
@@ -426,28 +532,28 @@ export function apply(ctx: Context, config: Config): void {
     people: () => people,
     zoneFor: person => zoneOfFolder(person.cwd),
     read: readText,
-    running: sessionId => host.get('agents').get(sessionId)?.status === 'running',
+    running: runningNow,
     chatConnected,
-    sendNote: (sessionId, text) => {
-      const person = service.personForSession(sessionId)
+    sendNote: (sessionId, text, reachQuiet) => {
       // A wake-up that came through quiet hours may reach the user in them, once.
-      if (person !== undefined && quietSpanAt(assistantSettings(person), Date.now(), zoneOfFolder(person.cwd)) !== undefined) quietPasses.add(sessionId)
+      if (reachQuiet) quietPasses.add(sessionId)
       note(sessionId, text)
     },
+    start: person => (person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)),
+    startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },
+    tidy: person => (person.cwd === undefined ? undefined : tidyView(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
     prune: (person) => {
       if (person.cwd === undefined) return
+      pruneRecords(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())
       const removed = pruneOldFiles(wechatFolder(person.cwd), assistantSettings(person).wechatMediaDays, Date.now())
       if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${assistantSettings(person).wechatMediaDays} days`)
     },
     chatWindow: (person) => {
       if (!chatConnected(person)) return undefined
-      const status = host.get('imRobot')?.status(person.id)
-      // An im-robot that answers asynchronously is older than the window it would report.
-      return status instanceof Promise ? undefined : status?.windowClosesAt
+      return robot?.status(person.id).windowClosesAt
     },
     sendChat: (person, text) => {
-      const robot = host.get('imRobot')
-      if (robot?.send === undefined) throw new Error('im-robot cannot send')
+      if (robot === undefined) throw new Error('WeChat is not running')
       robot.send(person.id, text)
     },
     inPeak: (at) => {
@@ -459,6 +565,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   const minute = setInterval(guarded(warn, 'minute timer', () => {
     watchdog.tick()
+    ledger.alive()
     heartbeat.tick()
   }), 60_000)
   minute.unref?.()
@@ -497,7 +604,10 @@ export function apply(ctx: Context, config: Config): void {
     for (const person of removedPeople(people, next)) {
       background('WeChat unbinding', () => link.forget(person.id))
       heartbeat.forget(person.id)
-      if (person.sessionId !== undefined) watchdog.forget(person.sessionId)
+      if (person.sessionId !== undefined) {
+        watchdog.forget(person.sessionId)
+        ledger.forget(person.sessionId)
+      }
     }
     const moved = next.filter(person => assistantSettings(person).sandboxMode !== assistantSettings(people.find(entry => entry.id === person.id)).sandboxMode)
     people = next

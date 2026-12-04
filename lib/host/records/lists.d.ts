@@ -28,3 +28,10 @@ export declare function editList(text: string | undefined, name: string, edit: L
     text: string;
     missing: string[];
 };
+/**
+ * Remove the items ticked off over a week ago.
+ * @param text - the file.
+ * @param today - the local date, "YYYY-MM-DD".
+ * @returns the new text, or undefined when there are none.
+ */
+export declare function pruneList(text: string, today: string): string | undefined;

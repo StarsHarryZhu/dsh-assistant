@@ -1,0 +1,110 @@
+/**
+ * Keeping the records free of what is over (the user's rule, 2026-12-03). What a
+ * date decides, the host deletes by itself once a day: schedule items whose time
+ * has passed, and what was ticked off or done over a week ago. Whether the rest
+ * still matters takes judgment, so once a day the model is shown what there is,
+ * what names only dates that have passed first, and deletes what has expired.
+ * @module dsh-assisstant/host/records/tidy
+ */
+
+import { addDays, local } from '../calendar.ts'
+import { describeEntry, parseDdl } from '../ddl.ts'
+import { CALENDAR_FILE, pruneCalendar } from './calendar.ts'
+import { LISTS_FOLDER, pruneList, readList } from './lists.ts'
+import { LOGS_FOLDER, readLog } from './logs.ts'
+import { MEMO_FILE, readMemos } from './memos.ts'
+import { PROJECTS_FOLDER, readProject } from './projects.ts'
+import type { RecordStore } from './store.ts'
+import { namedFile } from './store.ts'
+
+/** Longest view; the rest is a `recall` away. */
+const MAX_CHARS = 5000
+
+/** How many open items of one list the view names. */
+const MAX_LIST_ITEMS = 8
+
+/**
+ * Delete what its date says is over.
+ * @param store - the user's records.
+ * @param zone - the user's IANA zone.
+ * @param now - the current instant.
+ */
+export function pruneRecords(store: RecordStore, zone: string, now: number): void {
+  const schedule = pruneCalendar(store.read(CALENDAR_FILE) ?? '', now)
+  if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
+  for (const name of store.names(LISTS_FOLDER)) {
+    const path = namedFile(LISTS_FOLDER, name)
+    const list = pruneList(store.read(path) ?? '', local(now, zone).iso)
+    if (list !== undefined) store.write(path, list)
+  }
+}
+
+/** A date in free text: 2026-12-03, 2026/12/3, 12/3, 12月3日; "11/25–28" ends on the 28th. */
+const DATE = /(?<![\d/.:-])(?:(\d{4})(?:[/年]|-(?=\d{1,2}-)))?(\d{1,2})(?:[/月]|(?<=\d{4}-\d{1,2})-)(\d{1,2})日?(?:\s*[–—~～-]\s*(\d{1,2})日?(?![\d/:月年-]))?(?![\d/])/gu
+
+/** A date without a year this long before the day it was written down means the year after. */
+const YEAR_AHEAD_DAYS = 180
+
+/**
+ * @param text - free text.
+ * @param written - the day it was written, "YYYY-MM-DD".
+ * @param today - the local date.
+ * @returns whether it names dates and all of them have passed.
+ */
+export function datesPassed(text: string, written: string, today: string): boolean {
+  const dates = [...text.matchAll(DATE)].flatMap(([, year, month, day, end]) => {
+    const on = (y: string): string => `${y}-${(month as string).padStart(2, '0')}-${(end ?? day as string).padStart(2, '0')}`
+    if (Number(month) < 1 || Number(month) > 12 || Number(end ?? day) < 1 || Number(end ?? day) > 31) return []
+    const date = on(year ?? written.slice(0, 4))
+    return [year === undefined && date < addDays(written, -YEAR_AHEAD_DAYS) ? on(String(Number(written.slice(0, 4)) + 1)) : date]
+  })
+  return dates.length > 0 && dates.every(date => date < today)
+}
+
+/**
+ * What the records hold that only judgment can call over.
+ * @param store - the user's records.
+ * @param zone - the user's IANA zone.
+ * @param now - the current instant.
+ * @returns plain text for the model, or undefined when nothing is recorded.
+ */
+export function tidyView(store: RecordStore, zone: string, now: number): string | undefined {
+  const today = local(now, zone).iso
+  const passed: string[] = []
+  const files = (folder: string): { name: string; text: string; changed: string; written: string }[] => store.names(folder).map((name) => {
+    const path = namedFile(folder, name)
+    const at = store.mtime(path)
+    const written = local(at ?? now, zone).iso
+    return { name, text: store.read(path) ?? '', written, changed: at === undefined ? '' : `, last changed ${written}` }
+  })
+  const sections: [string, string[]][] = [
+    ['Schedule items without a date of their own', parseDdl(store.read(CALENDAR_FILE) ?? '')
+      .filter(entry => !entry.done && entry.start === undefined)
+      .map(entry => describeEntry(entry, zone))],
+    ['Lists', files(LISTS_FOLDER).map(({ name, text, changed, written }) => {
+      const { open } = readList(text)
+      if (open.length === 0) return `${name}: nothing open, so it is over${changed}`
+      if (datesPassed([name, ...open].join('\n'), written, today)) passed.push(`the list ${name}`)
+      const more = open.length - MAX_LIST_ITEMS
+      return `${name}: ${open.slice(0, MAX_LIST_ITEMS).join(', ')}${more > 0 ? `, and ${more} more` : ''}${changed}`
+    })],
+    ['Memos', readMemos(store.read(MEMO_FILE) ?? '').map((memo) => {
+      if (datesPassed(`${memo.key}\n${memo.value}`, memo.date, today)) passed.push(`the memo ${memo.key}`)
+      return `${memo.key}: ${memo.value} (recorded ${memo.date})`
+    })],
+    ['Projects', files(PROJECTS_FOLDER).map(({ name, text, changed, written }) => {
+      const { goal, status, open } = readProject(text)
+      if (open === 0 && datesPassed([name, goal, status].join('\n'), written, today)) passed.push(`the project ${name}`)
+      return `${name}: goal ${goal || 'not set'}; status ${status || 'not set'}; ${open} open to-dos${changed}`
+    })],
+    ['Logs', files(LOGS_FOLDER).map(({ name, text }) => {
+      const entries = readLog(text)
+      return entries.length === 0 ? `${name}: empty, so it is over` : `${name}: ${entries.length} entries, ${entries[0]?.at.slice(0, 10)} to ${entries.at(-1)?.at.slice(0, 10)}`
+    })],
+  ]
+  const blocks = sections.flatMap(([heading, lines]) => (lines.length === 0 ? [] : [`${heading}:\n${lines.map(line => `- ${line}`).join('\n')}`]))
+  if (blocks.length === 0) return undefined
+  if (passed.length > 0) blocks.unshift(`Every date these name has passed, so each is over unless part of it still holds:\n${passed.map(line => `- ${line}`).join('\n')}`)
+  const text = blocks.join('\n\n')
+  return text.length <= MAX_CHARS ? text : `${text.slice(0, MAX_CHARS)}\n… (cut here; look up the rest with recall)`
+}

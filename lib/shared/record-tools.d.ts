@@ -15,8 +15,10 @@ declare const TITLES: {
     readonly recall: readonly ["查记录", undefined];
     readonly profile_set: readonly ["记下你的信息", undefined];
     readonly persona_set: readonly ["调整说话方式", undefined];
+    readonly record_delete: readonly ["删除记录", "name"];
     readonly im_route: readonly ["回复也发到微信", undefined];
     readonly wake_after: readonly ["稍后再看", "reason"];
+    readonly heartbeat_note: readonly ["安排后面要做的事", "note"];
     readonly wake_cancel: readonly ["取消稍后再看", "match"];
     readonly quiet_set: readonly ["改勿扰时间", undefined];
     readonly brief_set: readonly ["改早上提示时间", "time"];

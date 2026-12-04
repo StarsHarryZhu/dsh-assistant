@@ -2,11 +2,12 @@
  * The record tools end to end over real files: what each writes, how it reports,
  * and what it refuses.
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RecordStore } from '../src/host/records/store.ts'
+import { datesPassed, pruneRecords, tidyView } from '../src/host/records/tidy.ts'
 import { ROUTER_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import type { SharedSettings } from '../src/host/service.ts'
@@ -248,13 +249,6 @@ describe('list_update', () => {
     expect(file('lists/买菜.md')).toContain('新东西')
   })
 
-  it('deletes a whole list', async () => {
-    const { call, root } = setup()
-    await call('list_update', { list: '买菜', add: ['牛奶'] })
-    await call('list_update', { list: '买菜', delete_list: true })
-    expect(existsSync(join(root, 'lists', '买菜.md'))).toBe(false)
-  })
-
   it('stays inside the workspace whatever the name says', async () => {
     const { call, root } = setup()
     await call('list_update', { list: '../../evil', add: ['x'] })
@@ -317,7 +311,130 @@ describe('project_update', () => {
     expect(text).toContain('- Status: started')
     expect(text).toContain('- [x] measure')
     expect(text).not.toContain('choosing materials')
-    expect(result.message).toContain('To-dos not found: 没有这项')
+    expect(result.message).toContain('Not found: 没有这项')
+  })
+
+  it('takes out to-dos and notes that no longer matter, each from its own section', async () => {
+    const { call, file } = setup()
+    await call('project_update', { project: '装修', add_todo: ['measure', 'order tiles'], note: 'measure twice' })
+    await call('project_update', { project: '装修', check_todo: ['measure'], note: 'tiles are out of stock' })
+    const result = await call('project_update', { project: '装修', remove_todo: ['measure'], remove_note: ['out of stock', 'nothing like this'] })
+    const text = file('projects/装修.md')
+    expect(text).not.toContain('[x] measure')
+    expect(text).toContain('- [ ] order tiles')
+    expect(text).toContain('measure twice')
+    expect(text).not.toContain('out of stock')
+    expect(result.message).toContain('Not found: nothing like this')
+  })
+})
+
+describe('record_delete', () => {
+  it('deletes a whole list, log, or project record, and leaves the project\'s folder', async () => {
+    const { call, root } = setup()
+    await call('list_update', { list: '买菜', add: ['牛奶'] })
+    await call('log_add', { log: '吃药', text: '一片' })
+    await call('project_update', { project: '装修', status: 'done' })
+    mkdirSync(join(root, 'projects', '装修'))
+    for (const [kind, name] of [['list', '买菜'], ['log', '吃药'], ['project', '装修']]) expect((await call('record_delete', { kind, name })).ok).toBe(true)
+    expect(existsSync(join(root, 'lists', '买菜.md'))).toBe(false)
+    expect(existsSync(join(root, 'logs', '吃药.md'))).toBe(false)
+    expect(existsSync(join(root, 'projects', '装修.md'))).toBe(false)
+    expect(existsSync(join(root, 'projects', '装修'))).toBe(true)
+  })
+
+  it('names what there is when nothing has that name', async () => {
+    const { call } = setup()
+    await call('list_update', { list: '买菜', add: ['牛奶'] })
+    expect(await call('record_delete', { kind: 'list', name: '菜' })).toEqual({ ok: false, message: 'No list is named "菜". There are: 买菜.' })
+    expect((await call('record_delete', { kind: 'log', name: '血压' })).ok).toBe(false)
+  })
+})
+
+describe('removing a schedule item', () => {
+  it('takes an open one first, and a done one when no open one is named so', async () => {
+    const { call, file } = setup()
+    await call('calendar_add', { title: '买新眼镜', kind: 'DDL' })
+    await call('calendar_update', { match: '买新眼镜', action: 'done' })
+    await call('calendar_add', { title: '买新眼镜', kind: 'DDL', date: '2026-11-20' })
+    await call('calendar_update', { match: '买新眼镜', action: 'remove' })
+    expect(file('ddl.md')).toContain('- [x] 无日期 · DDL · 买新眼镜')
+    expect(file('ddl.md')).not.toContain('- [ ]')
+    expect((await call('calendar_update', { match: '买新眼镜', action: 'remove' })).ok).toBe(true)
+    expect(file('ddl.md')).not.toContain('买新眼镜')
+    expect((await call('calendar_update', { match: '买新眼镜', action: 'remove' })).ok).toBe(false)
+  })
+})
+
+describe('what is over', () => {
+  it('is deleted by its date without the model, leaving files with nothing over untouched', () => {
+    const { root, file } = setup()
+    const store = new RecordStore(root)
+    store.write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-11-01T10:00Z · 日程 · 过去的\n- [ ] 2026-11-09T10:00Z · 日程 · 以后的\n\n## 已完成\n\n- [x] 无日期 · DDL · 早做完的（完成 2026-10-20T10:00Z）\n')
+    store.write('lists/买菜.md', '# 买菜\n\n- [x] 旧东西（完成 2026-10-01）\n- [ ] 牛奶\n')
+    store.write('lists/行李.md', '# 行李\n\n\n\n- [ ] 充电器\n')
+    pruneRecords(store, ZONE, NOW)
+    expect(file('ddl.md')).not.toContain('过去的')
+    expect(file('ddl.md')).not.toContain('早做完的')
+    expect(file('ddl.md')).toContain('以后的')
+    expect(file('lists/买菜.md')).not.toContain('旧东西')
+    expect(file('lists/买菜.md')).toContain('牛奶')
+    expect(file('lists/行李.md')).toBe('# 行李\n\n\n\n- [ ] 充电器\n')
+  })
+
+  it('needs no schedule file to be there', () => {
+    const { root } = setup()
+    pruneRecords(new RecordStore(root), ZONE, NOW)
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('is shown to the model with everything only judgment can call over', async () => {
+    const { root, call } = setup()
+    const store = new RecordStore(root)
+    expect(tidyView(store, ZONE, NOW)).toBeUndefined()
+    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
+    expect(tidyView(store, ZONE, NOW)).toBeUndefined()
+    await call('calendar_add', { title: '吃药', kind: '日程', time: '21:00', repeat: 'daily' })
+    await call('calendar_add', { title: '买新眼镜', kind: 'DDL' })
+    await call('list_update', { list: '买菜', add: ['牛奶'] })
+    await call('list_update', { list: '买菜', check: ['牛奶'] })
+    await call('list_update', { list: '行李', add: Array.from({ length: 10 }, (_, index) => `东西${index}`) })
+    await call('memo_set', { key: '钥匙', value: '鞋柜' })
+    await call('project_update', { project: '装修', goal: 'move in', status: 'finished', add_todo: ['clean'] })
+    await call('log_add', { log: '血压', text: '135/85' })
+    const view = tidyView(store, ZONE, NOW) as string
+    expect(view).toContain('- 每天 21:00 · 日程 · 吃药')
+    expect(view).toContain('- 未定日期 · DDL · 买新眼镜')
+    expect(view).not.toContain('看牙医')
+    expect(view).toContain('- 买菜: nothing open, so it is over, last changed ')
+    expect(view).toContain('东西7, and 2 more')
+    expect(view).toContain('- 钥匙: 鞋柜 (recorded 2026-11-02)')
+    expect(view).toContain('- 装修: goal move in; status finished; 1 open to-dos, last changed ')
+    expect(view).toContain('- 血压: 1 entries, 2026-11-02 to 2026-11-02')
+  })
+
+  it('is shown first what names only dates that have passed', () => {
+    const { root } = setup()
+    const store = new RecordStore(root)
+    store.write('memo.md', '# Memos\n\n- 酒店：10/25–10/28 纽约（2026-10-22）\n- 课表：1/25–5/19 每周一 17:00（2026-10-30）\n- 计划：10/29 交稿，11/16 考试（2026-10-30）\n- 地址：1243 Road, NY 11755（2026-10-30）\n')
+    store.write('projects/论文.md', '# 论文\n\n- Goal: rewrite it over 2026-10-24 and 2026-10-25\n- Status: planned\n\n## To-do\n\n## Notes\n')
+    store.write('projects/搬家.md', '# 搬家\n\n- Goal: move on 2026-10-25\n- Status:\n\n## To-do\n\n- [ ] clean\n\n## Notes\n')
+    const view = tidyView(store, ZONE, NOW) as string
+    expect(view.startsWith('Every date these name has passed, so each is over unless part of it still holds:\n- the memo 酒店\n- the project 论文\n\nMemos:\n')).toBe(true)
+  })
+
+  it('reads the dates people write, and takes nothing else for one', () => {
+    const past = (text: string, written = '2026-11-01') => datesPassed(text, written, '2026-12-03')
+    for (const text of ['11/25', '11/25–28 纽约', '11月25日到11月28日', '2026-11-25', '2026/11/25 14:00', '12/2 08:25', '11/25–11/28', '2025年12月20日']) expect(past(text), text).toBe(true)
+    for (const text of ['12/3', '11/28–12/4', '12/1–7', '2026-12-16', '12月14日生日', '11/25 和 12/16', '1/25', '2027年1月2日', '鞋柜', '08:25', '11755', '1.5 升', '3-5 个', '16/9', '135/85']) expect(past(text), text).toBe(false)
+    // Written in January about December: the year after it, which is never taken for the past too early.
+    expect(datesPassed('12/20', '2027-01-05', '2027-01-06')).toBe(false)
+  })
+
+  it('is cut when there is very much of it', () => {
+    const { root } = setup()
+    const store = new RecordStore(root)
+    store.write('memo.md', `# Memos\n\n${Array.from({ length: 300 }, (_, index) => `- 备忘${index}：${'字'.repeat(40)}（2026-11-02）`).join('\n')}\n`)
+    expect((tidyView(store, ZONE, NOW) as string).endsWith('look up the rest with recall)')).toBe(true)
   })
 })
 
@@ -438,10 +555,10 @@ describe('recall', () => {
 })
 
 describe('the two roles', () => {
-  it('gives workers everything but the profile and persona', () => {
+  it('gives workers everything but deleting whole records, the profile, and the persona', () => {
     const router = setup().tools.map(tool => tool.name)
     const worker = setup({ role: 'worker' }).tools.map(tool => tool.name)
-    expect(router).toHaveLength(9)
+    expect(router).toHaveLength(10)
     expect(router.filter(name => !worker.includes(name))).toEqual([...ROUTER_ONLY_TOOLS])
   })
 
@@ -455,6 +572,7 @@ describe('the two roles', () => {
       log_add: { log: '血压', text: '135/85' },
       project_update: { project: '装修' },
       recall: {},
+      record_delete: { kind: 'list', name: '买菜' },
       profile_set: { field: 'Likes', value: 'tea' },
       persona_set: { field: 'Tone', value: 'relaxed', evidence: 'she said so' },
     }

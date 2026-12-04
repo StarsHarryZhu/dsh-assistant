@@ -87,22 +87,55 @@ export async function addPerson(form: ConfigFormLike, view: AssistantsView, nami
   return ok ? id : undefined
 }
 
-/** Save an assistant's name, what it calls its user, and its own settings; only what differs from the defaults is stored. */
-export function updateAssistant(form: ConfigFormLike, view: AssistantsView, id: string, naming: Naming, values: AssistantSettings): Promise<boolean> {
-  const changed = Object.entries(values).filter(([key, value]) => (ASSISTANT_DEFAULTS as Record<string, unknown>)[key] !== value && value !== undefined)
-  const people = view.people.map((person) => {
+/** What one save changes on an assistant: any of its name, what it calls its user, and its own settings. */
+export interface AssistantPatch {
+  readonly name?: string
+  readonly address?: string
+  readonly settings?: { readonly [K in keyof AssistantSettings]?: AssistantSettings[K] }
+}
+
+/** @returns the settings as stored: what differs from the defaults, never undefined. */
+function storedSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(settings).filter(([key, value]) => value !== undefined && (ASSISTANT_DEFAULTS as Record<string, unknown>)[key] !== value))
+}
+
+/** @returns the list with one assistant rebuilt from its stored settings; the rest as stored. */
+function withSettings(people: readonly Person[], id: string, change: (person: Person) => { naming: Naming; settings: Record<string, unknown> }): Record<string, unknown>[] {
+  return plain(people.map((person) => {
     if (person.id !== id) return person
-    const { name: _name, address: _address, settings: stored, ...rest } = person
-    // Temporary quiet hours have no field on the form: the assistant sets them.
-    const { tempQuietFrom, tempQuietUntil } = stored ?? {}
-    const settings = {
-      ...Object.fromEntries(changed),
-      ...(tempQuietFrom === undefined ? {} : { tempQuietFrom }),
-      ...(tempQuietUntil === undefined ? {} : { tempQuietUntil }),
-    }
-    return { ...rest, ...named(naming), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
+    const { name: _name, address: _address, settings: _settings, ...rest } = person
+    const { naming, settings } = change(person)
+    const kept = storedSettings(settings)
+    return { ...rest, ...named(naming), ...(Object.keys(kept).length === 0 ? {} : { settings: kept }) }
+  }))
+}
+
+/**
+ * Change only what the patch names on one assistant, over what is stored now,
+ * so a value the host stored meanwhile (a time the assistant set) stays.
+ * Only what differs from the defaults is stored.
+ */
+export function patchAssistant(form: ConfigFormLike, view: AssistantsView, id: string, patch: AssistantPatch): Promise<boolean> {
+  const people = withSettings(view.people, id, person => ({
+    naming: { name: patch.name ?? person.name, address: patch.address ?? person.address ?? '' },
+    settings: { ...person.settings, ...patch.settings },
+  }))
+  return form.mutate([{ op: 'set', path: ['people'], value: people }], view.revision)
+}
+
+/** Put an assistant's own settings back to the defaults, permission included; its name, address, folder, and temporary quiet hours stay. */
+export function resetAssistant(form: ConfigFormLike, view: AssistantsView, id: string): Promise<boolean> {
+  const people = withSettings(view.people, id, (person) => {
+    // Temporary quiet hours are not a setting: the assistant set them when asked, and they end on their own.
+    const { tempQuietFrom, tempQuietUntil } = person.settings ?? {}
+    return { naming: { name: person.name, address: person.address ?? '' }, settings: { tempQuietFrom, tempQuietUntil } }
   })
-  return form.mutate([{ op: 'set', path: ['people'], value: plain(people) }], view.revision)
+  return form.mutate([{ op: 'set', path: ['people'], value: people }], view.revision)
+}
+
+/** @returns whether an assistant has any setting of its own that differs from the defaults. */
+export function hasOwnSettings(person: Person): boolean {
+  return Object.keys(person.settings ?? {}).some(key => key !== 'tempQuietFrom' && key !== 'tempQuietUntil')
 }
 
 /** Change what an assistant's workers may touch; the default is not stored. */

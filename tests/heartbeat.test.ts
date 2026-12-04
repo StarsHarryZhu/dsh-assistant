@@ -6,6 +6,7 @@ import { Heartbeat, WINDOW_NUDGE, clearAutomationTasks, heartbeatText } from '..
 import { parsePeakHours, peakSpanAt } from '../src/shared/peak.ts'
 import type { PeakWindow } from '../src/shared/peak.ts'
 import type { AssistantSettings, Person } from '../src/shared/settings.ts'
+import type { StartReport } from '../src/host/unfinished.ts'
 
 const ZONE = 'Asia/Shanghai'
 /** An instant by its Shanghai wall clock. */
@@ -32,6 +33,12 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
     failChat: false,
     /** DeepSeek's peak hours; none by default. */
     peak: [] as PeakWindow[],
+    /** What a start of the app left to tell; undefined when nothing. */
+    start: undefined as StartReport | undefined,
+    /** What the records hold; undefined while nothing is recorded. */
+    records: undefined as string | undefined,
+    /** Per note, whether its turn may reach the user in quiet hours. */
+    reach: [] as boolean[],
   }
   const directory = options.directory ?? mkdtempSync(join(tmpdir(), 'dsa-heartbeat-'))
   const make = () => new Heartbeat({
@@ -41,7 +48,13 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
     read: path => (path === '/w/ddl.md' ? world.file : undefined),
     running: () => world.running,
     chatConnected: () => world.chat,
-    sendNote: (_sessionId, text) => { world.notes.push(text) },
+    sendNote: (_sessionId, text, reachQuiet) => {
+      world.notes.push(text)
+      world.reach.push(reachQuiet)
+    },
+    start: () => world.start,
+    startTold: () => { world.start = undefined },
+    tidy: () => world.records,
     prune: (person) => {
       if (world.failPrune) throw new Error('disk gone')
       world.pruned.push(`${person.id}@${new Date(world.now).toISOString().slice(0, 16)}`)
@@ -348,11 +361,12 @@ describe('the heartbeat itself', () => {
     expect(world.notes).toEqual([])
     until('2026-11-05T12:30')
     expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toMatch(/^\[assistant-system\] Heartbeat\./u)
+    expect(world.notes[0]).toMatch(/^\[assistant-system\] Heartbeat 1\. /u)
     expect(world.notes[0]).toContain('Nothing is due')
     expect(world.notes[0]).toContain('reply with exactly [silent] and nothing else: not a line saying that nothing is due')
     until('2026-11-05T13:00')
     expect(world.notes).toHaveLength(2)
+    expect(world.notes[1]).toContain('Heartbeat 2. ')
   })
 
   it('reaches the model with nothing due only while the setting is on', () => {
@@ -402,7 +416,7 @@ describe('the heartbeat itself', () => {
   })
 })
 
-describe('clearing the chat inbox', () => {
+describe('clearing what is over', () => {
   it('happens once a local day, quiet hours or not, and a failure is only logged', () => {
     const { world, until } = setup({ quietStart: '22:00', quietEnd: '08:00', heartbeatMinutes: 0 }, { now: '2026-11-05T21:00' })
     until('2026-11-05T23:00')
@@ -411,7 +425,7 @@ describe('clearing the chat inbox', () => {
     expect(world.pruned).toEqual(['mom@2026-11-05T13:01', 'mom@2026-11-05T16:00'])
     world.failPrune = true
     until('2026-11-07T00:00')
-    expect(world.warnings.join()).toContain('could not clear old chat files of 阿福: Error: disk gone')
+    expect(world.warnings.join()).toContain('could not clear what is over of 阿福: Error: disk gone')
     world.warnings.length = 0
     until('2026-11-07T00:30')
     expect(world.warnings).toEqual([])
@@ -489,6 +503,194 @@ describe('keeping WeChat open', () => {
   })
 })
 
+describe('notes for later heartbeats', () => {
+  const plain = { quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 }
+
+  it('come with the n-th heartbeat from now, once, whether or not idle heartbeats reach the model', () => {
+    for (const heartbeatIdleWake of [true, false]) {
+      const { world, beat, person, until } = setup({ ...plain, heartbeatIdleWake })
+      expect(beat.addNote(person, 1, 'Look at the parcel.')).toEqual({ beat: 1, at: at('2026-11-05T13:00') })
+      expect(beat.addNote(person, 3, 'Draft part two.')).toEqual({ beat: 3, at: at('2026-11-05T15:00') })
+      expect(beat.notes('mom').map(note => note.beat)).toEqual([1, 3])
+      until('2026-11-05T13:00')
+      expect(world.notes.at(-1)).toContain('You left yourself this note for this heartbeat.')
+      expect(world.notes.at(-1)).toContain('- Look at the parcel.')
+      expect(world.notes.at(-1)).not.toContain('Draft part two.')
+      expect(world.notes.at(-1)).not.toContain('Nothing is due')
+      until('2026-11-05T14:00')
+      expect(world.notes.filter(note => note.includes('You left yourself'))).toHaveLength(1)
+      until('2026-11-05T15:00')
+      expect(world.notes.at(-1)).toContain('Heartbeat 3. ')
+      expect(world.notes.at(-1)).toContain('- Draft part two.')
+      expect(beat.notes('mom')).toEqual([])
+      expect(world.notes).toHaveLength(heartbeatIdleWake ? 3 : 2)
+    }
+  })
+
+  it('count what else wakes the model as a heartbeat, survive a restart, and can be cancelled by their words', () => {
+    const { world, beat, person, make, until } = setup(plain)
+    beat.addNote(person, 1, 'Look at the parcel.')
+    beat.addNote(person, 2, 'Draft part two.')
+    beat.addWake('mom', { at: at('2026-11-05T12:20'), reason: '回头看看', throughQuiet: false })
+    const after = make()
+    expect(after.cancelWakes('mom', 'part two')).toEqual(['Draft part two.'])
+    until('2026-11-05T12:20', after)
+    expect(world.notes).toHaveLength(1)
+    expect(world.notes[0]).toContain('回头看看')
+    expect(world.notes[0]).toContain('- Look at the parcel.')
+  })
+
+  it('skip quiet hours in the estimate, and wait through a wake-up that comes in them', () => {
+    const { world, beat, person, until } = setup({ ...plain, quietStart: '22:00', quietEnd: '08:00' }, { now: '2026-11-05T20:30' })
+    expect(beat.addNote(person, 3, 'Next day.')).toEqual({ beat: 3, at: at('2026-11-06T09:00') })
+    beat.addNote(person, 2, 'In the morning.')
+    beat.addWake('mom', { at: at('2026-11-06T03:00'), reason: '赶飞机', throughQuiet: true })
+    until('2026-11-06T03:00')
+    expect(world.notes.at(-1)).toContain('赶飞机')
+    expect(world.notes.at(-1)).toMatch(/^\[assistant-system\] Wake-up\. /u)
+    expect(world.notes.at(-1)).not.toContain('In the morning.')
+    expect(world.reach.at(-1)).toBe(true)
+    until('2026-11-06T08:00')
+    expect(world.notes.at(-1)).toContain('In the morning.')
+  })
+
+  it('are limited in number', () => {
+    const { beat, person } = setup()
+    for (let index = 0; index < 50; index += 1) expect(beat.addNote(person, 5, `n${index}`)).toBeDefined()
+    expect(beat.addNote(person, 5, 'one more')).toBeUndefined()
+  })
+})
+
+describe('a start of the app', () => {
+  const CUT: StartReport = { lastAlive: at('2026-11-05T11:00'), own: true, workers: [{ id: 'w1', label: '查高铁票', since: at('2026-11-05T10:50'), helpers: [{ id: 'h1', parent: 'w1', label: 'prices', since: at('2026-11-05T10:55') }] }] }
+
+  it('wakes the assistant once, naming what was cut off and how to go on, without counting as a heartbeat', () => {
+    const { world, beat, person, until } = setup({ quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 })
+    world.start = CUT
+    beat.addNote(person, 1, 'Look at the parcel.')
+    until('2026-11-05T12:01')
+    expect(world.notes).toHaveLength(1)
+    const note = world.notes[0] as string
+    expect(note).toMatch(/^\[assistant-system\] Wake-up\. /u)
+    expect(note).toContain('This app has just started; it last ran until 11/05 周四 11:00.')
+    expect(note).toContain('Your own last turn was cut off')
+    expect(note).toContain('- w1 "查高铁票", at work since 11/05 周四 10:50; its helpers h1 "prices" were cut off too')
+    expect(note).toContain('`send_message`')
+    expect(note).toContain('reply with exactly [silent]')
+    expect(note).not.toContain('Nothing is due')
+    expect(note).not.toContain('Look at the parcel.')
+    expect(note).toContain('Next heartbeat around 11/05 周四 13:00')
+    until('2026-11-05T12:59')
+    expect(world.notes).toHaveLength(1)
+    until('2026-11-05T13:00')
+    expect(world.notes.at(-1)).toContain('Heartbeat 1. ')
+    expect(world.notes.at(-1)).toContain('Look at the parcel.')
+  })
+
+  it('wakes it with nothing cut off too, to look for what it promised, and with heartbeats off', () => {
+    const { world, until } = setup({ quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 0, heartbeatIdleWake: false })
+    world.start = { own: false, workers: [] }
+    until('2026-11-05T12:01')
+    expect(world.notes[0]).toContain('This app has just started. ')
+    expect(world.notes[0]).toContain('- No worker was cut off at its work.')
+    expect(world.notes[0]).toContain('anything you promised')
+  })
+
+  it('waits for a running turn, and goes into one note with what else is due', () => {
+    const { world, beat, until } = setup({ quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 })
+    world.start = CUT
+    world.running = true
+    beat.addWake('mom', { at: at('2026-11-05T12:02'), reason: '回头看看', throughQuiet: false })
+    until('2026-11-05T12:02')
+    expect(world.notes).toEqual([])
+    world.running = false
+    until('2026-11-05T12:03')
+    expect(world.notes).toHaveLength(1)
+    expect(world.notes[0]).toContain('This app has just started')
+    expect(world.notes[0]).toContain('回头看看')
+  })
+
+  it('puts work back on its way in quiet hours, where its turn may not reach the user', () => {
+    const { world, until } = setup({ quietStart: '22:00', quietEnd: '08:00' }, { now: '2026-11-05T21:59' })
+    world.start = CUT
+    world.running = true
+    until('2026-11-05T22:30')
+    world.running = false
+    until('2026-11-05T22:31')
+    expect(world.notes.at(-1)).toContain('It is quiet hours now: put the work back on its way and tell them nothing yet.')
+    expect(world.notes.at(-1)).toContain('Next heartbeat around 11/06 周五 08:00')
+    expect(world.reach.at(-1)).toBe(false)
+  })
+})
+
+describe('tidying the records', () => {
+  const plain = { quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 }
+  const tidied = (notes: readonly string[]) => notes.filter(note => note.includes('Tidy your records now')).length
+
+  it('comes once a local day with a heartbeat that has nothing for the user, idle wake or not, showing what is there', () => {
+    const { world, beat, until } = setup({ ...plain, heartbeatIdleWake: false })
+    world.records = 'Memos:\n- 钥匙: 鞋柜'
+    beat.addWake('mom', { at: at('2026-11-05T13:00'), reason: '回头看看', throughQuiet: false })
+    until('2026-11-05T13:59')
+    expect(tidied(world.notes)).toBe(0)
+    until('2026-11-05T14:00')
+    expect(world.notes.at(-1)).toContain('delete everything that is over with the tools first, and write your reply only after that')
+    expect(world.notes.at(-1)).toContain('- 钥匙: 鞋柜')
+    expect(world.notes.at(-1)).toContain('reply with exactly [silent]')
+    until('2026-11-05T23:59')
+    expect(tidied(world.notes)).toBe(1)
+    until('2026-11-06T02:00')
+    expect(tidied(world.notes)).toBe(2)
+  })
+
+  it('asks for nothing while nothing is recorded', () => {
+    const { world, until } = setup({ ...plain, heartbeatIdleWake: false })
+    until('2026-11-06T12:00')
+    expect(world.notes).toEqual([])
+  })
+
+  it('waits for off-peak hours, but not for days', () => {
+    const { world, until } = setup(plain)
+    world.records = 'Memos:\n- 钥匙: 鞋柜'
+    // The first time it has waited long enough already.
+    world.peak = parsePeakHours('00:00-23:59') as PeakWindow[]
+    until('2026-11-05T13:00')
+    expect(tidied(world.notes)).toBe(1)
+    until('2026-11-06T23:00')
+    expect(tidied(world.notes)).toBe(1)
+    // 11/07 is a Saturday, which has no peak.
+    until('2026-11-07T02:00')
+    expect(tidied(world.notes)).toBe(2)
+    until('2026-11-08T02:00')
+    expect(tidied(world.notes)).toBe(3)
+    until('2026-11-10T23:00')
+    expect(tidied(world.notes)).toBe(3)
+    until('2026-11-11T01:30')
+    expect(tidied(world.notes)).toBe(4)
+  })
+
+  it('goes with whatever wakes the model while heartbeats are off, and with a start of the app', () => {
+    const off = setup({ ...plain, heartbeatMinutes: 0, dailyBriefTime: '13:00' })
+    off.world.records = 'Memos:\n- 钥匙: 鞋柜'
+    off.until('2026-11-05T13:00')
+    expect(off.world.notes[0]).toContain('Daily brief')
+    expect(tidied(off.world.notes)).toBe(1)
+    const started = setup(plain)
+    started.world.records = 'Memos:\n- 钥匙: 鞋柜'
+    started.world.start = { own: false, workers: [] }
+    started.until('2026-11-05T12:01')
+    expect(tidied(started.world.notes)).toBe(1)
+  })
+
+  it('is skipped, not fatal, when the records cannot be read', () => {
+    const { world, until } = setup(plain)
+    Object.defineProperty(world, 'records', { get: () => { throw new Error('no disk') } })
+    until('2026-11-05T13:00')
+    expect(world.notes).toHaveLength(1)
+    expect(world.warnings.join()).toContain('could not read the records of 阿福: Error: no disk')
+  })
+})
+
 describe('wake-ups', () => {
   it('survive a restart, and can be cancelled by words in their reason', () => {
     const { world, beat, make, until } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', quietStart: '', quietEnd: '' })
@@ -497,7 +699,7 @@ describe('wake-ups', () => {
     const after = make()
     expect(after.wakes('mom').map(wake => wake.reason)).toEqual(['问问结果', '查快递'])
     expect(after.cancelWakes('mom', '没有这个')).toEqual([])
-    expect(after.cancelWakes('mom', '快递').map(wake => wake.reason)).toEqual(['查快递'])
+    expect(after.cancelWakes('mom', '快递')).toEqual(['查快递'])
     until('2026-11-05T16:00', after)
     expect(world.notes).toHaveLength(1)
     expect(world.notes[0]).toContain('问问结果')

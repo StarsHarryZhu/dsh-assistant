@@ -1,7 +1,7 @@
 /**
  * How a record tool's call reads in the conversation: its plain title, in place
  * of the host's generic row with the tool's name. Registered per tool name, so
- * only these nine tools, which only assistant conversations have, are affected.
+ * only the tools `shared/record-tools.ts` titles, which only assistant conversations have, are affected.
  * @module dsh-assisstant/client/record-row
  */
 

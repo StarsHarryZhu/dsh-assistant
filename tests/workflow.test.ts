@@ -37,6 +37,80 @@ describe('the worker prompt\'s records', () => {
   })
 })
 
+describe('a big request', () => {
+  it('goes to several workers side by side, quietly until every part is in, on no model of its own', () => {
+    expect(router).toContain('goes to one worker per part, side by side, at most five at once')
+    expect(router).toContain('give each the request word for word')
+    expect(router).toContain('answer a part\'s report with exactly `[silent]`')
+    expect(router).toContain('then tell the user the result once')
+    expect(router).not.toContain('escalate')
+    expect(worker).not.toContain('escalate')
+  })
+
+  it('lets a worker split its task among helpers and wait for all of them', () => {
+    expect(worker).toContain('A big task may be split among helpers with `delegate`')
+    expect(worker).toContain('Helpers cannot start helpers of their own.')
+    expect(worker).toContain('Wait for every helper\'s report before writing yours')
+    expect(worker).toContain('call `wait_agent` until each has reported where you have it')
+    expect(worker).toContain('at once with `answer_write_request`')
+    expect(worker).toContain('wake those whose part is still missing with `send_message`')
+  })
+})
+
+describe('an error', () => {
+  const section = router.slice(router.indexOf('## When something goes wrong'), router.indexOf('## Choosing a worker\'s model'))
+
+  it('is read, looked up when unknown, and never guessed at or dropped, by the conversation', () => {
+    expect(section).toContain('An error is never dropped and never guessed at.')
+    // The contexts it names are the ones that carry the errors.
+    const carried = read('failure.ts') + readFileSync(join(import.meta.dirname, '..', 'vendor', 'complete-subagent', 'host', 'outages.js'), 'utf8')
+    for (const name of ['Subagents that failed', 'Subagents stopped by their model', 'Your last turn failed']) {
+      expect(section).toContain(`"${name}"`)
+      expect(carried).toContain(`'# ${name}'`)
+    }
+    expect(section).toContain('`Error:`')
+    expect(section).toContain('**When you do not know what it means, have it looked up at once**, before you name a cause or try again')
+    expect(section).toContain('on a model other than the one that failed')
+    expect(section).toContain('search the web for the error\'s exact words')
+    expect(section).toContain('nothing private')
+    expect(section).toContain('`[silent]` never answers a failure unless the work is on its way again.')
+  })
+
+  it('is looked up by a worker too, and reaches its report word for word', () => {
+    expect(worker).toContain('**An error is never swallowed or guessed at.**')
+    expect(worker).toContain('search the web for its exact words, leaving out anything private')
+    expect(worker).toContain('add a line `Error:` with the error word for word')
+  })
+})
+
+describe('work that outlives a turn', () => {
+  it('is checked after a start of the app, waking the workers whose work is still wanted', () => {
+    expect(router).toContain('**After a start of the app**')
+    expect(router).toContain('decide for each worker whether its work is still wanted, and wake it again with `send_message`')
+    expect(router).toContain('anything else you began or promised that is not done')
+  })
+
+  it('is planned over the coming heartbeats, never as the user\'s to-dos or a reason to speak', () => {
+    expect(router).toContain('**`heartbeat_note` plans your own work over the coming heartbeats**')
+    expect(router).toContain('leave the next one whenever a step is done')
+    expect(router).toContain('never for what the user has to do')
+    expect(router).toContain('**`wake_cancel`** removes a wake-up or a heartbeat note')
+  })
+})
+
+describe('the router\'s records', () => {
+  it('are kept tidy by deleting all that is over, quietly, and nothing that still holds', () => {
+    expect(router).toContain('## Keeping the records tidy')
+    expect(router).toContain('what is over is deleted, all of it')
+    for (const tool of ['calendar_update', 'record_delete', 'memo_set', 'project_update', 'profile_set', 'wake_cancel']) expect(router.slice(router.indexOf('## Keeping the records tidy'), router.indexOf('## Persona self-correction'))).toContain(`\`${tool}\``)
+    expect(router).toContain('done with the tools before you reply, never waved through with `[silent]`')
+    expect(router).toContain('a log still being kept never is')
+    expect(router).toContain('What you cannot tell stays.')
+    expect(router).toContain('never files or folders in the workspace')
+    expect(router).toContain('Never announce it, ask about it, or route it to WeChat')
+  })
+})
+
 describe('the router prompt', () => {
   it('records simple things itself in the same turn, and sends the rest to workers', () => {
     expect(router).toContain('**Simple records: yourself, now, in this turn.**')
@@ -151,6 +225,43 @@ describe('the router prompt', () => {
     expect(router).toContain('[assistant-system]')
     expect(router).toContain('Your own notes are in English')
     expect(router).toContain('Mention the account balance only when a context tells you to')
+  })
+})
+
+describe('other plugins\' tools', () => {
+  it('lets the router use them for the conversation itself, compression silently, and keeps work with workers', () => {
+    expect(router).toContain('**Tools from other plugins**')
+    expect(router).toContain('still goes to a worker')
+    expect(router).toContain('When you are told to compress your context, do it then')
+    expect(router).toContain('never mention it to the user')
+  })
+
+  it('lets a worker use them within its limits and compress when told', () => {
+    expect(worker).toContain('Tools from other plugins')
+    expect(worker).toContain('within the same limits')
+    expect(worker).toContain('load a skill with `skill`')
+    expect(worker).toContain('When you are told to compress your context, do it then')
+  })
+})
+
+describe('the router\'s choice of a worker\'s model', () => {
+  it('picks by the model notes, has missing or old ones researched at once and recorded, and keeps it from the user', () => {
+    expect(router).toContain('## Choosing a worker\'s model')
+    expect(router).toContain('**Pick by the notes** for every task')
+    expect(router).toContain('start one more worker with no `cwd`, whose task is to search the web for those models')
+    expect(router).toContain('more than 90 days old')
+    expect(router).toContain('It never waits for off-peak hours.')
+    expect(router).toContain('record each model with `model_notes_set`; when the report is all the turn holds, reply exactly `[silent]`.')
+    expect(router).toContain('Never tell the user about models, notes, or this research.')
+  })
+
+  it('asks before forcing a task onto a model that does not fit it, and continues a worker stopped by its model instead of starting over', () => {
+    expect(router).toContain('**When no ticked model fits a task** by its notes, do not try one anyway: ask the user once')
+    expect(router).toContain('and start the worker only if they agree.')
+    expect(router).toContain('You ask only in three cases')
+    expect(router).toContain('is never started over: move it with `switch_child_model` to the model whose notes fit its task')
+    expect(router).toContain('When none of the models left fits, ask as above before moving it.')
+    expect(router).toContain('When every model has refused it, tell the user once, plainly')
   })
 })
 

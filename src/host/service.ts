@@ -6,12 +6,13 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
 import { PLUGIN_ID } from '../shared/settings.ts'
 import type { AssistantSettings, Person, WorkerModel } from '../shared/settings.ts'
 import type { BalanceState } from './balance.ts'
-import type { WakeRequest } from './heartbeat.ts'
+import type { BeatNote, WakeRequest } from './heartbeat.ts'
 import type { PeakWindow } from '../shared/peak.ts'
-import type { HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts'
+import type { AgentLike, HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts'
 
 /** The settings every assistant shares, as plain values. Each assistant's own are on its assistant list entry. */
 export interface SharedSettings {
@@ -70,8 +71,27 @@ export function guarded<A extends unknown[]>(warn: (message: string) => void, la
 export async function sendHostNote(controller: Pick<SessionControllerLike, 'resolveAgent'>, sessionId: string, text: string): Promise<void> {
   const result = await controller.resolveAgent(sessionId)
   if ('error' in result) throw result.error
-  const note: HostNoteLike = { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'host-note', plugin: PLUGIN_ID } }
-  result.agent.followup(note)
+  result.agent.followup(hostNote(text))
+}
+
+/**
+ * @param text - the note.
+ * @returns a host note message, which the host's view draws as one folded notice.
+ */
+export function hostNote(text: string): HostNoteLike {
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'host-note', plugin: PLUGIN_ID } }
+}
+
+/**
+ * Hand a live agent a host note: at its running turn's next step, where an
+ * inbox wait (`wait_agent`) sees it, else as a turn of its own.
+ * @param agent - a live agent.
+ * @param text - the note.
+ */
+export function noteAgent(agent: AgentLike, text: string): void {
+  const message = hostNote(text)
+  if (agent.status === 'running' && typeof agent.steer === 'function') agent.steer(message)
+  else agent.followup(message)
 }
 
 /** Where a session's latest user input came from. */
@@ -114,9 +134,25 @@ export interface AssistantService {
   /** The wake-ups an assistant has waiting, soonest first. */
   wakes(person: Person): readonly WakeRequest[]
   addWake(person: Person, wake: Omit<WakeRequest, 'id'>): WakeRequest | undefined
-  cancelWakes(person: Person, match: string): WakeRequest[]
+  /** The notes an assistant left itself for later heartbeats, soonest first. */
+  beatNotes(person: Person): readonly BeatNote[]
+  /** Leave a note for the `after`-th heartbeat from now; undefined when too many are waiting. */
+  addBeatNote(person: Person, after: number, text: string): { beat: number; at: number | undefined } | undefined
+  /** Cancel the wake-ups and heartbeat notes containing the words, and say what they were. */
+  cancelWakes(person: Person, match: string): string[]
   /** DeepSeek's peak hours while work that can wait is to wait for off-peak hours; undefined while it is not. */
   peakWindows(): readonly PeakWindow[] | undefined
+  /** Run the assistant's own complete-subagent until the context ends (its row). */
+  runSubagents(row: Context): void
+  /** Run the assistant's own im-robot until the context ends (its row). */
+  runWechat(row: Context): void
+  /** Whether workers can be started: the own complete-subagent's row is on. */
+  delegating(): boolean
+  /**
+   * Offer the assistant's own delegation tools to the agents of the preset this context is mounted in;
+   * `changed` is called whenever they are about to arrive or have gone.
+   */
+  mountDelegation(preset: Context, changed: () => void): void
   /** Change an assistant's own settings; a field set to undefined goes back to its default. */
   updateSettings(personId: string, patch: { readonly [K in keyof AssistantSettings]?: AssistantSettings[K] | undefined }): Promise<void>
 }

@@ -1,0 +1,31 @@
+/**
+ * Keeping the records free of what is over (the user's rule, 2026-12-03). What a
+ * date decides, the host deletes by itself once a day: schedule items whose time
+ * has passed, and what was ticked off or done over a week ago. Whether the rest
+ * still matters takes judgment, so once a day the model is shown what there is,
+ * what names only dates that have passed first, and deletes what has expired.
+ * @module dsh-assisstant/host/records/tidy
+ */
+import type { RecordStore } from './store.ts';
+/**
+ * Delete what its date says is over.
+ * @param store - the user's records.
+ * @param zone - the user's IANA zone.
+ * @param now - the current instant.
+ */
+export declare function pruneRecords(store: RecordStore, zone: string, now: number): void;
+/**
+ * @param text - free text.
+ * @param written - the day it was written, "YYYY-MM-DD".
+ * @param today - the local date.
+ * @returns whether it names dates and all of them have passed.
+ */
+export declare function datesPassed(text: string, written: string, today: string): boolean;
+/**
+ * What the records hold that only judgment can call over.
+ * @param store - the user's records.
+ * @param zone - the user's IANA zone.
+ * @param now - the current instant.
+ * @returns plain text for the model, or undefined when nothing is recorded.
+ */
+export declare function tidyView(store: RecordStore, zone: string, now: number): string | undefined;

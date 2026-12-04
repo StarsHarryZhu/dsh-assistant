@@ -115,6 +115,16 @@ function loadClient(form: ReturnType<typeof fakeForm>['form'], extra: Record<str
 
 afterEach(() => { cleanup() })
 
+/** Let a settings page's waiting save run: it starts 600 ms after the last change. */
+async function autosave(): Promise<void> {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+}
+
+/** @returns the assistant list as stored now. */
+function peopleOf(form: { getSnapshot(): { value?: Record<string, unknown> } }): unknown[] {
+  return form.getSnapshot().value?.people as unknown[]
+}
+
 describe('the browser half', () => {
   it('registers the assistant page, its sidebar row, and the settings page', () => {
     const { registrations } = loadClient(fakeForm({}).form)
@@ -267,7 +277,7 @@ describe('the browser half', () => {
     expect(screen.getByText('创建一个助理')).toBeTruthy()
   })
 
-  it('saves an assistant\'s own settings on its entry, leaving out what stays at the default', async () => {
+  it('saves an assistant\'s own settings on its entry by themselves, leaving out what stays at the default', async () => {
     const { form, mutations } = fakeForm({ people: [{ id: 'a1', name: '阿福', address: '妈妈', cwd: '/w', sessionId: 's-a1' }, { id: 'a2', name: '小管家', cwd: '/n', sessionId: 's-a2', settings: { watchdogStallMinutes: 5 } }] })
     const fake = fakeSessions()
     const { find } = loadClient(form, { sessions: fake.sessions })
@@ -276,19 +286,79 @@ describe('the browser half', () => {
     render(<Tab sessionId="s-a1" />)
     expect(screen.queryByText('模型')).toBeNull()
     expect(screen.queryByText('余额提醒')).toBeNull()
-    expect((screen.getByLabelText('多少分钟没有进展就自动停下') as HTMLInputElement).value).toBe('10')
-    expect((screen.getByText('保存') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('多少分钟没有进展就自动停下'), { target: { value: '120' } })
-    fireEvent.change(screen.getByLabelText('助理的名字'), { target: { value: '大福' } })
+    expect(screen.queryByText('保存')).toBeNull()
+    expect(screen.getByText('改动会自动保存，立即生效。')).toBeTruthy()
+    const watchdog = screen.getByLabelText('多少分钟没有进展就自动停下') as HTMLInputElement
+    expect(watchdog.value).toBe('10')
+    // A number waits until the field is left.
+    fireEvent.focus(watchdog)
+    fireEvent.change(watchdog, { target: { value: '120' } })
+    await autosave()
+    expect(mutations).toHaveLength(0)
+    fireEvent.blur(watchdog)
+    // An emptied name is never saved, and leaving the field brings the stored one back.
+    const name = screen.getByLabelText('助理的名字') as HTMLInputElement
+    fireEvent.change(name, { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '' } })
-    await act(async () => { fireEvent.click(screen.getByText('保存')) })
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([
-      { id: 'a1', name: '大福', cwd: '/w', sessionId: 's-a1', settings: { watchdogStallMinutes: 120 } },
+    await autosave()
+    expect(mutations).toHaveLength(1)
+    expect(peopleOf(form)).toEqual([
+      { id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1', settings: { watchdogStallMinutes: 120 } },
       { id: 'a2', name: '小管家', cwd: '/n', sessionId: 's-a2', settings: { watchdogStallMinutes: 5 } },
     ])
+    expect(screen.getByText('已自动保存，立即生效。')).toBeTruthy()
+    fireEvent.blur(name)
+    expect(name.value).toBe('阿福')
+    fireEvent.change(name, { target: { value: '大' } })
+    fireEvent.change(name, { target: { value: '大福' } })
+    await autosave()
+    expect(mutations).toHaveLength(2)
+    expect((peopleOf(form)[0] as { name: string }).name).toBe('大福')
   })
 
-  it('changes the permission from the assistant\'s settings tab too, without saving the rest of the draft', async () => {
+  it('keeps what the host stores meanwhile, and saves what waits when the tab closes', async () => {
+    const person = { id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }
+    const { form } = fakeForm({ people: [person] })
+    const fake = fakeSessions()
+    const { find } = loadClient(form, { sessions: fake.sessions })
+    fake.show('s-a1')
+    const Tab = find('conversation.view', 'dsh-assisstant-settings')
+    const { unmount } = render(<Tab sessionId="s-a1" />)
+    fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '妈' } })
+    // The assistant moves the daily brief from the chat while the edit waits.
+    await act(async () => { await form.mutate([{ op: 'set', path: ['people'], value: [{ ...person, settings: { dailyBriefTime: '07:00' } }] }]) })
+    expect((screen.getByLabelText('早上提示时间（如 08:00，留空关闭）') as HTMLInputElement).value).toBe('07:00')
+    expect((screen.getByLabelText('希望它怎么称呼你') as HTMLInputElement).value).toBe('妈')
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...person, address: '妈', settings: { dailyBriefTime: '07:00' } }])
+    fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '妈妈' } })
+    unmount()
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...person, address: '妈妈', settings: { dailyBriefTime: '07:00' } }])
+  })
+
+  it('puts an assistant\'s own settings back to the defaults after asking, keeping its name and temporary quiet hours', async () => {
+    const until = Date.now() + 3_600_000
+    const person = { id: 'a1', name: '阿福', address: '妈妈', cwd: '/w', sessionId: 's-a1' }
+    const { form } = fakeForm({ people: [{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', tempQuietFrom: 1, tempQuietUntil: until } }] })
+    const fake = fakeSessions()
+    const { find } = loadClient(form, { sessions: fake.sessions })
+    fake.show('s-a1')
+    const Tab = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Tab sessionId="s-a1" />)
+    fireEvent.click(screen.getByText('恢复默认'))
+    expect(screen.getByText('把「阿福」自己的设置都恢复成默认值？权限回到「工作区写入」；名字、称呼和工作区不变。')).toBeTruthy()
+    fireEvent.click(screen.getByText('取消'))
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', tempQuietFrom: 1, tempQuietUntil: until } }])
+    fireEvent.click(screen.getByText('恢复默认'))
+    await act(async () => { fireEvent.click(screen.getAllByText('恢复默认').at(-1) as HTMLElement) })
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { tempQuietFrom: 1, tempQuietUntil: until } }])
+    expect(screen.getByText('已恢复默认。')).toBeTruthy()
+    expect((screen.getByLabelText('多少分钟没有进展就自动停下') as HTMLInputElement).value).toBe('10')
+    expect((screen.getByText('恢复默认') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('changes the permission from the assistant\'s settings tab too, and a save after it keeps it', async () => {
     const person = { id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }
     const { form, mutations } = fakeForm({ people: [{ ...person, settings: { watchdogStallMinutes: 5 } }] })
     const fake = fakeSessions()
@@ -297,10 +367,13 @@ describe('the browser half', () => {
     const Tab = find('conversation.view', 'dsh-assisstant-settings')
     render(<Tab sessionId="s-a1" />)
     expect(screen.getByRole('heading', { name: '权限' })).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('多少分钟没有进展就自动停下'), { target: { value: '30' } })
+    const watchdog = screen.getByLabelText('多少分钟没有进展就自动停下')
+    fireEvent.focus(watchdog)
+    fireEvent.change(watchdog, { target: { value: '30' } })
+    fireEvent.blur(watchdog)
     await act(async () => { fireEvent.change(screen.getByDisplayValue('工作区写入'), { target: { value: 'read-only' } }) })
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only' } }])
-    await act(async () => { fireEvent.click(screen.getByText('保存')) })
+    await autosave()
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 30, sandboxMode: 'read-only' } }])
   })
 
@@ -346,7 +419,7 @@ describe('the browser half', () => {
     const { registrations, find } = loadClient(fakeForm({}).form)
     expect(registrations.filter(entry => entry.name === 'tool.call.toolview').map(entry => entry.key)).toEqual([
       'calendar_add', 'calendar_update', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall', 'profile_set', 'persona_set',
-      'im_route', 'wake_after', 'wake_cancel', 'quiet_set', 'brief_set', 'media_copy',
+      'record_delete', 'im_route', 'wake_after', 'heartbeat_note', 'wake_cancel', 'quiet_set', 'brief_set', 'media_copy',
     ])
     const Row = find('tool.call.toolview', 'calendar_add')
     const settled = render(<Row toolName="calendar_add" phase="result" block={{ kind: 'ok', call: { argsRaw: '{"title":"看牙医","kind":"日程"}' } }} />)
@@ -548,18 +621,25 @@ describe('the browser half', () => {
     fireEvent.blur(threshold)
     expect(threshold.value).toBe('9.5')
 
-    // Typing a value and going straight to save stores the corrected value.
-    fireEvent.focus(minutes)
-    fireEvent.change(minutes, { target: { value: '0' } })
-    await act(async () => { fireEvent.click(screen.getByText('保存')) })
-    expect(mutations.at(-1)?.ops).toEqual(expect.arrayContaining([
-      { op: 'set', path: ['balanceCheckMinutes'], value: 1 },
+    await autosave()
+    expect(mutations).toHaveLength(1)
+    expect(mutations[0]?.ops).toEqual(expect.arrayContaining([
+      { op: 'set', path: ['balanceCheckMinutes'], value: 3 },
       { op: 'set', path: ['compactRatio'], value: 0.3 },
       { op: 'set', path: ['balanceThreshold'], value: 9.5 },
     ]))
+
+    // A number half typed waits until the field is left, then goes in corrected.
+    fireEvent.focus(minutes)
+    fireEvent.change(minutes, { target: { value: '0' } })
+    await autosave()
+    expect(mutations).toHaveLength(1)
+    fireEvent.blur(minutes)
+    await autosave()
+    expect(mutations.at(-1)?.ops).toEqual([{ op: 'set', path: ['balanceCheckMinutes'], value: 1 }])
   })
 
-  it('opens the shared settings from an assistant\'s settings tab, between saving and deleting', () => {
+  it('opens the shared settings from an assistant\'s settings tab, between restoring the defaults and deleting', () => {
     const opened: string[] = []
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
@@ -568,7 +648,7 @@ describe('the browser half', () => {
     const View = find('conversation.view', 'dsh-assisstant-settings')
     render(<View sessionId="s-mom" />)
     const buttons = screen.getAllByRole('button').map(button => button.textContent)
-    expect(buttons.slice(buttons.indexOf('保存'), buttons.indexOf('保存') + 3)).toEqual(['保存', '通用设置', '删除这个助理'])
+    expect(buttons.slice(buttons.indexOf('恢复默认'), buttons.indexOf('恢复默认') + 3)).toEqual(['恢复默认', '通用设置', '删除这个助理'])
     fireEvent.click(screen.getByText('通用设置'))
     expect(opened).toEqual(['@starsharryzhu/dsh-assistant'])
   })
@@ -621,7 +701,7 @@ describe('the browser half', () => {
     expect(screen.queryByText('取消临时勿扰')).toBeNull()
   })
 
-  it('shows temporary quiet hours while they last, keeps them on saving, and can end them', async () => {
+  it('shows temporary quiet hours while they last, keeps them when a change is saved, and can end them', async () => {
     const until = Date.now() + 3_600_000
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom', settings: { tempQuietFrom: 1, tempQuietUntil: until } }] })
     const value = () => form.getSnapshot().value as Record<string, unknown>
@@ -632,8 +712,8 @@ describe('the browser half', () => {
     render(<View sessionId="s-mom" />)
     expect(screen.getByText(/临时勿扰到/u)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '妈' } })
-    fireEvent.click(screen.getByText('保存'))
-    await waitFor(() => { expect((value().people as { address?: string }[])[0]?.address).toBe('妈') })
+    await autosave()
+    expect((value().people as { address?: string }[])[0]?.address).toBe('妈')
     expect((value().people as { settings?: unknown }[])[0]?.settings).toEqual({ tempQuietFrom: 1, tempQuietUntil: until })
     fireEvent.click(await screen.findByText('取消临时勿扰'))
     await waitFor(() => { expect((value().people as { settings?: unknown }[])[0]?.settings).toBeUndefined() })
@@ -700,7 +780,7 @@ describe('the browser half', () => {
     fireEvent.change(hours, { target: { value: '10:30-11:30' } })
     fireEvent.blur(hours)
     fireEvent.click(screen.getByLabelText('不赶时间的整理放到 DeepSeek 谷价时段再做'))
-    await act(async () => { fireEvent.click(screen.getByText('保存')) })
+    await autosave()
     expect(JSON.stringify(mutations.at(-1))).toContain('"peakHours"')
     const ops = mutations.at(-1)?.ops as { path: string[]; value: unknown }[]
     expect(ops.find(op => op.path.at(-1) === 'peakHours')?.value).toBe('10:30-11:30')
@@ -726,11 +806,30 @@ describe('the browser half', () => {
     fireEvent.click(pro)
     expect(screen.getByRole('menu')).toBeTruthy()
     expect(flash.disabled).toBe(false)
-    fireEvent.click(screen.getByText('保存'))
-    await waitFor(() => { expect(mutations).toHaveLength(1) })
+    await autosave()
+    expect(mutations).toHaveLength(1)
     expect(mutations[0]?.ops).toEqual([{ op: 'set', path: ['workerModels'], value: [
       { provider: 'deepseek-account', model: 'deepseek-flash' }, { provider: 'deepseek-account', model: 'deepseek-pro' },
     ] }])
+  })
+
+  it('puts the shared settings back to the defaults after asking', async () => {
+    const { form, mutations } = fakeForm({ compactRatio: 0.75, offPeakWork: false, workerModels: [{ provider: 'deepseek-account', model: 'deepseek-pro' }] })
+    const { find } = loadClient(form)
+    const Settings = find('plugins.bundle.config', '@starsharryzhu/dsh-assistant')
+    render(<div><Settings view="page" /></div>)
+    fireEvent.click(screen.getByText('恢复默认'))
+    expect(screen.getByText(/^把这一页的设置都恢复成默认值？/u)).toBeTruthy()
+    fireEvent.click(screen.getByText('取消'))
+    expect(mutations).toHaveLength(0)
+    fireEvent.click(screen.getByText('恢复默认'))
+    await act(async () => { fireEvent.click(screen.getAllByText('恢复默认').at(-1) as HTMLElement) })
+    expect(mutations).toHaveLength(1)
+    const value = form.getSnapshot().value as Record<string, unknown>
+    expect(value).toMatchObject({ compactRatio: 0.5, offPeakWork: true, balanceCheckMinutes: 120, peakHours: '09:00-12:00,14:00-18:00', workerModels: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] })
+    expect((screen.getByLabelText('上下文达到多少时自动整理（%）') as HTMLInputElement).value).toBe('50')
+    expect(screen.getByText('已恢复默认。')).toBeTruthy()
+    expect((screen.getByText('恢复默认') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('encodes a QR code', () => {

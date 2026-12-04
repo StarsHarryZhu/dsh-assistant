@@ -18,7 +18,7 @@ Install `@starsharryzhu/dsh-assistant` from the Plugins page of DSH Desktop, or 
 dsh plugin --profile desktop add @starsharryzhu/dsh-assistant
 ```
 
-The two sub-plugins `@starsharryzhu/complete-subagent` and `@starsharryzhu/im-robot` are installed with it.
+Nothing else is needed: the two sub-plugins it uses are part of it.
 
 ## Architecture
 
@@ -26,44 +26,50 @@ Two hidden agent presets, one visible conversation:
 
 - **Parent (router)** — the chat. It talks to you, records simple facts with narrow tools over fixed files, and hands everything else to a worker with `delegate`. It has no general file writes, shell, web, or official subagent tool, so it never blocks on work and can take your next message at any time.
 - **Workers** — background sub-agents on their own preset, with the working toolset. Each gets a `cwd` and may modify only that sub-workspace (plus temporary directories); anything else needs `request_write_access`, which the parent answers.
-- **Parent as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the parent's own context is compacted automatically at a configurable ratio (50% by default).
+- **Parent as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, splits a big one among workers that run side by side, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the parent's own context is compacted automatically at a configurable ratio (50% by default).
 - **Permissions** — workspace write by default, with automatic refusal outside. The parent auto-approves in-workspace work that matches the task; a destructive or ambiguous change gets one plain-language question, never a modal. Each assistant can be set to read-only, workspace write, or full access.
-- **Isolation** — the parent's record tools exist only inside the two hidden presets, and other plugins' global tools never enter them. This package's tools never appear in normal sessions.
+- **Isolation** — the parent's record tools exist only inside the two hidden presets, and this package's tools never appear in normal sessions. Other plugins' tools do reach the assistant, so a new plugin works there at once (billion-context's context compression, for one), except those the parent's block list holds back: it gets no shell, file writes, web, other agents, widgets, host automation tasks, question tool, shared task board, official subagents, or change of working directory. Workers get every tool and every skill, the host's built-in skills included, so a plugin that opens its tools once its skill is loaded works there too.
 
 ## What you get
 
 - A sidebar row that opens the last assistant's conversation; the conversation title switches between assistants or creates one (name, form of address, workspace).
 - One long-running conversation per assistant, with automatic compaction.
 - Model and reasoning effort per conversation, and a multi-select list of worker models.
-- Records as plain files in the workspace: schedule (`ddl.md`), lists, memos, logs, profile, persona, projects. Passwords, card numbers, and ID numbers are never recorded.
+- A model notes table for the worker models: when a ticked model has no notes yet (or they are over 90 days old), the parent agent quietly has a worker look it up on the web (official docs, model card, pricing, independent evaluations) and records its strengths, weaknesses, and the effort that suits light, normal, and hard work; from then on it picks each worker's model and effort by that table, in every conversation. The table is kept in `~/.dsh/plugin-data/dsh-assisstant/subagents/model-notes.json`. When no ticked model fits a task, it asks you before trying one anyway.
+- A worker whose model runs out of quota mid-task is not started over: the parent agent moves it to another ticked model, and it carries on with everything it did so far, as when you switch models in a chat. Only when every model has refused does it tell you, once.
+- **Errors are not swallowed**: when a worker or the assistant itself fails, the assistant gets the error's own words. One it does not know is looked up on the web by a worker first; then it carries on, switches models, or tells you the real reason instead of a guess. A WeChat message whose answer failed gets the reason on WeChat too.
+- Records as plain files in the workspace: schedule (`ddl.md`), lists, memos, logs, profile, persona, projects. Passwords, card numbers, and ID numbers are never recorded. What is over is **deleted for good**: past and finished schedule items and things ticked off a week ago by themselves, and once a day the assistant goes over the rest — lists whose occasion has passed, memos no longer true, finished projects, logs of something that has ended. What still holds is never deleted for its age, and files in the workspace are never touched.
 - A schedule with reminders and a `/ddl` week view, a daily brief every morning, and a watchdog.
-- A heartbeat instead of automation tasks: the assistant wakes on its own every hour, and to the minute for what is due, and it can set its own wake-ups. Whether a heartbeat with nothing due calls the model is a setting.
+- A heartbeat instead of automation tasks: the assistant wakes on its own every hour, and to the minute for what is due, and it can set its own wake-ups. It also **plans its own work over the coming heartbeats** by leaving itself a note for the n-th one from now, so something long goes on step by step without you asking. Whether a heartbeat with nothing due calls the model is a setting.
+- **Unfinished work after a restart**: each time the app starts, every assistant is woken once and told which of its workers were cut off when the app closed. It decides which of them are still wanted and has them go on from where they stopped, with everything they had already done.
 - Quiet hours, daily and temporary. Reminders inside them move to the evening before or the next morning; other WeChat messages wait for their end. The assistant changes them only when you ask.
 - Your own time zone in the profile, worked out from where you say you are and from your schedule, never from the device.
 - A balance reminder for the DeepSeek account, with configurable wording.
-- WeChat through `im-robot`: scan to bind, and the assistant introduces itself; then chat from WeChat in the same conversation. The assistant decides for each reply whether it also goes to WeChat, so what you need to see reaches you there wherever you last wrote. Images, files, voice, and video you send are shown in the conversation and saved in the workspace's `IM/WeChat/` for 30 days (adjustable; 0 keeps them); the assistant copies a file out before working on it. Replies are text split into short messages; the assistant can also send pictures, videos, and files from its workspace, which show in WeChat as pictures, videos (MP4 and MOV), or files to open.
+- WeChat: scan to bind, and the assistant introduces itself; then chat from WeChat in the same conversation. The assistant decides for each reply whether it also goes to WeChat, so what you need to see reaches you there wherever you last wrote. Images, files, voice, and video you send are shown in the conversation and saved in the workspace's `IM/WeChat/` for 30 days (adjustable; 0 keeps them); the assistant copies a file out before working on it. Replies are text split into short messages; the assistant can also send pictures, videos, and files from its workspace, which show in WeChat as pictures, videos (MP4 and MOV), or files to open.
 - DeepSeek off-peak hours: work that can wait — tidying files and notes, going through old material, research with no deadline — waits until DeepSeek's peak hours are over (Monday to Friday, 09:00–12:00 and 14:00–18:00 Beijing time, when the API costs twice as much), and the assistant tells you when it will be done. Anything you are waiting for or asked for now, reminders, and replies never wait.
-- Tool isolation in both directions.
+- Tools kept apart in both directions by a block list.
 
 ## Settings
 
 - **Plugins page** (shared by every assistant): worker models, compaction ratio, balance threshold and check interval, reminder wording, persona and profile limits, whether work that can wait goes in DeepSeek's off-peak hours, and the peak hours themselves (Beijing time, Monday to Friday; empty for none).
 - **Each assistant's Settings tab**: name and form of address, permission (also in the IM tab), reminder lead time, daily brief time, heartbeat interval and idle wake, quiet hours, watchdog timeout, WeChat switch and message length. Its **Shared settings** button opens the Plugins page settings.
 
-Numbers can be cleared and retyped; values are corrected when the field is left.
+Changes save themselves a moment after you make them; numbers and times save when you leave the field, after being corrected. Numbers can be cleared and retyped. **Restore defaults** (asked once more) puts the page back to its defaults; on an assistant's tab its name, form of address, and workspace stay.
 
 ## Sub-plugins
 
-Pinned as exact versions in `dependencies` and mounted only inside the two hidden presets:
+The assistant carries its own copies of two plugins that also exist on their own:
 
 - `@starsharryzhu/complete-subagent` — the delegation tools, worker model choice, and write-access requests.
 - `@starsharryzhu/im-robot` — the WeChat bridge.
 
-Installing either one standalone switches the bundled copy off automatically.
+Both are listed among the assistant's components on the Plugins page, where each can be switched off: without Complete Subagent the assistant cannot delegate, and without IM Robot it cannot use WeChat.
+
+It only ever uses its own copies, also while one of them is off. Installing, updating, switching off, or removing either plugin in DSH changes nothing in the assistant: an installed one works for your other conversations, with its own files and accounts, and never for the assistant's. WeChat accounts bound with an earlier version are taken over by themselves, without scanning again.
 
 ## Status and roadmap
 
-Working today: the parent/worker split, per-worker model and reasoning effort, workspace confinement with parent-approved access, automatic compaction, records, schedule and reminders, heartbeats and quiet hours, WeChat in and out, off-peak work, and the watchdog.
+Working today: the parent/worker split, per-worker model and reasoning effort, workspace confinement with parent-approved access, automatic compaction, records that are kept tidy, schedule and reminders, heartbeats with the assistant's own plans, work taken up again after a restart, quiet hours, WeChat in and out, off-peak work, and the watchdog.
 
 Next: single-window self-management for the parent agent — its own context, model choice, and long-running work handled in the same conversation, with fewer handoffs and less supervision.
 
@@ -72,8 +78,13 @@ Next: single-window self-management for the parent agent — its own context, mo
 - The sidebar's content search can still find assistant conversations.
 - WeChat lets the assistant write first only for about a day after your last WeChat message (more precisely, third-party reports say so; Tencent documents no rule). Shortly before that — and before quiet hours if it would close in them or soon after — the assistant asks you on WeChat to reply once. If the day has passed anyway, what could not be sent waits and goes out as soon as you write on WeChat again (up to a day old), and the IM tab says so.
 - Heartbeats stop while the app is closed or the computer sleeps; what is still ahead is given on waking.
+- Each start of the app and each day's tidying cost one model call per assistant, more when there is something to do.
+- Antigravity models from dsh-agy-link get neither the assistant's instructions nor its tools unless that plugin's `mcpBridge` and `forwardSystemPrompt` are on (both are off by default), so they cannot delegate, keep records, or plan heartbeats; their own file and shell tools are not limited by the assistant's permission.
 - The app keeps its own copy of every image and file shown in a conversation, even after `IM/WeChat/` has removed the original.
+- With complete-subagent also installed, version 0.2.0 or later is needed on DSH 0.2.1-rc.5; an older one hides the assistant's delegation tools there.
 - Only tools are isolated; global prompt contexts injected by other plugins are not filtered.
+- The block list names only tools known to clash with the assistant's design; a new plugin's tool that clashes (one that writes files or runs commands from the host process) reaches the assistant until it is added.
+- With billion-context installed, the host's own compaction is off in the assistant as everywhere: the auto-compaction setting does nothing, `/compact` is gone, and billion-context's prompts have the model compress its context itself.
 - The assistant cannot send voice messages; an audio file goes as a file. Only files inside the assistant's workspace can be sent, up to 100 MB each. Voice you send stays as raw SILK audio, with WeChat's transcript as its text.
 - Chinese public holidays are not tracked: on one, work that can wait still waits for the usual peak hours to end. If your workers run a model that is not DeepSeek's, turn the off-peak switch off.
 - Choosing a model in an assistant's conversation also makes it the default for new conversations, as in any conversation.

@@ -8,9 +8,6 @@
  * Nothing is written outside that directory, nothing touches the network, and an
  * existing real directory is never replaced.
  *
- * The sub-plugins (`complete-subagent`, `im-robot`) are linked from sibling
- * folders the same way until their pinned versions are published.
- *
  * Usage: `node scripts/link-dev.mjs`. Set `DSH_CHECKOUT` when the checkout is not at
  * `../../deepseek-harness` relative to this package.
  * @module dsh-assisstant/scripts/link-dev
@@ -49,16 +46,6 @@ const PACKAGES = [
   ['@deepseek-ai/cordis', ['apps/cli', 'vendor/cordis']],
   ['@deepseek-ai/schemastery', ['vendor/schemastery']],
   ['@deepseek-ai/dsh-tools', ['packages/core/tools']],
-  ['@deepseek-ai/dsh-app-boot', ['packages/boot/app-boot']],
-]
-
-/**
- * Sub-plugins linked from sibling folders until their pinned versions are on
- * npm; a missing sibling is reported and skipped.
- */
-const SIBLINGS = [
-  ['complete-subagent', join(ROOT, '..', 'complete-subagent')],
-  ['im-robot', join(ROOT, '..', 'im-robot')],
 ]
 
 if (!existsSync(join(CHECKOUT, 'package.json'))) {
@@ -75,13 +62,6 @@ for (const [name, anchors] of PACKAGES) {
     continue
   }
   console.log(`${link(name, target)}  ${name} -> ${target}`)
-}
-for (const [name, directory] of SIBLINGS) {
-  if (!existsSync(join(directory, 'package.json'))) {
-    console.log(`skip    ${name}: no sibling at ${directory}`)
-    continue
-  }
-  console.log(`${link(name, realpathSync(directory))}  ${name} -> ${directory}`)
 }
 process.exit(failed ? 1 : 0)
 

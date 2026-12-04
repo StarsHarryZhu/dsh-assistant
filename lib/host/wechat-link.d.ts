@@ -1,8 +1,8 @@
 /**
- * The bridge between the page's WeChat requests and the im-robot service.
+ * The bridge between the page's WeChat requests and the assistant's own im-robot.
  *
  * The page writes a request into the settings row (`wechatRequest`, a new
- * nonce each time); this class runs it against `imRobot` and reports every
+ * nonce each time); this class runs it against the robot and reports every
  * state back through `writeState`, which the page reads to draw the QR code
  * and the binding status. A person's binding id is their person id.
  * @module dsh-assisstant/host/wechat-link
@@ -11,7 +11,7 @@ import type { Person, WechatRequest, WechatState } from '../shared/settings.ts';
 import type { ImBindingStatus, ImRobotLike } from './types.ts';
 /** What the link needs from the plugin. */
 export interface WechatLinkDeps {
-    /** The im-robot service, or undefined while the sub-plugin is off. */
+    /** The assistant's own im-robot, or undefined while the host services it needs are not up. */
     robot(): ImRobotLike | undefined;
     /** The current assistant list. */
     people(): readonly Person[];
@@ -27,12 +27,13 @@ export interface WechatLinkDeps {
 }
 /** Plain-language reasons shown on the page. */
 export declare const REASONS: {
-    readonly noRobot: "微信组件没有加载，请在插件页确认 im-robot 已启用。";
+    readonly noRobot: "微信组件没有运行。应用刚打开的话，请等几秒再试；如果关掉了，请到左侧「插件」里的「助理」，打开「IM 机器人」。";
     readonly noSession: "这个助理的对话还没建好，请稍等几秒再绑定。";
     readonly unknown: "绑定没有成功，请再试一次。";
-    readonly outdated: "微信组件版本太旧，不支持这个操作，请更新 im-robot。";
     readonly failed: "操作没有成功，请再试一次。";
 };
+/** @returns a plain-language reason followed by the error itself, so that a failure never hides what went wrong. */
+export declare function reasonWith(reason: string, error: unknown): string;
 /** Runs WeChat requests, one login at a time per person. */
 export declare class WechatLink {
     private readonly deps;
@@ -53,17 +54,21 @@ export declare class WechatLink {
      */
     handle(request: WechatRequest | undefined): Promise<void>;
     /**
-     * Mirror an `im-robot/status` event into a bound person's stored state;
+     * Mirror a status report into a bound person's stored state;
      * other states (a login in progress, unbound) are left alone.
      */
     syncStatus(personId: string, status: ImBindingStatus): Promise<void>;
+    /** The robot has just come up: a notice about an operation it could not run before no longer holds. */
+    ready(personId: string): Promise<void>;
+    /** The robot is not running: a bound account is not connected, and the page says why. */
+    stopped(personId: string): Promise<void>;
     /** Merge fields into a bound person's state, keeping what the page already shows. */
     private merge;
     /**
-     * Run one of im-robot's newer per-binding operations and merge its result.
+     * Run one per-binding operation and merge its result.
      * @param personId - the binding.
-     * @param run - the operation, or undefined when im-robot does not offer it.
      * @param label - for the warning when it throws.
+     * @param run - the operation.
      */
     private operate;
     /** Restart a binding's connection now. */

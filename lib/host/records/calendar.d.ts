@@ -46,6 +46,13 @@ export declare function invalidTiming(item: Partial<CalendarItem>): string | und
 /** @returns whether the user asked for no reminder of this item. */
 export declare function isMuted(entry: Pick<DdlEntry, 'title'>): boolean;
 /**
+ * Remove what is over from the file: past dated items, and undated items done over a week ago.
+ * @param text - the file.
+ * @param now - the current instant.
+ * @returns the new text, or undefined when nothing is over.
+ */
+export declare function pruneCalendar(text: string, now: number): string | undefined;
+/**
  * Add an item.
  * @param text - the file, undefined when absent.
  * @param item - the new item.

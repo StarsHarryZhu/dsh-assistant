@@ -1,11 +1,29 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Config, apply } from '../src/index.ts'
+import * as subagentsRow from '../src/complete-subagent.ts'
+import * as wechatRow from '../src/im-robot.ts'
+import { REASONS } from '../src/host/wechat-link.ts'
 import type { AssistantService } from '../src/host/service.ts'
 import type { ImLoginState } from '../src/host/types.ts'
+import type { OwnWechatOptions } from '../src/host/own-wechat.ts'
 import { FakeContext, fakeAgent, fakeSession } from './helpers.ts'
+
+const own = vi.hoisted(() => ({
+  subagents: undefined as unknown as object,
+  startWechat: undefined as unknown as (scope: unknown, options: never) => unknown,
+}))
+vi.mock('../src/host/own-subagents.ts', async original => ({
+  ...await original<object>(),
+  SUBAGENT_SERVICES: [],
+  OwnSubagents: class { constructor() { Object.assign(this, own.subagents) } },
+}))
+vi.mock('../src/host/own-wechat.ts', async original => ({
+  ...await original<object>(),
+  startWechat: (scope: unknown, options: never) => own.startWechat(scope, options),
+}))
 
 /** The preset registry as DSH 0.2.1-rc.5 has it: no `presetForSession`, which came in 0.2.2-alpha.2. */
 class OldRegistry {
@@ -20,7 +38,7 @@ class Registry extends OldRegistry {
 const mounted: FakeContext[] = []
 afterEach(() => { for (const ctx of mounted.splice(0)) ctx.dispose() })
 
-function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegistry; services?: Record<string, unknown> } = {}) {
+function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegistry; services?: Record<string, unknown>; rows?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsa-plugin-'))
   const store: Record<string, unknown> = { ...initial }
   const config = new Proxy({}, { get: (_target, key: string) => ({ get: () => store[key] }) })
@@ -35,6 +53,33 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegi
   const titles = new Map<string, { title: string; source: { kind: string } }>()
   const renames: string[] = []
   let ctx: FakeContext
+  const wechat: { options?: OwnWechatOptions } = {}
+  // The own copies are replaced by recorders here; their modules have specs with the real vendored code.
+  const starts: unknown[] = []
+  own.subagents = { start: (row: unknown) => { starts.push(row) }, running: false, mount: () => undefined, setChildModels: (models: unknown) => { childModels.push(models) } }
+  own.startWechat = (_scope: unknown, options: OwnWechatOptions) => {
+    wechat.options = options
+    return {
+        async *login(bindingId: string) {
+          robotCalls.push(`login:${bindingId}`)
+          for (const state of loginStates) yield state
+        },
+        bind: async (bindingId: string, target: { sessionId: string }) => { robotCalls.push(`bind:${bindingId}:${target.sessionId}`) },
+        unbind: async (bindingId: string) => { robotCalls.push(`unbind:${bindingId}`) },
+        status: () => ({ bound: false }),
+        setBindingOptions: (bindingId: string, options: unknown) => {
+          robotCalls.push(`binding-options:${bindingId}:${JSON.stringify(options)}`)
+          return { bound: true }
+        },
+        send: (bindingId: string, text: string) => { robotCalls.push(`send:${bindingId}:${text}`) },
+        route: (bindingId: string, route: { chat: boolean; notBefore?: number; files?: readonly string[] }) => {
+          robotCalls.push(`route:${bindingId}:${route.chat}${route.notBefore === undefined ? '' : ':held'}${route.files === undefined ? '' : `:${route.files.join('|')}`}`)
+          return true
+        },
+      reconnect: async () => ({ bound: true }),
+      diagnose: async () => ({ ok: true, checks: [] }),
+    }
+  }
   const services = {
     agents: { get: (id: string) => agents.get(id), list: () => agents.values() },
     agentPresets: registry,
@@ -69,22 +114,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegi
         return snapshot
       },
     },
-    completeSubagent: { setChildModels: (models: unknown) => { childModels.push(models) } },
-    imRobot: {
-      async *login(bindingId: string) {
-        robotCalls.push(`login:${bindingId}`)
-        for (const state of loginStates) yield state
-      },
-      bind: async (bindingId: string, target: { sessionId: string }) => { robotCalls.push(`bind:${bindingId}:${target.sessionId}`) },
-      unbind: async (bindingId: string) => { robotCalls.push(`unbind:${bindingId}`) },
-      status: () => ({ bound: false }),
-      setBindingOptions: (bindingId: string, options: unknown) => { robotCalls.push(`binding-options:${bindingId}:${JSON.stringify(options)}`) },
-      send: (bindingId: string, text: string) => { robotCalls.push(`send:${bindingId}:${text}`) },
-      route: (bindingId: string, route: { chat: boolean; notBefore?: number; files?: readonly string[] }) => {
-        robotCalls.push(`route:${bindingId}:${route.chat}${route.notBefore === undefined ? '' : ':held'}${route.files === undefined ? '' : `:${route.files.join('|')}`}`)
-        return true
-      },
-    },
+    credentials: { resolve: async () => undefined },
     schedule: {
       list: async ({ sessionId }: { sessionId: string }) => (sessionId === 's-mom' ? [{ id: 'old-1' }, { id: 'old-2' }] : []),
       delete: async ({ sessionId, id }: { sessionId: string; id: string }) => { scheduleCalls.push(`${sessionId}:${id}`) },
@@ -95,9 +125,17 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegi
   mounted.push(ctx)
   apply(ctx as never, config as never)
   const service = ctx.get('dshAssisstant') as AssistantService
+  /** Switch one of the sub-plugins' rows on. */
+  const row = (plugin: { apply(ctx: never): void }): FakeContext => {
+    const scope = new FakeContext({ ...services, dshAssisstant: service })
+    mounted.push(scope)
+    plugin.apply(scope as never)
+    return scope
+  }
+  if (host.rows !== false) for (const plugin of [subagentsRow, wechatRow]) row(plugin)
   const settle = () => new Promise(resolve => setTimeout(resolve, 10))
   const update = (patch: Record<string, unknown>) => services.settings.mutate('dsh-assisstant', Object.entries(patch).map(([key, value]) => ({ path: [key], value })))
-  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, service, settle, update, root, setLogin: (states: ImLoginState[]) => { loginStates = states } }
+  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, wechat, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states } }
 }
 
 describe('the settings row', () => {
@@ -208,6 +246,42 @@ describe('the settings row', () => {
     expect(user.session.appended).toEqual([{ type: 'sandbox/mode', data: { mode: 'read-only' } }])
   })
 
+  it('wakes an assistant after a start of the app with the workers that were cut off, and tidies by itself what is over', async () => {
+    vi.useFakeTimers()
+    try {
+      const folder = mkdtempSync(join(tmpdir(), 'dsa-start-'))
+      // Quiet hours off, so the hour the specs run at does not matter.
+      const people = [{ id: 'start', name: '阿福', cwd: folder, sessionId: 'start-r', settings: { quietStart: '', quietEnd: '', dailyBriefTime: '' } }]
+      const LAUNCH = Symbol.for('dsh-assisstant.launch')
+      const first = setup({ people })
+      for (const id of ['start-w1', 'start-w2', 'start-other']) first.registry.presets.set(id, 'dsh-assisstant-worker')
+      first.registry.presets.set('start-r', 'dsh-assisstant')
+      const conversation = fakeSession('start-r')
+      const worker = fakeSession('start-w1', { parentSession: 'start-r' })
+      const done = fakeSession('start-w2', { parentSession: 'start-r' })
+      first.ctx.emit('session/event', conversation, { type: 'subagent/catalog', data: { childId: 'start-w1', label: 'Find the train' } })
+      for (const session of [worker, done, fakeSession('start-other', { parentSession: 'nobody' })]) first.ctx.emit('session/event', session, { type: 'turn/start' })
+      first.ctx.emit('session/event', done, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      first.ctx.emit('session/event', worker, { type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'disposed' } } } })
+      first.ctx.dispose()
+      delete (globalThis as Record<symbol, unknown>)[LAUNCH]
+
+      writeFileSync(join(folder, 'ddl.md'), '# DDL\n\n- [ ] 2020-01-01T10:00Z · 日程 · 过去的\n')
+      const second = setup({ people })
+      await vi.advanceTimersByTimeAsync(180_000)
+      expect(second.prompts).toHaveLength(1)
+      expect(second.prompts[0]?.sessionId).toBe('start-r')
+      expect(second.prompts[0]?.text).toContain('This app has just started; it last ran until')
+      expect(second.prompts[0]?.text).toContain('- start-w1 "Find the train", at work since')
+      expect(second.prompts[0]?.text).not.toContain('start-w2')
+      expect(second.prompts[0]?.text).not.toContain('start-other')
+      expect(readFileSync(join(folder, 'ddl.md'), 'utf8')).not.toContain('过去的')
+      expect(second.ctx.warnings).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('titles each assistant conversation with its assistant\'s name and keeps it', async () => {
     const { ctx, agents, registry, titles, renames, update, settle } = setup({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 'r1' }] })
     const user = fakeAgent(fakeSession('r1'))
@@ -263,10 +337,10 @@ describe('the settings row', () => {
   })
 
   it('tracks where the latest input came from', () => {
-    const { ctx, service, registry } = setup()
+    const { ctx, service, registry, wechat } = setup()
     const session = fakeSession('r1')
     registry.presets.set('r1', 'dsh-assisstant')
-    ctx.emit('im-robot/inbound', 'r1', 'wechat')
+    wechat.options?.inbound('r1')
     expect(service.lastInput('r1')).toBe('wechat')
     ctx.emit('session/event', session, { type: 'user/message', data: { source: { kind: 'user', clientTimeZone: 'Asia/Shanghai' } } })
     expect(service.lastInput('r1')).toBe('web')
@@ -359,7 +433,63 @@ describe('the settings row', () => {
     expect((store.people as { settings: unknown }[])[0]?.settings).toEqual({ reminderLeadMinutes: 10, quietStart: '23:00' })
   })
 
-  it('tells complete-subagent which models workers may run, and again when they change', async () => {
+  it('has an installed im-robot let go of accounts that are the assistant\'s, and of nothing else', () => {
+    const calls: string[] = []
+    setup({ people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom' }, { id: 'kid', name: '孩子', cwd: '/k', sessionId: 's-kid' }] }, {
+      services: {
+        imRobot: {
+          status: (id: string) => ({ bound: id === 'mom' }),
+          setBindingOptions: (id: string, options: unknown) => { calls.push(`${id}:${JSON.stringify(options)}`) },
+        },
+      },
+    })
+    expect(calls).toEqual(['mom:{"enabled":false}'])
+  })
+
+  it('runs each sub-plugin for as long as its own row is on', () => {
+    expect(subagentsRow.inject[0]).toBe('dshAssisstant')
+    expect(wechatRow.inject).toEqual(['dshAssisstant', 'credentials', 'sessionController'])
+    const { service, starts, row } = setup({
+      people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom' }],
+      wechatState: { mom: { status: 'bound', updatedAt: 1 } },
+    }, { rows: false })
+    const mom = service.people()[0]!
+    expect(starts).toEqual([])
+    expect(service.chatConnected(mom)).toBe(false)
+    const subagents = row(subagentsRow)
+    expect(starts).toEqual([subagents])
+    const wechat = row(wechatRow)
+    expect(service.chatConnected(mom)).toBe(true)
+    wechat.dispose()
+    expect(service.chatConnected(mom)).toBe(false)
+  })
+
+  it('says on the page that WeChat is off only once its row has been gone for a while', async () => {
+    vi.useFakeTimers()
+    try {
+      const { store, row } = setup({
+        people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom' }],
+        wechatState: { mom: { status: 'bound', connected: true, updatedAt: 1 } },
+      }, { rows: false })
+      const state = () => (store.wechatState as Record<string, { connected?: boolean; notice?: string }>).mom
+      const first = row(wechatRow)
+      first.dispose()
+      await vi.advanceTimersByTimeAsync(5_000)
+      const second = row(wechatRow)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state()).toEqual({ status: 'bound', connected: true, updatedAt: 1 })
+      second.dispose()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state()).toMatchObject({ connected: false, notice: REASONS.noRobot })
+      row(wechatRow)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(state()?.notice).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells its own complete-subagent which models workers may run, and again when they change', async () => {
     const { childModels, update } = setup({ workerModels: [{ provider: 'p', model: 'a' }, { provider: 'p', model: 'b' }] })
     expect(childModels.at(-1)).toEqual([{ provider: 'p', model: 'a' }, { provider: 'p', model: 'b' }])
     await update({ workerModels: [{ provider: 'p', model: 'b' }] })

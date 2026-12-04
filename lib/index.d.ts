@@ -7,13 +7,17 @@
  * - hides the `dsh-assisstant` preset from every preset list;
  * - creates each new user's conversation (a session on the hidden
  *   preset in their folder) and writes it back into the assistant list;
- * - tells complete-subagent which models workers may run;
+ * - runs the assistant's own copies of complete-subagent and im-robot for as long
+ *   as their rows are on, tells the first which models workers may run, and keeps
+ *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
- * - runs the page's WeChat requests against the im-robot sub-plugin and
- *   stores each binding state for the page to draw;
+ * - runs the page's WeChat requests against its im-robot and stores each binding
+ *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
- *   versions left in the host.
+ *   versions left in the host;
+ * - writes down which turns are running, and tells each assistant at the next start
+ *   of the app what was cut off.
  * @module dsh-assisstant
  */
 import type { Context, Volatile } from '@deepseek-ai/cordis';

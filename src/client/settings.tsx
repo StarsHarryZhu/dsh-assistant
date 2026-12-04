@@ -2,17 +2,18 @@
  * The settings pages, laid out alike: the settings every assistant shares on
  * the Plugins screen (worker models, compaction, the balance reminder, persona
  * and profile limits, and DeepSeek's peak hours), and each assistant's own in its conversation's settings
- * tab (its name and form of address, its permission, schedule, heartbeat, quiet
- * hours, watchdog, WeChat, and removing it). Each saves through the host's settings form of the row.
+ * tab (its name and form of address, its permission, schedule, heartbeat, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
+ * through the host's settings form of the row, and offers to put its settings
+ * back to the defaults.
  * @module dsh-assisstant/client/settings
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
-import { ASSISTANT_DEFAULTS, COMPACT_RATIO_RANGE, DEFAULTS, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MAX_WECHAT_MEDIA_DAYS, MIN_WATCHDOG_MINUTES, MIN_WECHAT_REPLY_CHARS, assistantSettings, readWorkerModels } from '../shared/settings.ts'
-import type { AssistantSettings, Person, WorkerModel } from '../shared/settings.ts'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { COMPACT_RATIO_RANGE, DEFAULTS, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MAX_WECHAT_MEDIA_DAYS, MIN_WATCHDOG_MINUTES, MIN_WECHAT_REPLY_CHARS, assistantSettings, readWorkerModels } from '../shared/settings.ts'
+import type { Person, WorkerModel } from '../shared/settings.ts'
 import { formatPeakHours, parsePeakHours } from '../shared/peak.ts'
-import { assistantsView, clearTemporaryQuiet, removePerson, updateAssistant, useForm } from './assistants.ts'
-import type { AssistantsView } from './assistants.ts'
+import { assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
+import type { AssistantPatch, AssistantsView } from './assistants.ts'
 import type { CatalogGroup, ConfigFormLike, PathOp, RemoteSessionLike, Translate, UiWorkspaceLike } from './host.ts'
 import { fallbackT } from './locales.ts'
 import { PermissionSetting } from './im.tsx'
@@ -87,31 +88,144 @@ export function readValues(value: Record<string, unknown> | undefined): Values {
   return values
 }
 
-/**
- * The edits that turn the stored values into the draft.
- * @param stored - the saved values.
- * @param draft - the edited values.
- * @returns one `set` per changed field.
- */
-export function changes(stored: Values, draft: Values): PathOp[] {
-  return Object.keys(draft)
-    .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(stored[key]))
-    .map(key => ({ op: 'set', path: [key], value: draft[key] }))
+/** @returns one `set` per value. */
+function setOps(values: Readonly<Record<string, unknown>>): PathOp[] {
+  return Object.entries(values).map(([key, value]) => ({ op: 'set', path: [key], value }))
 }
 
-/** The save button and what became of the latest save. */
-function SaveRow(props: { disabled: boolean; status: SaveStatus; onSave: () => void; t: Translate }): ReactNode {
+/** How long the page waits after the last change before saving, so a word typed is one write. */
+export const SAVE_DELAY_MS = 600
+
+/** How long it waits before trying a refused write once more, by then over the latest stored values. */
+const RETRY_MS = 500
+
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'restored' | 'failed'
+
+/** @returns whether two values are the same setting. */
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** @returns whether the write went through, trying a refused one once more. */
+async function retried(write: () => Promise<boolean>): Promise<boolean> {
+  if (await write()) return true
+  await new Promise(resolve => setTimeout(resolve, RETRY_MS))
+  return write()
+}
+
+/** A settings page's values as shown, and the ways to change them. */
+interface AutoSave<V> {
+  /** The stored values with the user's edits over them. */
+  readonly values: Readonly<Record<string, V>>
+  readonly status: SaveStatus
+  /** Edit one value; one that is not `ready` (a number half typed, an empty name) waits until it is. */
+  change(key: string, value: V, ready?: boolean): void
+  /** Drop an edit, showing the stored value again. */
+  discard(key: string): void
+  /** Drop every edit and run the write that puts the defaults back. */
+  restore(write: () => Promise<boolean>): void
+}
+
+/**
+ * The edits over the stored values, saved on their own a moment after the
+ * last change (the user's choice, 2026-11-30, replacing the Save button). Only
+ * what the user changed is held and written, so a value stored meanwhile by
+ * the host (a time the assistant set from the chat) shows at once and is not
+ * written over. Writes run one at a time, a refused one is tried once more,
+ * and leaving the page saves what is still waiting.
+ * @param stored - the stored values.
+ * @param write - saves the changed values, reading what is stored at that moment; resolves false when refused.
+ * @param enabled - false while the profile cannot be written.
+ * @returns the values to show and the ways to change them.
+ */
+function useAutoSave<V>(stored: Readonly<Record<string, V>>, write: (changed: Readonly<Record<string, V>>) => Promise<boolean>, enabled: boolean): AutoSave<V> {
+  const [edits, setEdits] = useState<Readonly<Record<string, V>>>({})
+  const [status, setStatus] = useState<SaveStatus>('idle')
+  const latest = useRef({ edits, stored, write, enabled })
+  latest.current = { edits, stored, write, enabled }
+  const waiting = useRef(new Set<string>())
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const mounted = useRef(true)
+  const report = (next: SaveStatus): void => {
+    if (mounted.current) setStatus(next)
+  }
+  const run = (task: () => Promise<void>): void => {
+    queue.current = queue.current.then(task, task)
+  }
+  const save = async (): Promise<void> => {
+    const { edits: pending, stored: current, enabled: writable } = latest.current
+    const changed = Object.fromEntries(Object.entries(pending).filter(([key, value]) => !waiting.current.has(key) && !same(value, current[key])))
+    if (!writable || Object.keys(changed).length === 0) return
+    report('saving')
+    report(await retried(() => latest.current.write(changed)) ? 'saved' : 'failed')
+  }
+  const flush = (): void => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    run(save)
+  }
+  // An edit leaves once the stored value has caught up with it, so a later change by the host shows.
+  const storedKey = JSON.stringify(stored)
+  useEffect(() => {
+    setEdits(now => Object.fromEntries(Object.entries(now).filter(([key, value]) => waiting.current.has(key) || !same(value, stored[key]))))
+  }, [storedKey])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (timer.current !== undefined) flush()
+    }
+  }, [])
+  return {
+    values: { ...stored, ...edits },
+    status,
+    change(key, value, ready = true) {
+      if (ready) waiting.current.delete(key)
+      else waiting.current.add(key)
+      setStatus('idle')
+      setEdits(now => ({ ...now, [key]: value }))
+      clearTimeout(timer.current)
+      timer.current = setTimeout(flush, SAVE_DELAY_MS)
+    },
+    discard(key) {
+      waiting.current.delete(key)
+      setEdits(({ [key]: _dropped, ...rest }) => rest)
+    },
+    restore(reset) {
+      clearTimeout(timer.current)
+      timer.current = undefined
+      waiting.current.clear()
+      setEdits({})
+      run(async () => {
+        report('saving')
+        report(await retried(reset) ? 'restored' : 'failed')
+      })
+    },
+  }
+}
+
+/** The way back to the defaults, asked once more before it happens, and what became of the latest write. */
+function RestoreRow(props: { disabled: boolean; status: SaveStatus; confirm: string; onRestore: () => void; t: Translate }): ReactNode {
   const { t, status } = props
+  const [asking, setAsking] = useState(false)
+  if (asking) {
+    return (
+      <div className="dsa-row dsa-confirm">
+        <p>{props.confirm}</p>
+        <button type="button" className="dsa-button dsa-primary" onClick={() => { setAsking(false); props.onRestore() }}>{t('settings.restore')}</button>
+        <button type="button" className="dsa-button" onClick={() => { setAsking(false) }}>{t('form.cancel')}</button>
+      </div>
+    )
+  }
+  const note = { idle: 'settings.autosave', saving: 'settings.saving', saved: 'settings.saved', restored: 'settings.restored', failed: 'settings.failed' }[status]
   return (
     <div className="dsa-row">
-      <button type="button" className="dsa-button dsa-primary" disabled={props.disabled || status === 'saving'} onClick={props.onSave}>{t('settings.save')}</button>
-      {status === 'saved' && <span className="dsa-note">{t('settings.saved')}</span>}
-      {status === 'failed' && <span className="dsa-note dsa-error">{t('settings.failed')}</span>}
+      <button type="button" className="dsa-button dsa-primary" disabled={props.disabled || status === 'saving'} onClick={() => { setAsking(true) }}>{t('settings.restore')}</button>
+      <span className={status === 'failed' ? 'dsa-note dsa-error' : 'dsa-note'}>{t(note)}</span>
     </div>
   )
 }
-
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed'
 
 /**
  * Build the Plugins screen's settings component over the form and the model catalog.
@@ -128,7 +242,7 @@ export function createSettings(form: ConfigFormLike, getSession: () => RemoteSes
       return t('settings.summary', { ratio: Math.round(Number(stored.compactRatio) * 100) })
     }
     if (snapshot.status !== 'ready') return <p className="dsa-note">{t('settings.loading')}</p>
-    return <SettingsPage form={form} stored={stored} writable={snapshot.writable !== false} revision={snapshot.revision} getSession={getSession} t={t} />
+    return <SettingsPage form={form} stored={stored} writable={snapshot.writable !== false} getSession={getSession} t={t} />
   }
 }
 
@@ -136,19 +250,48 @@ function SettingsPage(props: {
   form: ConfigFormLike
   stored: Values
   writable: boolean
-  revision: number | undefined
   getSession: () => RemoteSessionLike | undefined
   t: Translate
 }): ReactNode {
-  const { t } = props
-  const storedKey = JSON.stringify(props.stored)
-  const [draft, setDraft] = useState<Values>(props.stored)
-  const [status, setStatus] = useState<SaveStatus>('idle')
+  const { t, form } = props
+  // Each value is its own field of the row, so a write needs no revision: it changes only what it names.
+  const auto = useAutoSave(props.stored, changed => form.mutate(setOps(changed)), props.writable)
+  const values = auto.values
+  const groups = useCatalog(props.getSession)
+
+  return (
+    <div className="dsa-settings">
+      {!props.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
+      {GROUPS.map(group => (
+        <section key={group} className="dsa-group">
+          <h3>{t(`settings.group.${group}`)}</h3>
+          {group === 'model' && (
+            <WorkerModels label={t('settings.workerModels')} hint={groups === null ? t('settings.workerModels.catalogFailed') : t('settings.workerModels.hint')}
+              selected={values.workerModels as readonly WorkerModel[]} groups={groups ?? []}
+              onChange={(models) => { auto.change('workerModels', models) }} />
+          )}
+          {FIELDS.filter(field => field.group === group).map(field => (
+            <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+              onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
+          ))}
+        </section>
+      ))}
+      <RestoreRow disabled={same(props.stored, SHARED_DEFAULTS) || !props.writable} status={auto.status} confirm={t('settings.restore.shared')}
+        onRestore={() => { auto.restore(() => form.mutate(setOps(SHARED_DEFAULTS))) }} t={t} />
+    </div>
+  )
+}
+
+/**
+ * The host's model catalog.
+ * @param getSession - the live remote session.
+ * @returns undefined while it loads, null when it cannot be read, else its provider groups.
+ */
+function useCatalog(getSession: () => RemoteSessionLike | undefined): readonly CatalogGroup[] | undefined | null {
   const [groups, setGroups] = useState<readonly CatalogGroup[] | undefined | null>(undefined)
-  useEffect(() => { setDraft(props.stored) }, [storedKey])
   useEffect(() => {
     let alive = true
-    const session = props.getSession()
+    const session = getSession()
     if (session === undefined) {
       setGroups(null)
       return
@@ -158,37 +301,11 @@ function SettingsPage(props: {
     }, () => { if (alive) setGroups(null) })
     return () => { alive = false }
   }, [])
-
-  const ops = changes(props.stored, draft)
-  const set = (key: string, value: Values[string]): void => {
-    setStatus('idle')
-    setDraft(current => ({ ...current, [key]: value }))
-  }
-  const save = async (): Promise<void> => {
-    setStatus('saving')
-    setStatus(await props.form.mutate(ops, props.revision) ? 'saved' : 'failed')
-  }
-  return (
-    <div className="dsa-settings">
-      {!props.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
-      {GROUPS.map(group => (
-        <section key={group} className="dsa-group">
-          <h3>{t(`settings.group.${group}`)}</h3>
-          {group === 'model' && (
-            <WorkerModels label={t('settings.workerModels')} hint={groups === null ? t('settings.workerModels.catalogFailed') : t('settings.workerModels.hint')}
-              selected={draft.workerModels as readonly WorkerModel[]} groups={groups ?? []}
-              onChange={(models) => { set('workerModels', models) }} />
-          )}
-          {FIELDS.filter(field => field.group === group).map(field => (
-            <FieldInput key={field.key} field={field} value={draft[field.key] as Value} label={t(`settings.${field.key}`)}
-              onChange={(value) => { set(field.key, value) }} />
-          ))}
-        </section>
-      ))}
-      <SaveRow disabled={ops.length === 0 || !props.writable} status={status} onSave={() => { void save() }} t={t} />
-    </div>
-  )
+  return groups
 }
+
+/** The shared settings as a fresh install has them. */
+const SHARED_DEFAULTS: Values = readValues(undefined)
 
 /** What an assistant's settings tab reads and does. */
 export interface AssistantSettingsDeps {
@@ -211,34 +328,27 @@ export function createAssistantSettings(deps: AssistantSettingsDeps) {
   }
 }
 
-/** Settings saved on their own elsewhere (the permission picker), so the draft never holds them. */
-const SAVED_ELSEWHERE: ReadonlySet<string> = new Set(['sandboxMode'])
-
-/** @returns the stored name, form of address, and settings of one assistant, as the draft edits them. */
-function assistantDraft(person: Person): Record<string, Value> {
-  const settings = Object.entries(assistantSettings(person)).filter(([key]) => !SAVED_ELSEWHERE.has(key))
+/** @returns the stored name, form of address, and settings of one assistant, as the tab shows them. */
+function assistantValues(person: Person): Record<string, Value> {
+  const settings = Object.entries(assistantSettings(person)).filter((entry): entry is [string, Value] => entry[1] !== undefined)
   return { name: person.name, address: person.address ?? '', ...Object.fromEntries(settings) }
 }
 
 function AssistantPage(props: { view: AssistantsView; person: Person; deps: AssistantSettingsDeps; t: Translate }): ReactNode {
   const { view, person, deps, t } = props
-  const stored = assistantDraft(person)
-  const storedKey = JSON.stringify(stored)
-  const [draft, setDraft] = useState(stored)
-  const [status, setStatus] = useState<SaveStatus>('idle')
+  // The assistant list is one field, so each write rebuilds it from what is stored at that moment.
+  const auto = useAutoSave(assistantValues(person), (changed) => {
+    const { name, address, ...settings } = changed
+    return patchAssistant(deps.form, assistantsView(deps.form.getSnapshot()), person.id, {
+      ...(name === undefined ? {} : { name: String(name) }),
+      ...(address === undefined ? {} : { address: String(address) }),
+      settings: settings as AssistantPatch['settings'],
+    })
+  }, view.writable)
+  const values = auto.values
   const [confirming, setConfirming] = useState(false)
   const openShared = deps.sharedSettings()
-  useEffect(() => { setDraft(stored) }, [storedKey])
-  const set = (key: string, value: Value): void => {
-    setStatus('idle')
-    setDraft(current => ({ ...current, [key]: value }))
-  }
-  const save = async (): Promise<void> => {
-    setStatus('saving')
-    const current = assistantSettings(person) as unknown as Record<string, Value>
-    const settings = Object.fromEntries(Object.keys(ASSISTANT_DEFAULTS).map(key => [key, SAVED_ELSEWHERE.has(key) ? current[key] : draft[key]])) as unknown as AssistantSettings
-    setStatus(await updateAssistant(deps.form, view, person.id, { name: String(draft.name), address: String(draft.address) }, settings) ? 'saved' : 'failed')
-  }
+  const name = String(values.name)
   const remove = async (): Promise<void> => {
     if (person.sessionId !== undefined) {
       try {
@@ -257,11 +367,14 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
         <h3>{t('settings.group.assistant')}</h3>
         <label className="dsa-field">
           <span>{t('form.name')}</span>
-          <input className="dsa-text" value={String(draft.name)} onChange={(event) => { set('name', event.target.value) }} />
+          {/* An assistant always has a name: an emptied one is not saved, and leaving the field brings the stored one back. */}
+          <input className="dsa-text" value={name}
+            onChange={(event) => { auto.change('name', event.target.value, event.target.value.trim() !== '') }}
+            onBlur={() => { if (name.trim() === '') auto.discard('name') }} />
         </label>
         <label className="dsa-field">
           <span>{t('form.address')}</span>
-          <input className="dsa-text" value={String(draft.address)} placeholder={t('form.address.placeholder')} onChange={(event) => { set('address', event.target.value) }} />
+          <input className="dsa-text" value={String(values.address)} placeholder={t('form.address.placeholder')} onChange={(event) => { auto.change('address', event.target.value) }} />
         </label>
         <label className="dsa-field">
           <span>{t('form.folder')}</span>
@@ -276,13 +389,14 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
         <section key={group} className="dsa-group">
           <h3>{t(`settings.group.${group}`)}</h3>
           {ASSISTANT_FIELDS.filter(field => field.group === group).map(field => (
-            <FieldInput key={field.key} field={field} value={draft[field.key] as Value} label={t(`settings.${field.key}`)}
-              onChange={(value) => { set(field.key, value) }} />
+            <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+              onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
           ))}
           {group === 'quiet' && <TemporaryQuiet view={view} person={person} form={deps.form} t={t} />}
         </section>
       ))}
-      <SaveRow disabled={JSON.stringify(draft) === storedKey || String(draft.name).trim() === '' || !view.writable} status={status} onSave={() => { void save() }} t={t} />
+      <RestoreRow disabled={!hasOwnSettings(person) || !view.writable} status={auto.status} confirm={t('settings.restore.assistant', { name: person.name })}
+        onRestore={() => { auto.restore(() => resetAssistant(deps.form, assistantsView(deps.form.getSnapshot()), person.id)) }} t={t} />
       {openShared !== undefined && (
         <div className="dsa-row">
           <button type="button" className="dsa-button" onClick={openShared}>{t('settings.shared')}</button>
@@ -394,8 +508,9 @@ function correctedTime(text: string, fallback: string): string {
 
 /**
  * An input that shows what is typed, an empty box included, and corrects it
- * when the field is left. The draft already holds the corrected value while
- * typing, so the save button is right even before the field is left.
+ * when the field is left. While typing it reports the corrected value as not
+ * ready, so the page saves it only once the field is left (or Enter is
+ * pressed): a number half typed is never stored.
  */
 export function CorrectedInput(props: {
   label: string
@@ -404,7 +519,7 @@ export function CorrectedInput(props: {
   min?: number | undefined
   max?: number | undefined
   correct: (text: string, fallback: string) => string
-  onChange: (value: string) => void
+  onChange: (value: string, ready: boolean) => void
 }): ReactNode {
   const [text, setText] = useState(props.value)
   const [before, setBefore] = useState<string | undefined>()
@@ -414,7 +529,7 @@ export function CorrectedInput(props: {
     const corrected = props.correct(text, fallback)
     setBefore(undefined)
     setText(corrected)
-    props.onChange(corrected)
+    props.onChange(corrected, true)
   }
   return (
     <label className="dsa-field">
@@ -423,7 +538,7 @@ export function CorrectedInput(props: {
         onFocus={() => { setBefore(props.value) }}
         onChange={(event) => {
           setText(event.target.value)
-          props.onChange(props.correct(event.target.value, fallback))
+          props.onChange(props.correct(event.target.value, fallback), false)
         }}
         onBlur={finish}
         onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
@@ -431,7 +546,7 @@ export function CorrectedInput(props: {
   )
 }
 
-function FieldInput(props: { field: Field; value: Value; label: string; onChange: (value: Value) => void }): ReactNode {
+function FieldInput(props: { field: Field; value: Value; label: string; onChange: (value: Value, ready?: boolean) => void }): ReactNode {
   const { field, value } = props
   if (field.kind === 'boolean') {
     return (
@@ -468,6 +583,6 @@ function FieldInput(props: { field: Field; value: Value; label: string; onChange
     <CorrectedInput label={props.label} type="number" min={field.min} max={field.max}
       value={String(percent ? Math.round(Number(value) * 100) : Number(value))}
       correct={(text, fallback) => correctedNumber(text, field, fallback)}
-      onChange={(text) => { props.onChange(percent ? Number(text) / 100 : Number(text)) }} />
+      onChange={(text, ready) => { props.onChange(percent ? Number(text) / 100 : Number(text), ready) }} />
   )
 }

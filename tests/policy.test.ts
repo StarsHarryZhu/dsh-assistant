@@ -2,24 +2,35 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ALLOWED_TOOLS, SECTION, apply, balanceText, channelText, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
+import { DELEGATION_TOOLS } from '../src/host/own-subagents.ts'
+import { DENIED_TOOLS, NO_DELEGATION, SECTION, apply, balanceText, channelText, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { apply as applyCompactor, due } from '../src/compactor.ts'
 import type { SharedSettings } from '../src/host/service.ts'
-import type { SandboxMode } from '../src/shared/settings.ts'
+import type { Person, SandboxMode } from '../src/shared/settings.ts'
+import { WAIT_TOOL } from '../src/host/helpers.ts'
 import { FakeContext, FakeTools, fakeAgent, fakeService, fakeSession } from './helpers.ts'
 
-function mount(role: 'router' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode } = {}) {
+/** Global tools seen on the user's Desktop plugin set (2026-11-30), plus host tools a profile could make global. */
+const GLOBALS = [
+  'delegate', 'delegate_fork', 'answer_write_request', 'grant_write_access', 'revoke_write_access', 'request_write_access', 'model_notes_set', 'switch_child_model',
+  'compress', 'decompress', 'search_context', 'acp_status', 'acp_cache', 'acp_read_original_image',
+  'mnemon_recall', 'mnemon_remember', 'univer_new', 'univer_execute', 'agy_image', 'ui_render', 'working_directory', 'team_task_create', 'team_task_list',
+  'bash', 'pwsh', 'job_output', 'terminal_open', 'write', 'edit', 'apply_patch', 'office_convert', 'web_fetch', 'web_search',
+  'subagent', 'subagent_fork', 'list_subagent_models', 'schedule_create', 'schedule_list', 'ask_user_question', 'run_code', 'brand_new_plugin_tool',
+]
+
+function mount(role: 'router' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode; people?: Person[]; services?: Record<string, unknown> } = {}) {
   const sections: { name: string; text: string }[] = []
   const contexts: { name: string; text: (assembly: unknown) => string }[] = []
   const commands: { name: string; handler: (input: { agent: unknown }) => { kind: string; text: string } }[] = []
   const tools = new FakeTools()
-  for (const name of ['delegate', 'delegate_fork', 'answer_write_request', 'grant_write_access', 'revoke_write_access', 'request_write_access', 'ui_render', 'working_directory']) {
-    tools.globals.add(name)
-  }
+  for (const name of GLOBALS) tools.globals.add(name)
+  // On 0.2.2 hosts both presets mount subagent-control, whose tools land in the preset's scope.
+  for (const name of ['send_message', 'interrupt_agent', 'list_agents', 'wait_agent']) tools.presetRows.add(name)
   const cwd = options.cwd ?? '/nowhere'
   const own = options.sandboxMode === undefined ? {} : { settings: { sandboxMode: options.sandboxMode } }
-  const service = fakeService(options.settings, [{ id: 'mom', name: '阿福', address: '妈妈', cwd, sessionId: 'r1', ...own }])
+  const service = fakeService(options.settings, options.people ?? [{ id: 'mom', name: '阿福', address: '妈妈', cwd, sessionId: 'r1', ...own }])
   const agents = new Map<string, ReturnType<typeof fakeAgent>>()
   const ctx = new FakeContext({
     systemPrompt: {
@@ -30,6 +41,7 @@ function mount(role: 'router' | 'worker', options: { cwd?: string; settings?: Pa
     agents: { get: (id: string) => agents.get(id), list: () => agents.values() },
     dshAssisstant: service,
     commands: { register: (command: (typeof commands)[number]) => { commands.push(command); return () => undefined } },
+    ...options.services,
   })
   tools.onChange = () => { ctx.emit('tools/change') }
   apply(ctx as never, { role })
@@ -42,15 +54,71 @@ describe('the router policy', () => {
     expect(sections.map(section => section.name)).toEqual([SECTION.router])
     expect(sections[0]?.text).toContain('records yourself, everything else to workers')
     expect(contexts.map(context => context.name)).toEqual([
-      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
+      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
     ])
-    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['balance_check', 'brief_set', 'calendar_add', 'calendar_update', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'wake_after', 'wake_cancel'])
+    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['balance_check', 'brief_set', 'calendar_add', 'calendar_update', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'wake_after', 'wake_cancel'])
     expect(commands.map(command => command.name)).toEqual(['ddl'])
   })
 
-  it('keeps only its delegation and review tools among global tools', () => {
+  it('gets every global tool except its block list, a new plugin\'s included', () => {
     const { tools } = mount('router')
-    expect(tools.visibleGlobals()).toEqual([...ALLOWED_TOOLS.router].sort())
+    expect(tools.visibleGlobals()).toEqual([
+      'acp_cache', 'acp_read_original_image', 'acp_status', 'answer_write_request', 'brand_new_plugin_tool', 'compress', 'decompress', 'delegate',
+      'grant_write_access', 'mnemon_recall', 'mnemon_remember', 'model_notes_set', 'request_write_access', 'revoke_write_access', 'run_code',
+      'search_context', 'switch_child_model',
+    ])
+    tools.globals.add('another_new_tool')
+    tools.globals.add('univer_print_pdf')
+    tools.onChange?.()
+    expect(tools.visibleGlobals()).toContain('another_new_tool')
+    expect(tools.visibleGlobals()).not.toContain('univer_print_pdf')
+    expect(DENIED_TOOLS.router).toContain('bash')
+  })
+
+  it('gets no installed complete-subagent\'s tools while its own is off, for both roles, and tells the conversation why', () => {
+    const off = { delegating: false, changed: [] as (() => void)[] }
+    const services = (service: ReturnType<typeof fakeService>) => Object.assign(service, {
+      delegating: () => off.delegating,
+      mountDelegation: (_preset: unknown, changed: () => void) => { off.changed.push(changed) },
+    })
+    const [router, worker] = (['router', 'worker'] as const).map(role => mount(role, {
+      services: { dshAssisstant: services(fakeService({}, [{ id: 'mom', name: '阿福', cwd: '/nowhere', sessionId: 'r1' }])) },
+    }))
+    const told = () => router?.contexts.find(context => context.name === 'dsh-assisstant:delegation')?.text({ agent: fakeAgent(fakeSession('r1')) })
+    for (const side of [router, worker]) for (const tool of DELEGATION_TOOLS) expect(side?.tools.visibleGlobals(), tool).not.toContain(tool)
+    expect(worker?.tools.visibleGlobals()).toContain('bash')
+    expect(told()).toBe(NO_DELEGATION)
+    off.delegating = true
+    for (const changed of off.changed) changed()
+    expect(router?.tools.visibleGlobals()).toContain('delegate')
+    expect(worker?.tools.visibleGlobals()).toContain('request_write_access')
+    expect(told()).toBe('')
+  })
+
+  it('tells the conversation what error ended its last turn, word for word, until a turn goes well', () => {
+    const { ctx, contexts } = mount('router')
+    const root = fakeAgent(fakeSession('r1'))
+    const told = (agent = root): string => contexts.find(context => context.name === 'dsh-assisstant:failure')?.text({ agent }) ?? 'missing'
+    const end = (reason: unknown, session = root.session): void => { ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason } }) }
+    const quota = { kind: 'error', error: { code: 'AGY_ERROR', message: 'All Antigravity accounts are unavailable (1 quota-exhausted)' } }
+    expect(told()).toBe('')
+    end(quota)
+    expect(told()).toMatch(/^# Your last turn failed\n\nYour last turn ended in an error at /u)
+    expect(told()).toContain('\nAGY_ERROR: All Antigravity accounts are unavailable (1 quota-exhausted)\n')
+    expect(told()).toContain('such as a reminder that was due')
+    end({ kind: 'error', error: { code: 'SERVER', status: 502, message: 'x'.repeat(3000) } })
+    expect(told()).toContain('Your last 2 turns ended in an error, the latest at ')
+    expect(told()).toContain(`\nSERVER, HTTP 502: ${'x'.repeat(1480)}`)
+    expect(told().length).toBeLessThan(2500)
+    // A worker's failure is not the conversation's, and neither is another conversation's.
+    end({ kind: 'completed' }, fakeSession('w1', { parentSession: 'r1' }))
+    expect(told()).toContain('2 turns')
+    expect(told(fakeAgent(fakeSession('r2')))).toBe('')
+    end({ kind: 'completed' })
+    expect(told()).toBe('')
+    end({ kind: 'error' })
+    expect(told()).toContain('the host gave no words for it')
+    expect(mount('worker').contexts.map(context => context.name)).not.toContain('dsh-assisstant:failure')
   })
 
   it('pins permissions and the model on the assistant conversation only', async () => {
@@ -245,14 +313,84 @@ describe('the worker policy', () => {
     expect(worker.session.appended).toEqual([])
   })
 
-  it('installs its prompt and two contexts, and keeps only request_write_access', () => {
+  it('installs its prompt and its contexts, and gets every global tool', () => {
     const { sections, contexts, tools, commands } = mount('worker')
     expect(sections.map(section => section.name)).toEqual([SECTION.worker])
     expect(sections[0]?.text).toContain('background worker')
     expect(contexts.map(context => context.name)).toEqual(['dsh-assisstant:calendar', 'dsh-assisstant:workspace'])
-    expect(tools.visibleGlobals()).toEqual(['request_write_access'])
+    // Nothing is fenced off for a worker, and nothing filters its tools.
+    expect(DENIED_TOOLS.worker).toEqual([])
+    expect(tools.visibleGlobals()).toEqual([...GLOBALS].sort())
     expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['calendar_add', 'calendar_update', 'list_update', 'log_add', 'memo_set', 'project_update', 'recall'])
     expect(commands).toEqual([])
+  })
+})
+
+describe('a worker with helpers of its own', () => {
+  /** A live worker of the conversation r1, or a helper of a worker, whose steering the spec can read. */
+  function worker(mounted: ReturnType<typeof mount>, id: string, parent: string) {
+    const steers: { content: { text: string }[] }[] = []
+    const restricted: unknown[] = []
+    const agent = {
+      ...fakeAgent(fakeSession(id, { parentSession: parent })),
+      status: 'idle',
+      steers,
+      restricted,
+      steer: (message: (typeof steers)[number]) => { steers.push(message) },
+      ctx: { tools: { restrict: (filter: unknown) => { restricted.push(filter); return () => undefined } } },
+    }
+    mounted.agents.set(id, agent as never)
+    mounted.ctx.emit('agent/created', { agent })
+    return agent
+  }
+
+  it('is never filtered, and neither are its helpers', () => {
+    const mounted = mount('worker')
+    const w = worker(mounted, 'w1', 'r1')
+    const h = worker(mounted, 'h1', 'w1')
+    expect(w.restricted).toEqual([])
+    expect(h.restricted).toEqual([])
+  })
+
+  it('is kept in a turn that would close while its helpers work, to wait, where the host has wait_agent, a few times at most', () => {
+    const mounted = mount('worker')
+    const w = worker(mounted, 'w1', 'r1')
+    const stopping = () => mounted.ctx.emit('agent/turn-stopping', { agent: w, turn: 1 })
+    stopping()
+    expect(w.steers).toEqual([])
+    const helper = worker(mounted, 'h1', 'w1')
+    stopping()
+    expect(w.steers).toHaveLength(1)
+    expect(w.steers[0]?.content[0]?.text).toContain('Your helpers h1 are still working')
+    expect(w.steers[0]?.content[0]?.text).toContain(WAIT_TOOL)
+    for (let step = 0; step < 5; step++) stopping()
+    expect(w.steers).toHaveLength(3)
+    // A helper that finishes gives the worker fresh nudges; with none left working, its turn closes.
+    const other = worker(mounted, 'h2', 'w1')
+    mounted.ctx.emit('session/event', helper.session, { type: 'turn/end' })
+    stopping()
+    expect(w.steers).toHaveLength(4)
+    expect(w.steers[3]?.content[0]?.text).toContain('Your helpers h2 are still working')
+    mounted.ctx.emit('session/event', other.session, { type: 'turn/end' })
+    stopping()
+    expect(w.steers).toHaveLength(4)
+  })
+
+  it('ends its turn on a host without wait_agent, where its helpers\' reports start new turns', () => {
+    const mounted = mount('worker')
+    mounted.tools.presetRows.delete(WAIT_TOOL)
+    const w = worker(mounted, 'w1', 'r1')
+    worker(mounted, 'h1', 'w1')
+    mounted.ctx.emit('agent/turn-stopping', { agent: w, turn: 1 })
+    expect(w.steers).toEqual([])
+  })
+
+  it('is not kept from the session\'s turn/end notice, which reaches it only after the host has settled the worker', () => {
+    const mounted = mount('worker')
+    const w = worker(mounted, 'w1', 'r1')
+    worker(mounted, 'h1', 'w1')
+    mounted.ctx.emit('session/event', w.session, { type: 'turn/end' })
+    expect(w.steers).toEqual([])
   })
 })
 

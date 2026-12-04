@@ -1,13 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { PACKAGE_NAME, PLUGIN_ID } from '../src/shared/settings.ts'
-import { SILENT_REPLY } from '../src/shared/silent.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const patch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown> & {
-  dependencies: Record<string, string>
+  files: string[]
+  peerDependencies: Record<string, string>
   engines: Record<string, string>
   exports: Record<string, unknown>
   dsh: { bundle: { patch: string }; client: { platform: string; inject: string[] } }
@@ -22,26 +24,16 @@ function row(id: string): string {
 }
 
 describe('the bundle patch', () => {
-  it('inserts the settings row, the sub-plugin group, and the two hidden presets', () => {
+  it('inserts the settings row, the two sub-plugins, and the two hidden presets', () => {
     expect([...patch.matchAll(/^ {4}- id: (\S+)$/gmu)].map(match => match[1])).toEqual([
-      'dsh-assisstant', 'dsh-assisstant-subplugins', 'preset-dsh-assisstant', 'preset-dsh-assisstant-worker',
+      'dsh-assisstant', 'dsh-assisstant-subagents', 'dsh-assisstant-wechat', 'preset-dsh-assisstant', 'preset-dsh-assisstant-worker',
     ])
     expect(row('dsh-assisstant')).toContain("name: '@starsharryzhu/dsh-assistant'\n")
-  })
-
-  it('mounts every dependency in the group, limited to the user presets and guarded against a standalone copy', () => {
-    const group = row('dsh-assisstant-subplugins')
-    expect(group).toContain("name: '@starsharryzhu/dsh-assistant/bundle'")
-    expect(group).toContain('group: true')
-    for (const name of Object.keys(manifest.dependencies)) expect(group).toContain(`name: '${name}'\n`)
-    // The row ids stay unscoped: a standalone install keeps the same id the guard looks for.
-    for (const id of ['complete-subagent', 'im-robot']) expect(group).toContain(`e.options.id === '${id}' && !e.options.disabled`)
-    expect(group).toContain('presets: [dsh-assisstant, dsh-assisstant-worker]')
-    expect(group).toContain('childPreset: dsh-assisstant-worker')
-    expect(group).toContain('ownModel: false')
-    expect(group).toContain('presets: [dsh-assisstant]')
-    expect(group).toContain('autoPush: false')
-    expect(group).toContain(`silentReply: '${SILENT_REPLY}'`)
+    // Both are this package's own entries, so no package a profile has can stand in for them.
+    expect(row('dsh-assisstant-subagents')).toContain("name: '@starsharryzhu/dsh-assistant/complete-subagent'\n")
+    expect(row('dsh-assisstant-wechat')).toContain("name: '@starsharryzhu/dsh-assistant/im-robot'\n")
+    expect(patch).not.toMatch(/name: '@starsharryzhu\/(complete-subagent|im-robot)'/u)
+    expect(patch).not.toContain('loader.entries()')
   })
 
   it('gives the router no writes, no shell, no web, no skills, and no official subagent tool', () => {
@@ -57,14 +49,20 @@ describe('the bundle patch', () => {
     expect(router).toContain('role: router')
   })
 
-  it('gives the worker the working tools with a 5-second shell', () => {
+  it('gives the worker the working tools with a 5-second shell, skills, and the subagent controls for a lead', () => {
     const worker = row('preset-dsh-assisstant-worker')
     expect(worker).toContain('id: dsh-assisstant-worker\n')
     expect(worker).toMatch(/dsh-bash-sandbox'\n {16}config:\n {18}timeoutMs: 5000/u)
     expect(worker).toContain('waitTimeoutMs: 5000')
     expect(worker).toContain('dsh-tool-web')
     expect(worker).toContain('role: worker')
-    expect(worker).not.toContain('dsh-tool-subagent')
+    expect(worker).toContain("name: '@deepseek-ai/dsh-skill-filesystem'")
+    expect(worker).toContain("name: '@deepseek-ai/dsh-tool-skill'")
+    expect(worker).toContain('customSkillDirs: !!js |-')
+    expect(worker).toContain("'@deepseek-ai/dsh-agent-preset/package.json'")
+    // No official subagent tool: a lead starts helpers through the assistant's own complete-subagent; the controls message, interrupt, and wait.
+    expect(worker).not.toMatch(/dsh-tool-subagent'/u)
+    expect(worker).toContain("name: '@deepseek-ai/dsh-tool-subagent-control'")
     expect(worker).not.toContain('dsh-time-context')
   })
 })
@@ -72,20 +70,29 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('0.3.1')
+    expect(manifest.version).toBe('0.3.2')
     expect(manifest.license).toBe('MIT')
     expect(manifest.engines.dsh).toBe('>=0.2.1-rc.5 <0.3.0-0')
     const hostRanges = Object.values({ ...manifest.devDependencies, ...manifest.peerDependencies } as Record<string, string>).filter(range => range.includes('0.2.'))
     expect(new Set(hostRanges)).toEqual(new Set(['>=0.2.1-rc.5 <0.3.0-0']))
     expect(manifest.description).toContain('Requires DeepSeek Harness Desktop >=0.2.1-rc.5 <0.3.0')
-    expect(Object.keys(manifest.exports)).toEqual(expect.arrayContaining(['.', './bundle', './policy', './compactor', './client']))
+    expect(Object.keys(manifest.exports)).toEqual(expect.arrayContaining(['.', './policy', './compactor', './complete-subagent', './im-robot', './client']))
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
   })
 
-  it('pins every sub-plugin to an exact version', () => {
-    expect(Object.keys(manifest.dependencies).sort()).toEqual(['@starsharryzhu/complete-subagent', '@starsharryzhu/im-robot'])
-    for (const version of Object.values(manifest.dependencies)) expect(version).toMatch(/^\d+\.\d+\.\d+$/u)
+  it('exports only files the build has made, every module the patch mounts among them', () => {
+    const targets = Object.values(manifest.exports).flatMap(target => (typeof target === 'string' ? [target] : Object.values(target as Record<string, string>)))
+    for (const target of targets.filter(path => !path.includes('*'))) expect(existsSync(join(ROOT, target)), target).toBe(true)
+    const modules = [...patch.matchAll(/name: '@starsharryzhu\/dsh-assistant\/?([^']*)'/gu)].map(match => (match[1] === '' ? '.' : `./${match[1]}`))
+    expect(new Set(modules)).toEqual(new Set(['.', './complete-subagent', './im-robot', './compactor', './policy']))
+    for (const entry of modules) expect(Object.keys(manifest.exports)).toContain(entry)
+  })
+
+  it('carries its sub-plugins instead of depending on them', () => {
+    for (const field of ['dependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies']) expect(manifest[field]).toBeUndefined()
+    expect(JSON.stringify(manifest.peerDependencies)).not.toContain('@starsharryzhu/')
+    expect(manifest.files).toContain('vendor')
   })
 
   it('never makes an npm or git install fetch dsh-mails', () => {
@@ -102,10 +109,65 @@ describe('the manifest', () => {
     expect(manifest.name).not.toBe(PLUGIN_ID)
   })
 
+  it('names the sub-plugins on the Plugins page, through the exports the host reads a row\'s title from', () => {
+    for (const [entry, zh, en] of [['complete-subagent', '完全子代理', 'Complete Subagent'], ['im-robot', 'IM 机器人', 'IM Robot']] as const) {
+      expect(manifest.exports[`./${entry}/locale/*.json`]).toBe(`./locale/${entry}/*.json`)
+      for (const [language, title] of [['zh', zh], ['en', en]] as const) {
+        const { meta } = JSON.parse(readFileSync(join(ROOT, 'locale', entry, `${language}.json`), 'utf8')) as { meta: Record<string, string> }
+        expect(Object.keys(meta)).toEqual(['title', 'description'])
+        expect(meta.title).toBe(title)
+      }
+    }
+    expect(manifest.files).toContain('locale/**/*.json')
+  })
+
   it('names its titles in both languages', () => {
     const zh = JSON.parse(readFileSync(join(ROOT, 'locale', 'zh.json'), 'utf8')) as { meta: { title: string } }
     const en = JSON.parse(readFileSync(join(ROOT, 'locale', 'en.json'), 'utf8')) as { meta: { title: string } }
     expect(zh.meta.title).toBe('助理')
     expect(en.meta.title).toBe('Assistant')
+  })
+})
+
+describe('the worker\'s built-in skill folder', () => {
+  /** The `customSkillDirs` expression, as the patch holds it. */
+  const expression = (() => {
+    const lines = patch.split('\n')
+    const at = lines.findIndex(line => line.includes('customSkillDirs: !!js |-'))
+    const indent = (lines[at + 1] ?? '').search(/\S/u)
+    const body: string[] = []
+    for (const line of lines.slice(at + 1)) {
+      if (line.trim() !== '' && line.search(/\S/u) < indent) break
+      body.push(line.slice(indent))
+    }
+    return body.join('\n')
+  })()
+  /** A package folder with the host's preset package beside a fake loader, as the host lays them out. */
+  function hostTree(): { root: string; skills: string } {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-skills-')))
+    const scope = join(root, 'node_modules', '@deepseek-ai')
+    mkdirSync(join(scope, 'dsh-agent-preset', 'skills'), { recursive: true })
+    writeFileSync(join(scope, 'dsh-agent-preset', 'package.json'), '{"name":"@deepseek-ai/dsh-agent-preset","version":"0.0.0"}')
+    mkdirSync(join(scope, 'cordis-plugin-loader', 'lib'), { recursive: true })
+    writeFileSync(join(scope, 'cordis-plugin-loader', 'package.json'), '{"name":"@deepseek-ai/cordis-plugin-loader","type":"module"}')
+    // The loader's own evaluator, character for character in what matters: with (ctx) eval(expr).
+    writeFileSync(join(scope, 'cordis-plugin-loader', 'lib', 'index.js'), 'export const evaluate = new Function("ctx", "expr", "with (ctx) { return eval(expr) }")\n')
+    return { root, skills: join(scope, 'dsh-agent-preset', 'skills') }
+  }
+
+  it('finds the folder next to the loader that evaluates it', async () => {
+    const { root, skills } = hostTree()
+    const loader = await import(pathToFileURL(join(root, 'node_modules', '@deepseek-ai', 'cordis-plugin-loader', 'lib', 'index.js')).href) as { evaluate(ctx: object, expr: string): unknown }
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-skills-pkg-')))
+    expect(loader.evaluate({ baseUrl: pathToFileURL(join(elsewhere, 'cordis.patch.yml')).href }, expression)).toEqual([skills])
+  })
+
+  it('falls back to this package\'s own resolution, then to nothing, without throwing', () => {
+    const evaluate = new Function('ctx', 'expr', 'with (ctx) { return eval(expr) }') as (ctx: object, expr: string) => unknown
+    const { root, skills } = hostTree()
+    expect(evaluate({ baseUrl: pathToFileURL(join(root, 'cordis.patch.yml')).href }, expression)).toEqual([skills])
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-skills-none-')))
+    expect(evaluate({ baseUrl: pathToFileURL(join(bare, 'cordis.patch.yml')).href }, expression)).toEqual([])
+    expect(evaluate({}, expression)).toEqual([])
   })
 })

@@ -61,6 +61,8 @@ export class FakeContext {
 /** A fake tool registry: global tools, preset tools, and deny restrictions. */
 export class FakeTools {
   readonly globals = new Set<string>()
+  /** Tools other rows of the preset register in its scope, such as subagent-control's. */
+  readonly presetRows = new Set<string>()
   readonly scoped: { name: string }[] = []
   readonly restrictions: { deny?: readonly string[]; allow?: readonly string[] }[] = []
   onChange: () => void = () => undefined
@@ -85,6 +87,12 @@ export class FakeTools {
 
   schemas(): { name: string }[] {
     return [...this.globals].map(name => ({ name }))
+  }
+
+  /** A tool as an agent of the preset sees it: a global one the preset's fence lets through, or one registered in the preset's scope. */
+  get(name: string): { name: string } | undefined {
+    const shown = this.visibleGlobals().includes(name) || this.presetRows.has(name) || this.scoped.some(tool => tool.name === name)
+    return shown ? { name } : undefined
   }
 
   /** Global tools an agent of the restricted scope sees. */
@@ -138,7 +146,13 @@ export function fakeService(overrides: Partial<SharedSettings> = {}, people: Per
     turnFromUser: () => false,
     wakes: () => [],
     addWake: () => undefined,
+    beatNotes: () => [],
+    addBeatNote: () => undefined,
     cancelWakes: () => [],
+    runSubagents: () => undefined,
+    runWechat: () => undefined,
+    delegating: () => true,
+    mountDelegation: () => undefined,
     updateSettings: async () => undefined,
     peakWindows: () => undefined,
     setBalance: (state) => { balance = state },

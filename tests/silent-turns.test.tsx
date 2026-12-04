@@ -77,6 +77,16 @@ describe('silent turns', () => {
     expect(marked(root)).toEqual(['21:turn-trigger', '21:turn-process', '21:assistant-step', '21:turn-tail'])
   })
 
+  it('that did something keep it in view, and lose only the row saying nothing but the silent reply', () => {
+    const root = rows([
+      ['turn-trigger', '31'], ['turn-process', '31'], ['assistant-step', '31'], ['tool-call', '31'], ['assistant-step', '31', '[silent]'], ['turn-tail', '31'],
+      ['user', '32'], ['turn-process', '32'], ['tool-call', '32'], ['assistant-step', '32', '[silent]'], ['turn-tail', '32'],
+    ])
+    markSilentTurns(root)
+    expect(marked(root)).toEqual(['31:assistant-step'])
+    expect(root.querySelector(`[${SILENT_ATTRIBUTE}]`)?.textContent).toBe('[silent]')
+  })
+
   it('keep a heartbeat\'s reminder in view', () => {
     const root = rows([['turn-trigger', '7'], ['turn-process', '7'], ['assistant-step', '7'], ['assistant-step', '7', '到点了，该喝水啦。'], ['turn-tail', '7']])
     markSilentTurns(root)

@@ -6,10 +6,13 @@ import { describe, expect, it } from 'vitest'
 const ROOT = join(import.meta.dirname, '..')
 
 /** Directories that hold code or documentation and therefore need this file. */
-const DOCUMENTED_PREFIXES = ['src', 'tests', 'scripts', 'locale']
+const DOCUMENTED_PREFIXES = ['src', 'tests', 'scripts', 'locale', 'vendor']
 
 /** Directories that exist only to hold generated or vendored files. */
 const SKIPPED = new Set(['node_modules', 'lib', '.client-build', '.git', '.claude', '.github'])
+
+/** The built copies in `vendor/`, which its own file describes. */
+const COPIES = new Set(['vendor/complete-subagent', 'vendor/im-robot'])
 
 /** The four sections every file must carry, in this order. */
 const SECTIONS = ['## 1. Role', '## 2. Constraints', '## 3. Contents', '## 4. Progress']
@@ -20,6 +23,7 @@ function directories(root: string, prefix = ''): string[] {
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
     if (!entry.isDirectory() || SKIPPED.has(entry.name)) continue
     const path = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (COPIES.has(path)) continue
     found.push(path, ...directories(root, path))
   }
   return found
@@ -55,7 +59,7 @@ describe('every folder documents itself', () => {
     const top = readdirSync(ROOT, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && !SKIPPED.has(entry.name))
       .map(entry => entry.name)
-    expect(top.sort()).toEqual(['locale', 'scripts', 'src', 'tests'])
+    expect(top.sort()).toEqual(['locale', 'scripts', 'src', 'tests', 'vendor'])
   })
 })
 

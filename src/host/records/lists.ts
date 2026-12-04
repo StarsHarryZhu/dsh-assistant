@@ -87,10 +87,26 @@ export function editList(text: string | undefined, name: string, edit: ListEdit,
     if (last === undefined) lines.push('', lineOf(title))
     else lines.splice(last + 1, 0, lineOf(title))
   }
+  return { text: joinLines(withoutOld(lines, today)), missing }
+}
+
+/** @returns the lines without the items ticked off over a week ago. */
+function withoutOld(lines: readonly string[], today: string): string[] {
   const cutoff = addDays(today, -DONE_KEEP_DAYS)
-  const kept = lines.filter((line) => {
+  return lines.filter((line) => {
     const doneOn = ITEM.exec(line.trim())?.[3]
     return doneOn === undefined || doneOn >= cutoff
   })
-  return { text: joinLines(kept), missing }
+}
+
+/**
+ * Remove the items ticked off over a week ago.
+ * @param text - the file.
+ * @param today - the local date, "YYYY-MM-DD".
+ * @returns the new text, or undefined when there are none.
+ */
+export function pruneList(text: string, today: string): string | undefined {
+  const lines = linesOf(text)
+  const kept = withoutOld(lines, today)
+  return kept.length === lines.length ? undefined : joinLines(kept)
 }

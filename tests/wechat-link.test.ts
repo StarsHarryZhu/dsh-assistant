@@ -13,7 +13,11 @@ function robot(states: ImLoginState[]) {
     bind: async (bindingId, target) => { calls.push(`bind:${bindingId}:${target.sessionId}`) },
     unbind: async (bindingId) => { calls.push(`unbind:${bindingId}`) },
     status: () => ({ bound: false }),
-    setOptions: () => undefined,
+    setBindingOptions: () => ({ bound: true }),
+    send: () => undefined,
+    route: () => true,
+    reconnect: async () => ({ bound: true }),
+    diagnose: async () => ({ ok: true, checks: [] }),
   }
   return { service, calls }
 }
@@ -57,13 +61,14 @@ describe('the WeChat link', () => {
 
   const bound: WechatState = { status: 'bound', user: 'wx***1', connected: true, updatedAt: 1 }
 
-  it('reconnects, diagnoses, and changes options through the newer im-robot calls, merging the outcome', async () => {
+  it('reconnects, diagnoses, and changes options, merging the outcome', async () => {
     const { service, calls } = robot([])
-    let sendMode: 'queue' | 'steer' = 'queue'
-    service.status = () => ({ bound: true, user: 'wx***1', connected: true, sendMode, commands: true })
     service.reconnect = async (id) => { calls.push(`reconnect:${id}`); return { bound: true, connected: false, lastError: '网络不通' } }
     service.diagnose = async (id) => { calls.push(`diagnose:${id}`); return { ok: false, checks: [{ label: '服务可达', ok: false, detail: '超时' }] } }
-    service.setBindingOptions = async (id, options) => { calls.push(`options:${id}:${JSON.stringify(options)}`); sendMode = options.sendMode ?? sendMode }
+    service.setBindingOptions = (id, options) => {
+      calls.push(`options:${id}:${JSON.stringify(options)}`)
+      return { bound: true, user: 'wx***1', connected: true, sendMode: options.sendMode, commands: true }
+    }
     const { instance, writes } = link(service, 's-mom', { mom: bound })
     await instance.handle({ personId: 'mom', action: 'reconnect', nonce: 'r' })
     expect(writes.at(-1)?.state).toEqual({ status: 'bound', user: 'wx***1', connected: false, lastError: '网络不通', updatedAt: 42 })
@@ -75,11 +80,25 @@ describe('the WeChat link', () => {
     expect(calls).toEqual(['reconnect:mom', 'diagnose:mom', 'options:mom:{"sendMode":"steer"}'])
   })
 
-  it('says the sub-plugin is outdated when it lacks the newer calls', async () => {
-    const { service } = robot([])
-    const { instance, writes } = link(service, 's-mom', { mom: bound })
-    await instance.handle({ personId: 'mom', action: 'diagnose', nonce: 'd' })
-    expect(writes.at(-1)?.state).toMatchObject({ status: 'bound', notice: REASONS.outdated })
+  it('says an operation could not run yet, and takes the notice back once the robot is up', async () => {
+    const early = link(undefined, 's-mom', { mom: bound })
+    await early.instance.handle({ personId: 'mom', action: 'diagnose', nonce: 'd' })
+    expect(early.writes.at(-1)?.state).toMatchObject({ status: 'bound', notice: REASONS.noRobot })
+    await early.instance.ready('mom')
+    expect(early.writes.at(-1)?.state).toEqual({ status: 'bound', user: 'wx***1', connected: true, updatedAt: 42 })
+    await early.instance.ready('mom')
+    expect(early.writes).toHaveLength(2)
+  })
+
+  it('shows a bound account as not connected while the robot is off, once, and no other', async () => {
+    const off = link(undefined, 's-mom', { mom: bound, kid: { status: 'expired', updatedAt: 1 } })
+    await off.instance.stopped('mom')
+    expect(off.writes.at(-1)?.state).toEqual({ ...bound, connected: false, notice: REASONS.noRobot, updatedAt: 42 })
+    await off.instance.stopped('mom')
+    await off.instance.stopped('kid')
+    expect(off.writes).toHaveLength(1)
+    await off.instance.ready('mom')
+    expect(off.writes.at(-1)?.state).not.toHaveProperty('notice')
   })
 
   it('mirrors status events into a bound state only', async () => {
@@ -127,16 +146,13 @@ describe('the WeChat link', () => {
 
   it('turns a login error into a failed state', async () => {
     const service: ImRobotLike = {
+      ...robot([]).service,
       // eslint-disable-next-line require-yield
       async *login() { throw new Error('network') },
-      bind: async () => undefined,
-      unbind: async () => undefined,
-      status: () => ({ bound: false }),
-      setOptions: () => undefined,
     }
     const { instance, writes, warnings } = link(service)
     await instance.handle({ personId: 'mom', action: 'bind', nonce: 'x' })
-    expect(writes[0]?.state?.reason).toBe(REASONS.unknown)
+    expect(writes[0]?.state?.reason).toBe(`${REASONS.unknown}原因：network`)
     expect(warnings).toHaveLength(1)
   })
 })

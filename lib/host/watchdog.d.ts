@@ -7,8 +7,10 @@
  *   stall limit is stopped, and the conversation gets a system note so it
  *   tells the user in plain words;
  * - a worker that has gone quiet for the stall limit while running is reported
- *   to its assistant conversation once, which decides whether to wait, ask it, or
- *   interrupt it.
+ *   once to whoever started it: its assistant conversation, or, for a helper,
+ *   the worker it helps. Either decides whether to wait, ask it, or interrupt it.
+ *   A helper's activity counts as that worker's, since a worker waiting for its
+ *   helpers makes none of its own.
  * @module dsh-assisstant/host/watchdog
  */
 /** Which side of the two layers a session is on. */
@@ -22,6 +24,8 @@ export interface WatchdogDeps {
     cancel(sessionId: string): void;
     /** Send a system note into an assistant conversation. */
     notify(routerSessionId: string, text: string): void;
+    /** Send a system note to a worker that has helpers. */
+    notifyLead(leadSessionId: string, text: string): void;
 }
 /** Starts every system note, so the router tells it from the user's words. */
 export declare const SYSTEM_PREFIX = "[assistant-system]";
@@ -38,8 +42,9 @@ export declare class Watchdog {
      * @param role - its layer.
      * @param router - the assistant conversation it belongs to (itself for a router).
      * @param type - the event type.
+     * @param lead - for a helper, the worker that started it.
      */
-    observe(sessionId: string, role: SessionRole, router: string, type: string): void;
+    observe(sessionId: string, role: SessionRole, router: string, type: string, lead?: string): void;
     /**
      * The assistant conversation a session reports to.
      * @param sessionId - a router, a worker, or an unknown session.
@@ -54,3 +59,9 @@ export declare class Watchdog {
      */
     tick(): string[];
 }
+/**
+ * @param helperId - the helper that stalled.
+ * @param minutes - for how long.
+ * @returns the watchdog's note to the worker that started it.
+ */
+export declare function helperStallNote(helperId: string, minutes: number): string;

@@ -6,12 +6,15 @@ Plugin metadata the host's Plugins page reads through the package export `./loca
 
 ## 2. Constraints
 
+- The host reads a row's texts through its module name plus `/locale/<language>.json`, so each sub-plugin entry exports its own folder here.
 - Each file holds only `meta.title` and `meta.description`.
 - The titles are pinned by `tests/patch.test.ts`.
 - Both languages say the same thing.
 
 ## 3. Contents
 
+- `complete-subagent` — the own complete-subagent row's title and description.
+- `im-robot` — the own im-robot row's title and description.
 - `zh.json` — Chinese title and description.
 - `en.json` — English title and description.
 

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "IM Robot",
+    "description": "The assistant's own sub-plugin: connects a WeChat account to an assistant's conversation, for text, images, and files. It and an installed IM Robot leave each other alone; while it is off, the assistant cannot use WeChat."
+  }
+}

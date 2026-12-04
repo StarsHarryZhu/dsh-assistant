@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Complete Subagent",
+    "description": "The assistant's own sub-plugin: hands work to background workers, picks their models, and reviews what they ask to write. It and an installed Complete Subagent leave each other alone; while it is off, the assistant cannot delegate."
+  }
+}

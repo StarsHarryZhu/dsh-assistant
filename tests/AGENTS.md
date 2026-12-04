@@ -15,25 +15,27 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `helpers.ts` — fake context, tool registry, sessions, agents, and `dshAssisstant` service.
 - `shared.test.ts` — settings readers, each assistant's own settings, worker models, and assistant list planning.
 - `balance.test.ts` — balance queries and the reminder.
-- `fence.test.ts` — preset hiding and the tool fence.
+- `fence.test.ts` — preset hiding and the tool fence's block list, by name and prefix.
 - `calendar.test.ts` — the calendar and the clock line.
 - `ddl.test.ts` — the `ddl.md` fast path.
-- `watchdog.test.ts` — the watchdog, including a worker forgotten when its turn ends.
-- `heartbeat.test.ts` — the daily brief, reminders, wake-ups (those for off-peak hours held through the peak), heartbeats, quiet hours, the daily inbox clean-up, the ask to keep WeChat open, restarts, with a clock moved by hand.
+- `watchdog.test.ts` — the watchdog, including a worker forgotten when its turn ends and a helper's stall reported to its lead.
+- `unfinished.test.ts` — the ledger of running work: what closing the app cuts off, what it does not, a start told from a reload, and the note.
+- `heartbeat.test.ts` — the daily brief, reminders, wake-ups (those for off-peak hours held through the peak), heartbeats, quiet hours, notes for later heartbeats, a start of the app, the daily tidying and clean-up, the ask to keep WeChat open, restarts, with a clock moved by hand.
 - `quiet.test.ts` — daily and temporary quiet hours, and where a reminder goes.
-- `assistant-tools.test.ts` — `im_route` with and without files, the outbound file checks, `wake_after` (with `off_peak` too), `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, the inbox clean-up, and the tool titles.
+- `assistant-tools.test.ts` — `im_route` with and without files, the outbound file checks, `wake_after` (with `off_peak` too), `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, the inbox clean-up, and the tool titles.
 - `hidden-sessions.test.ts` — assistant conversations left out of the session lists.
-- `silent-turns.test.tsx` — which turns are marked to be hidden, retried requests, context rows, the oldest turn on screen, and text-only updates included.
-- `wechat-link.test.ts` — the WeChat link (binding, reconnect, diagnosis, options, status sync) and the host-note request ids (the real im-robot module through the development link).
+- `silent-turns.test.tsx` — which turns are marked to be hidden, retried requests, context rows, the oldest turn on screen, and text-only updates included, and the silent reply alone in a turn that did something.
+- `wechat-link.test.ts` — the WeChat link (binding, reconnect, diagnosis, options, status sync) a notice taken back once the robot is up, and a bound account shown as not connected while it is off.
 - `peak.test.ts` — DeepSeek's peak hours: reading the setting, weekdays and weekends in Beijing time, the next off-peak moment, the coming stretches, and the router's context in the user's time.
-- `policy.test.ts` — the policy for both roles, the off-peak context, and the compactor.
-- `plugin.test.ts` — the settings row and its peak hours.
-- `records.test.ts` — the record tools over real files.
+- `policy.test.ts` — the policy for both roles (the router's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with helpers of its own, the off-peak context, and the compactor.
+- `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
+- `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.
-- `bundle.test.ts` — the sub-plugin group.
-- `patch.test.ts` — the bundle patch, the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
-- `workflow.test.ts` — the prompts: the rules the design depends on.
-- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group.
+- `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
+- `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
+- `patch.test.ts` — the bundle patch (the sub-plugins' rows and titles, the worker's skill rows, and the built-in skill folder expression run the way the loader runs it), the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
+- `workflow.test.ts` — the prompts: the rules the design depends on, the choice of a worker's model by the model notes, asking before forcing a model, switching a worker stopped by its model, looking an unknown error up instead of guessing or dropping it, and other plugins' tools among them.
+- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
 - `agents-md.test.ts` — this documentation set.
 
 ## 4. Progress
@@ -47,5 +49,11 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - Done (2026-11-06): specs for `im_route`, `media_copy`, the inbox clean-up, and the WeChat inbox folder.
 - Done (2026-11-15): specs for DeepSeek's peak hours, off-peak wake-ups, and the permission in the settings tab.
 - Removed (2026-11-16, user request): every email spec, with the code it covered; one spec pins that no npm or git install fetches dsh-mails.
+- Done (2026-11-30): specs for the router keeping `model_notes_set` and `switch_child_model`, and for its rules on choosing a worker's model by the model notes, asking first, and switching a stopped worker.
+- Done (2026-11-30): specs for the block-list fence and the prompts' rule on other plugins' tools.
+- Done (2026-12-01): specs for a worker without a block list and for its skill rows, the built-in folder expression included.
+- Done (2026-12-03): specs for the assistant's own sub-plugins; the group's specs went with it.
 - Open: an end-to-end spec in a real host belongs to the scratchpad run, not here.
+- Removed (2026-12-03): the complex-task specs, with the code they covered.
+- Done (2026-12-03): specs for unfinished work after a start, notes for later heartbeats, and tidying the records.
 - Goal later: nothing planned.
