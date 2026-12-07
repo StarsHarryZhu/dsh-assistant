@@ -2,11 +2,11 @@
 
 ## 1. Role
 
-The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, the defaults of the shared settings and of each assistant's own, the workers' models, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; and DeepSeek's peak hours, which the host and the Plugins screen both read. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
+The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, the defaults of the shared settings and of each assistant's own, the workers' models, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; DeepSeek's peak hours, which the host and the Plugins screen both read; and what the task board reads from the workspace beside the host: the file names, time in the user's zone, and the schedule's line formats. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
 
 ## 2. Constraints
 
-- No runtime dependency and no environment-specific API: the module compiles into both the host emit and the browser bundle.
+- No runtime dependency and no environment-specific API: the module compiles into both the host emit and the browser bundle. Time goes through `Intl` only, with one cached formatter per zone.
 - Readers never throw on malformed input.
 - Peak hours are Beijing time, Monday to Friday, and computed at UTC+8 (Beijing keeps no daylight saving time); Chinese public holidays are not tracked.
 
@@ -16,6 +16,9 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `record-tools.ts` — the names of the assistant conversation's own tools and the plain titles of their calls.
 - `silent.ts` — the reply a turn with nothing to say gives, which the browser half hides.
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.
+- `files.ts` — the names of the workspace files both halves read.
+- `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
+- `ddl.ts` — parses `ddl.md`, including repeating items, and renders the week view and today's items in a zone.
 
 ## 4. Progress
 
@@ -26,6 +29,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - Done (2026-11-15, user request): the off-peak switch and peak hours among the shared settings, with their reader.
 - Removed (2026-11-16, user request): the mailbox shapes, the mail check interval, the hidden `mail` switch, and the mail tools' titles.
 - Removed (2026-11-17): the unused `INTERNAL_FIELDS`.
+- Done (2026-12-07, user request for the task board): the zone primitives (`time.ts`, formerly the host's `calendar.ts`) and the schedule parser (`ddl.ts`, formerly the host's) moved here whole, both being pure, so the browser half can read the schedule; the workspace file names have one home, `files.ts`; `calendarWindow` gives the calendar's twelve months from the first of last month.
 - Open: nothing.
 - Removed (2026-12-03): each assistant's planner settings; the readers drop those an older version stored.
 - Goal later: nothing planned.

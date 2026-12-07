@@ -9,7 +9,7 @@
  * @module dsh-assisstant/host/failure
  */
 
-import { whenText } from './calendar.ts'
+import { whenText } from '../shared/time.ts'
 
 /** How a turn ended, from a `turn/end` event's data. */
 interface TurnEndData {

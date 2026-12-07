@@ -5,7 +5,7 @@
  * Results are plain text for the model; a failure is a normal result it can act on.
  * @module dsh-assisstant/host/records/tools
  */
-import type { DdlEntry } from '../ddl.ts';
+import type { DdlEntry } from '../../shared/ddl.ts';
 import type { SharedSettings } from '../service.ts';
 import type { AssistantSettings } from '../../shared/settings.ts';
 import type { AgentLike } from '../types.ts';

@@ -2,7 +2,7 @@
 
 ## 1. Role
 
-Host-side modules the entry plugins share, and the two prompts. Each module owns one concern and takes its services as arguments, so the specs drive it with fakes: the calendar and the time-zone projection, the `ddl.md` fast path, the workspace context, the balance, preset hiding, the tool fence, the assistant list planning, the record tools, the assistant conversation's own tools, the WeChat link, the conversation title, the watchdog, the heartbeat, the ledger of running work, quiet hours, and DeepSeek's off-peak hours. The prompts are copied next to the emitted modules by the build.
+Host-side modules the entry plugins share, and the two prompts. Each module owns one concern and takes its services as arguments, so the specs drive it with fakes: the workspace context, the balance, preset hiding, the tool fence, the assistant list planning, the record tools, the assistant conversation's own tools, the WeChat link, the conversation title, the watchdog, the heartbeat, the ledger of running work, quiet hours, and DeepSeek's off-peak hours. The prompts are copied next to the emitted modules by the build.
 
 ## 2. Constraints
 
@@ -27,7 +27,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - A worker that starts helpers of its own (one level down, complete-subagent's `maxDepth: 2`) waits for them in the way its host allows: up to 0.2.2-rc.1 a subagent with live children does not settle, and there is no `wait_agent`, so it ends its turn and each report starts a new one; from 0.2.2-rc.2 a subagent settles when its turn ends, so it waits inside its turn with `wait_agent`, and when its turn is about to close with helpers still working the policy steers it back to wait from `agent/turn-stopping`, at most `MAX_KEEPER_NUDGES` times in a row (the session's `turn/end` comes too late: by then the host has settled the worker and dropped its helpers' reports).
 - DeepSeek's peak hours (`offPeakWork`, `peakHours`, shared settings) hold back only work that can wait: wake-ups the router set with `off_peak`, which the heartbeat fires only once the peak is over. The router's context names the peak hours in the user's time (`off-peak.ts`) and its prompt's "Off-peak work" says what may wait. Chinese public holidays are not tracked: one only makes work wait a few hours longer than it had to.
 - The access rules in `router.md` promise only what works: the router cannot grant outside the workspace on any host, and on 0.2.1-rc.5 a grant does not reach a worker's shell. End-to-end checks of file access need a workspace outside `/tmp`, which is always writable.
-- Zone time has one home, `calendar.ts`: no other module builds an `Intl.DateTimeFormat` for a local time, tests `HH:MM` with its own pattern, or adds days to a date by hand. Its formatters are cached per zone.
+- Zone time has one home, the shared folder's `time.ts`: no other module builds an `Intl.DateTimeFormat` for a local time, tests `HH:MM` with its own pattern, or adds days to a date by hand. Its formatters are cached per zone.
 - Nothing kept per session may outlive the session: workers come and go by the hundred, so what is remembered about one is dropped when its turn ends (`watchdog.ts`) or held weakly by its agent (the clock readings in `policy.ts`).
 
 - The own copies and an installed one must never meet: no service, no event, no global tool, and no file of an installed plugin's folder is used, apart from moving out what belongs to this package's assistants (a WeChat account moves and is never copied: two robots on one account would both answer it). An installed im-robot that already holds one of these accounts is told to let go of it. The bindings of workers move by their line of parents, and the model notes are copied.
@@ -38,8 +38,6 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 
 - `types.ts` — structural mirrors of the host services, and the calls made to the own im-robot.
 - `service.ts` — the `dshAssisstant` service interface, the shared settings' shape, the serialized settings writer, the listener guard, and the host-note sender.
-- `calendar.ts` — time in the user's zone: the shared primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the calendar context, the clock line, and the week window (ported from assistant-mode).
-- `ddl.ts` — parses `ddl.md`, including repeating items, and renders the week view and today's items in a zone.
 - `workspace.ts` — the workspace context: the assistant's name and form of address, profile, persona with its cooldown, project list.
 - `balance.ts` — the RMB balance for each provider and the reminder text.
 - `hide-preset.ts` — hides preset ids from the registry's `list()`.
@@ -82,6 +80,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - Removed (2026-11-16, user request): reading mail (`mail-link.ts`, `mail-tools.ts`), the mail agents (`mail-agents.ts`) and their quiet reports (`quiet-reports.ts`), and the email parts of both prompts, built on 2026-11-15 and taken out after a short pause behind a hidden switch.
 - Done (2026-11-30, user request): the tool fence takes a block list; both prompts let the agents use other plugins' tools within their roles and compress their context when told, without telling the user.
 - Done (2026-12-01, user request): `worker.md` tells a worker to load a skill with `skill` when one fits its task, now that the worker preset has skills.
+- Done (2026-12-07): the calendar and time-zone primitives (`calendar.ts`) and the `ddl.md` parser and week view (`ddl.ts`) moved to the shared folder as `time.ts` and `ddl.ts`, for the task board's page.
 - Open: tune both prompts after more real conversations; the heartbeat, time zone, and quiet-hours rules met the real model on Desktop 0.2.2-rc.1, while routing to WeChat and media have not.
 - Done (2026-11-17, user request to refactor): the zone primitives moved from `ddl.ts` into `calendar.ts`, replacing three copies of the `HH:MM` pattern, three of the date, weekday, and time text, and four hand-written date additions, with one cached formatter per zone (about a seventh of the cost of building one per call); the tools' call card has one definition, in `records/tools.ts`; the unused `ALLOWED_GLOBAL_TOOLS` and `WECHAT_FOLDER` are gone. Fixed on the way: the watchdog kept every worker it had ever seen and walked them all each minute.
 - Done (2026-11-30, user request): `router.md` chooses a worker's model and effort by complete-subagent's model notes, has a model without a note or with an old one researched at once by a worker without a folder, records the findings with `model_notes_set`, and keeps all of it from the user; it asks the user before forcing a task onto a model that does not fit it, and moves a worker stopped by its model with `switch_child_model` instead of starting the task over.

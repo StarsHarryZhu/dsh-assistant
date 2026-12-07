@@ -5,11 +5,14 @@
  * the calendar the model reads every assembly, the clock it gets every few
  * minutes, and the `/ddl` week window. Ported from assistant-mode
  * (`my_plugins/dsh-assisstant/lib/index.js`).
- * @module dsh-assisstant/host/calendar
+ * @module dsh-assisstant/shared/time
  */
 
 /** How many days after today the calendar context lists. */
 const CALENDAR_DAYS = 14
+
+/** How many months the task board's calendar spans, from the first of last month. */
+export const CALENDAR_MONTHS = 12
 
 /** How many days after today the /ddl window covers (today plus six). */
 const WEEK_DAYS = 6
@@ -192,4 +195,30 @@ export function calendarText(now: Date, zone: string): string {
     `- The next ${CALENDAR_DAYS} days: ${upcoming.join(', ')}.`,
     `- The /ddl week: ${weekLabel(now, zone)}.`,
   ].join('\n')
+}
+
+/**
+ * @param text - the profile (`profile.md`), undefined when absent.
+ * @returns the time zone it records, a valid IANA name, or undefined.
+ */
+export function readProfileZone(text: string | undefined): string | undefined {
+  const value = /^\s*- Time zone:\s*(.*)$/mu.exec(text ?? '')?.[1]?.trim()
+  return validZone(value)
+}
+
+/**
+ * The span the task board's calendar shows, and how long past schedule items
+ * stay (the user's choice, 2026-12-07): from the first of last month, for twelve
+ * months.
+ * @param now - the current instant.
+ * @param zone - the user's IANA zone.
+ * @returns the first day shown and the first day after it, both "YYYY-MM-01".
+ */
+export function calendarWindow(now: number, zone: string): { readonly from: string; readonly to: string } {
+  const [year, month] = local(now, zone).iso.split('-').map(Number) as [number, number]
+  const first = (months: number): string => {
+    const index = year * 12 + month - 1 + months
+    return `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}-01`
+  }
+  return { from: first(-1), to: first(CALENDAR_MONTHS - 1) }
 }

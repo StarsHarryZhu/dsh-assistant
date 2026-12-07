@@ -5,12 +5,10 @@
  * @module dsh-assisstant/host/records/calendar
  */
 
-import { CLOCK_TIME, addDays, local, zonedToUtc } from '../calendar.ts'
-import { describeEntry, isAllDay, parseDdl, repeatsOn, ruleText } from '../ddl.ts'
-import type { DdlEntry, Repeat, RepeatRule } from '../ddl.ts'
+import { CLOCK_TIME, addDays, calendarWindow, local, zonedToUtc } from '../../shared/time.ts'
+import { describeEntry, isAllDay, parseDdl, repeatsOn, ruleText } from '../../shared/ddl.ts'
+import type { DdlEntry, Repeat, RepeatRule } from '../../shared/ddl.ts'
 import { insertInSection, joinLines, linesOf, matching, oneLine } from './text.ts'
-
-export const CALENDAR_FILE = 'ddl.md'
 
 /** Ends the title of an item the user does not want a reminder for. */
 const MUTED_MARK = '（不提醒）'
@@ -21,7 +19,7 @@ const DONE_HEADING = '## 已完成'
 
 const TEMPLATE = `# DDL 与行程
 
-> 助理维护。每行是一项 DDL、日程或项目截止，时间是 UTC；「重复」里的时间是你当地的时间。时间过去的事件自动删除；无日期事件完成 7 天后删除。
+> 助理维护。每行是一项 DDL、日程或项目截止，时间是 UTC；「重复」里的时间是你当地的时间。早于上个月 1 号的事件自动删除；无日期事件完成 7 天后删除。
 
 ${REPEATS_HEADING}
 
@@ -167,12 +165,16 @@ function sortsAfter(line: string, start: number | undefined): boolean {
   return entry !== undefined && (entry.start === undefined || entry.start > start)
 }
 
-/** Remove past dated items and undated items done over a week ago. */
-function prune(lines: readonly string[], now: number): string[] {
+/**
+ * Remove dated items that ended before the first of last month, which the task
+ * board's calendar no longer shows, and undated items done over a week ago.
+ */
+function prune(lines: readonly string[], now: number, zone: string): string[] {
+  const keepFrom = zonedToUtc(calendarWindow(now, zone).from, '00:00', zone)
   return lines.filter((line) => {
     const entry = parseDdl(line)[0]
     if (entry === undefined || entry.repeat !== undefined) return true
-    if (entry.start !== undefined) return (entry.end ?? entry.start) >= now
+    if (entry.start !== undefined) return (entry.end ?? entry.start) >= keepFrom
     if (!entry.done) return true
     const doneAt = DONE_AT.exec(line)?.[1]
     return doneAt === undefined || Date.parse(doneAt) + DONE_KEEP_MS >= now
@@ -180,14 +182,16 @@ function prune(lines: readonly string[], now: number): string[] {
 }
 
 /**
- * Remove what is over from the file: past dated items, and undated items done over a week ago.
+ * Remove what is over from the file: dated items that ended before the first of
+ * last month, and undated items done over a week ago.
  * @param text - the file.
  * @param now - the current instant.
+ * @param zone - the user's IANA zone.
  * @returns the new text, or undefined when nothing is over.
  */
-export function pruneCalendar(text: string, now: number): string | undefined {
+export function pruneCalendar(text: string, now: number, zone: string): string | undefined {
   const lines = linesOf(text)
-  const kept = prune(lines, now)
+  const kept = prune(lines, now, zone)
   return kept.length === lines.length ? undefined : joinLines(kept)
 }
 
@@ -241,7 +245,7 @@ export function addItem(text: string | undefined, item: CalendarItem, now: numbe
   }
   const lines = linesOf(text ?? TEMPLATE)
   place(lines, entry)
-  return { ok: true, text: joinLines(prune(lines, now)), entry }
+  return { ok: true, text: joinLines(prune(lines, now, zone)), entry }
 }
 
 /** @returns whether the entry falls on a local date. */
@@ -320,7 +324,7 @@ export function updateItem(text: string | undefined, edit: CalendarEdit, now: nu
     next = changed
   }
   if (next !== undefined) place(lines, next, doneAt)
-  return { ok: true, text: joinLines(prune(lines, now)), ...(next === undefined ? {} : { entry: next }), previous: entry }
+  return { ok: true, text: joinLines(prune(lines, now, zone)), ...(next === undefined ? {} : { entry: next }), previous: entry }
 }
 
 /** @returns the entry after a `change`, or why it cannot change that way. */

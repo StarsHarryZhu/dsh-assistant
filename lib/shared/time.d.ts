@@ -5,8 +5,10 @@
  * the calendar the model reads every assembly, the clock it gets every few
  * minutes, and the `/ddl` week window. Ported from assistant-mode
  * (`my_plugins/dsh-assisstant/lib/index.js`).
- * @module dsh-assisstant/host/calendar
+ * @module dsh-assisstant/shared/time
  */
+/** How many months the task board's calendar spans, from the first of last month. */
+export declare const CALENDAR_MONTHS = 12;
 /** One local day of the calendar. */
 export interface LocalDay {
     readonly iso: string;
@@ -76,3 +78,20 @@ export declare function weekLabel(now: Date, zone: string): string;
  * @returns the context text.
  */
 export declare function calendarText(now: Date, zone: string): string;
+/**
+ * @param text - the profile (`profile.md`), undefined when absent.
+ * @returns the time zone it records, a valid IANA name, or undefined.
+ */
+export declare function readProfileZone(text: string | undefined): string | undefined;
+/**
+ * The span the task board's calendar shows, and how long past schedule items
+ * stay (the user's choice, 2026-12-07): from the first of last month, for twelve
+ * months.
+ * @param now - the current instant.
+ * @param zone - the user's IANA zone.
+ * @returns the first day shown and the first day after it, both "YYYY-MM-01".
+ */
+export declare function calendarWindow(now: number, zone: string): {
+    readonly from: string;
+    readonly to: string;
+};

@@ -4,10 +4,10 @@
  * @module dsh-assisstant/host/records/recall
  */
 
-import { addDays, local } from '../calendar.ts'
-import { describeEntry, parseDdl, repeatsOn } from '../ddl.ts'
-import type { DdlEntry } from '../ddl.ts'
-import { CALENDAR_FILE } from './calendar.ts'
+import { addDays, local } from '../../shared/time.ts'
+import { describeEntry, parseDdl, repeatsOn } from '../../shared/ddl.ts'
+import type { DdlEntry } from '../../shared/ddl.ts'
+import { CALENDAR_FILE } from '../../shared/files.ts'
 import { LISTS_FOLDER, readList } from './lists.ts'
 import { LOGS_FOLDER, readLog } from './logs.ts'
 import { MEMO_FILE, readMemos } from './memos.ts'
@@ -73,7 +73,8 @@ function calendarLines(store: RecordStore, query: RecallQuery, zone: string, now
     } else if (query.from !== undefined || query.to !== undefined) {
       return []
     }
-    return [`${describeEntry(entry, zone)}${entry.done ? ' (done)' : ''}`]
+    const past = entry.start !== undefined && (entry.end ?? entry.start) < now
+    return [`${describeEntry(entry, zone)}${entry.done ? ' (done)' : ''}${past ? ' (past)' : ''}`]
   })
 }
 

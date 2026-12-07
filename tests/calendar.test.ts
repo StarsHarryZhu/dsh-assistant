@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calendarText, clockText, localDays, processZone, validZone, weekLabel } from '../src/host/calendar.ts'
+import { calendarText, calendarWindow, clockText, localDays, processZone, validZone, weekLabel } from '../src/shared/time.ts'
 
 describe('the calendar', () => {
   it('crosses a month and a year with the right weekdays', () => {
@@ -32,5 +32,22 @@ describe('the calendar', () => {
     const now = new Date('2026-11-05T06:03:00Z')
     expect(clockText(now, 'Asia/Shanghai')).toBe('Current time: 2026-11-05 周四 14:03 (Asia/Shanghai, UTC+08:00).')
     expect(clockText(now, 'America/New_York')).toBe('Current time: 2026-11-05 周四 01:03 (America/New_York, UTC-05:00).')
+  })
+})
+
+describe('calendarWindow', () => {
+  it('runs twelve months from the first of last month', () => {
+    expect(calendarWindow(Date.parse('2026-12-07T12:00:00Z'), 'America/New_York')).toEqual({ from: '2026-11-01', to: '2027-11-01' })
+  })
+
+  it('reaches back into the year before in January', () => {
+    expect(calendarWindow(Date.parse('2027-01-15T12:00:00Z'), 'Asia/Tokyo')).toEqual({ from: '2026-12-01', to: '2027-12-01' })
+  })
+
+  it('goes by the user\'s date, not UTC\'s', () => {
+    // 12/01 03:00Z is still 11/30 in New York and already 12/01 in Tokyo.
+    const now = Date.parse('2026-12-01T03:00:00Z')
+    expect(calendarWindow(now, 'America/New_York').from).toBe('2026-10-01')
+    expect(calendarWindow(now, 'Asia/Tokyo').from).toBe('2026-11-01')
   })
 })

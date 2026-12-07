@@ -1,4 +1,4 @@
-/** Bundled client modules (19):
+/** Bundled client modules (22):
  *   client/assistants.js
  *   client/hidden-sessions.js
  *   client/host.js
@@ -14,8 +14,11 @@
  *   client/styles.css
  *   client/switcher.js
  *   client/vendor/qrcode-generator.js
+ *   shared/ddl.js
+ *   shared/files.js
  *   shared/peak.js
  *   shared/record-tools.js
  *   shared/settings.js
  *   shared/silent.js
+ *   shared/time.js
  */

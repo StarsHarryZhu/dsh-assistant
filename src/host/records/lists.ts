@@ -4,7 +4,7 @@
  * @module dsh-assisstant/host/records/lists
  */
 
-import { addDays } from '../calendar.ts'
+import { addDays } from '../../shared/time.ts'
 import { joinLines, linesOf, matching, oneLine } from './text.ts'
 
 export const LISTS_FOLDER = 'lists'

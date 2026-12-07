@@ -12,7 +12,7 @@
  * - a repeating item: `- 每周一三 19:00 · 日程 · 标题`, with 每天, 每周<days>,
  *   每月<n>日, or 每年<m>月<n>日, and an optional time in the user's
  *   own clock, so it follows them across zones.
- * @module dsh-assisstant/host/ddl
+ * @module dsh-assisstant/shared/ddl
  */
 /** How an item repeats. Weekdays are ISO: Monday 1 through Sunday 7. */
 export type RepeatRule = {

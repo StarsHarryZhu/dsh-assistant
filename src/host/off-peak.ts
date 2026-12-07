@@ -8,7 +8,7 @@
 
 import { formatPeakHours, peakSpanAt, upcomingPeaks } from '../shared/peak.ts'
 import type { PeakWindow } from '../shared/peak.ts'
-import { local, whenText } from './calendar.ts'
+import { local, whenText } from '../shared/time.ts'
 
 /** How many coming stretches the context lists. */
 const LISTED = 3

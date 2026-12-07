@@ -10,7 +10,7 @@
  * @module dsh-assisstant/host/quiet
  */
 
-import { CLOCK_TIME, addDays, local, zonedToUtc } from './calendar.ts'
+import { CLOCK_TIME, addDays, local, zonedToUtc } from '../shared/time.ts'
 
 /** What this module reads from an assistant's settings. */
 export interface QuietSettings {

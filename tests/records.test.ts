@@ -369,11 +369,15 @@ describe('what is over', () => {
   it('is deleted by its date without the model, leaving files with nothing over untouched', () => {
     const { root, file } = setup()
     const store = new RecordStore(root)
-    store.write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-11-01T10:00Z · 日程 · 过去的\n- [ ] 2026-11-09T10:00Z · 日程 · 以后的\n\n## 已完成\n\n- [x] 无日期 · DDL · 早做完的（完成 2026-10-20T10:00Z）\n')
+    // 10/01 00:00 in New York is 04:00Z: the calendar shows last month, so what ended before that goes.
+    store.write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-10-01T03:59Z · 日程 · 上上个月的\n- [ ] 2026-10-01T04:00Z · 日程 · 上个月初的\n- [x] 2026-10-20T10:00Z · DDL · 上个月做完的（完成 2026-10-19T10:00Z）\n- [ ] 2026-11-01T10:00Z · 日程 · 过去的\n- [ ] 2026-11-09T10:00Z · 日程 · 以后的\n\n## 已完成\n\n- [x] 无日期 · DDL · 早做完的（完成 2026-10-20T10:00Z）\n')
     store.write('lists/买菜.md', '# 买菜\n\n- [x] 旧东西（完成 2026-10-01）\n- [ ] 牛奶\n')
     store.write('lists/行李.md', '# 行李\n\n\n\n- [ ] 充电器\n')
     pruneRecords(store, ZONE, NOW)
-    expect(file('ddl.md')).not.toContain('过去的')
+    expect(file('ddl.md')).not.toContain('上上个月的')
+    expect(file('ddl.md')).toContain('上个月初的')
+    expect(file('ddl.md')).toContain('上个月做完的')
+    expect(file('ddl.md')).toContain('过去的')
     expect(file('ddl.md')).not.toContain('早做完的')
     expect(file('ddl.md')).toContain('以后的')
     expect(file('lists/买菜.md')).not.toContain('旧东西')
@@ -543,6 +547,14 @@ describe('recall', () => {
     expect(one).toContain('牛奶')
     expect(one).not.toContain('雨伞')
     expect((await call('recall', { from: 'soon' })).ok).toBe(false)
+  })
+
+  it('marks schedule items whose time has passed, which stay until last month is over', async () => {
+    const { root, call } = setup()
+    new RecordStore(root).write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-10-20T14:00Z · 日程 · 上个月的体检\n- [ ] 2026-11-05T14:00Z · 日程 · 下周的体检\n')
+    const message = (await call('recall', { query: '体检' })).message
+    expect(message).toContain('上个月的体检 (past)')
+    expect(message).not.toContain('下周的体检 (past)')
   })
 
   it('shows a long log\'s latest entries and cuts an overlong result', async () => {

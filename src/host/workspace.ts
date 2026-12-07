@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { LISTS_FOLDER, readList } from './records/lists.ts'
 import { LOGS_FOLDER, readLog } from './records/logs.ts'
 import { MEMO_FILE, readMemos } from './records/memos.ts'
-import { readProfileZone } from './records/profile.ts'
+import { readProfileZone } from '../shared/time.ts'
 
 /** What the workspace context needs to know. */
 export interface WorkspaceOptions {

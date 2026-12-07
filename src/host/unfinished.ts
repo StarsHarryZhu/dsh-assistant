@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { folderName } from '../shared/settings.ts'
-import { whenText } from './calendar.ts'
+import { whenText } from '../shared/time.ts'
 
 /** A turn that is running, or was when the app closed. */
 export interface WorkEntry {

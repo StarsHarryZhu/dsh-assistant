@@ -1,7 +1,8 @@
 /**
  * Keeping the records free of what is over (the user's rule, 2026-12-03). What a
- * date decides, the host deletes by itself once a day: schedule items whose time
- * has passed, and what was ticked off or done over a week ago. Whether the rest
+ * date decides, the host deletes by itself once a day: schedule items that ended
+ * before the first of last month (the task board's calendar shows the rest, the
+ * user's choice, 2026-12-07), and what was ticked off or done over a week ago. Whether the rest
  * still matters takes judgment, so once a day the model is shown what there is,
  * what names only dates that have passed first, and deletes what has expired.
  * @module dsh-assisstant/host/records/tidy

@@ -1,15 +1,17 @@
 /**
  * Keeping the records free of what is over (the user's rule, 2026-12-03). What a
- * date decides, the host deletes by itself once a day: schedule items whose time
- * has passed, and what was ticked off or done over a week ago. Whether the rest
+ * date decides, the host deletes by itself once a day: schedule items that ended
+ * before the first of last month (the task board's calendar shows the rest, the
+ * user's choice, 2026-12-07), and what was ticked off or done over a week ago. Whether the rest
  * still matters takes judgment, so once a day the model is shown what there is,
  * what names only dates that have passed first, and deletes what has expired.
  * @module dsh-assisstant/host/records/tidy
  */
 
-import { addDays, local } from '../calendar.ts'
-import { describeEntry, parseDdl } from '../ddl.ts'
-import { CALENDAR_FILE, pruneCalendar } from './calendar.ts'
+import { addDays, local } from '../../shared/time.ts'
+import { describeEntry, parseDdl } from '../../shared/ddl.ts'
+import { CALENDAR_FILE } from '../../shared/files.ts'
+import { pruneCalendar } from './calendar.ts'
 import { LISTS_FOLDER, pruneList, readList } from './lists.ts'
 import { LOGS_FOLDER, readLog } from './logs.ts'
 import { MEMO_FILE, readMemos } from './memos.ts'
@@ -30,7 +32,7 @@ const MAX_LIST_ITEMS = 8
  * @param now - the current instant.
  */
 export function pruneRecords(store: RecordStore, zone: string, now: number): void {
-  const schedule = pruneCalendar(store.read(CALENDAR_FILE) ?? '', now)
+  const schedule = pruneCalendar(store.read(CALENDAR_FILE) ?? '', now, zone)
   if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
   for (const name of store.names(LISTS_FOLDER)) {
     const path = namedFile(LISTS_FOLDER, name)
