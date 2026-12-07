@@ -23,7 +23,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 
 ## 3. Contents
 
-- `tools.ts` — the ten tool definitions: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set` for the router.
+- `tools.ts` — the eleven tool definitions: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the router.
 - `store.ts` — one user's files: reads, atomic writes, name-safe paths.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
 - `calendar.ts` — edits of `ddl.md`: add, change, finish, reopen, remove, prune (its line formats belong to `shared/ddl.ts`); dated items stay until they ended before the first of last month.
@@ -35,6 +35,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - `persona.ts` — `persona.md`: the adjustable lines and their change log.
 - `recall.ts` — looks up all of the above by kind, name, dates, or keywords.
 - `tidy.ts` — deletes what its date says is over, and shows the model the rest to tidy.
+- `tasks.ts` — edits of `tasks.md`: the conversation's add, change, and remove, which leave finished and archived tasks to the user, the user's archive, restore, and delete, and the open tasks as the model reads them.
 
 ## 4. Progress
 
@@ -42,5 +43,6 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Done (2026-11-17): the `HH:MM` pattern and date arithmetic come from the parent folder's `calendar.ts` instead of local copies, and `tools.ts` exports the call card for the assistant's own tools.
 - Done (2026-12-03, user request): `tidy.ts`; `record_delete` for a whole list, log, or project record (in place of `list_update`'s `delete_list`); `calendar_update` removes done items too; `project_update` takes to-dos and notes out.
 - Done (2026-12-07, user choice for the task board's calendar): a dated schedule item is pruned only once it ended before the first of last month, not as soon as its time passes; `recall` marks a past one `(past)`.
+- Done (2026-12-07, user request): `task_set`, the router's tool over `tasks.md`, the task board; a finished task stays until the user archives or deletes it on the board (the user's choice).
 - Open: try the tools with the real model and measure what their schemas add to each request.
 - Goal later: a page or tab that shows these records to the user.

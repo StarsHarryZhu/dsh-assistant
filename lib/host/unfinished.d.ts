@@ -36,6 +36,8 @@ export interface StartReport {
     /** Whether the assistant's own turn was cut off. */
     readonly own: boolean;
     readonly workers: readonly CutWorker[];
+    /** The tasks the task board still marks as working, as the model reads them. */
+    readonly working?: readonly string[];
 }
 /** What the ledger needs from the plugin. */
 export interface WorkLedgerDeps {

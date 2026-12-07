@@ -45,6 +45,8 @@ export interface StartReport {
   /** Whether the assistant's own turn was cut off. */
   readonly own: boolean
   readonly workers: readonly CutWorker[]
+  /** The tasks the task board still marks as working, as the model reads them. */
+  readonly working?: readonly string[]
 }
 
 /** What the file of one assistant conversation holds. */
@@ -320,6 +322,9 @@ export function startLines(report: StartReport, zone: string, silent: string): s
       lines.push(`  - ${named(worker)}, ${when}${helpers}`)
     }
     lines.push('  Decide for each whether its task is still wanted: not when its time has passed, or when the user has dropped it or it has been done since. When it is, `send_message` it to look at where it stopped and go on from there (and which helpers to wake); only when the message cannot reach it, `delegate` the task again. Leave the others alone.')
+  }
+  if (report.working !== undefined && report.working.length > 0) {
+    lines.push(`- Your task board still marks these as working: ${report.working.join('; ')}. Once you have settled each one's worker, set the board right with \`task_set\`.`)
   }
   lines.push(`- Then go over this conversation for anything you promised, or they asked for, that is neither done nor on its way, and do it or hand it on now.`)
   lines.push(`Speak only for a result or a question they need. When nothing was left, or all of it is on its way again, and nothing else below is due, reply with exactly ${silent}.`)

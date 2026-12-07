@@ -567,10 +567,10 @@ describe('recall', () => {
 })
 
 describe('the two roles', () => {
-  it('gives workers everything but deleting whole records, the profile, and the persona', () => {
+  it('gives workers everything but deleting whole records, the profile, the persona, and the task board', () => {
     const router = setup().tools.map(tool => tool.name)
     const worker = setup({ role: 'worker' }).tools.map(tool => tool.name)
-    expect(router).toHaveLength(10)
+    expect(router).toHaveLength(11)
     expect(router.filter(name => !worker.includes(name))).toEqual([...ROUTER_ONLY_TOOLS])
   })
 
@@ -587,6 +587,7 @@ describe('the two roles', () => {
       record_delete: { kind: 'list', name: '买菜' },
       profile_set: { field: 'Likes', value: 'tea' },
       persona_set: { field: 'Tone', value: 'relaxed', evidence: 'she said so' },
+      task_set: { action: 'add', title: '查机票' },
     }
     for (const tool of tools) expect(tool.presentCall?.(args[tool.name])?.title, tool.name).toMatch(/\p{Script=Han}/u)
     expect(tools[0]?.presentCall?.(args.calendar_add)?.title).toBe('记日程：看牙医')

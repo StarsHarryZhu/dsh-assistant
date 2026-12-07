@@ -30,6 +30,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `policy.test.ts` — the policy for both roles (the router's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with helpers of its own, the off-peak context, and the compactor.
 - `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
+- `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.
 - `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.

@@ -27,6 +27,7 @@ const TITLES = {
   quiet_set: ['改勿扰时间', undefined],
   brief_set: ['改早上提示时间', 'time'],
   media_copy: ['复制微信发来的文件', 'file'],
+  task_set: ['更新任务看板', 'title'],
 } as const satisfies Record<string, readonly [string, string | undefined]>
 
 /** A record tool's name. */
@@ -44,7 +45,8 @@ export function recordToolTitle(tool: RecordToolName, args: Readonly<Record<stri
   if (tool === 'im_route' && args.send === false) return '回复只留在这里'
   if (tool === 'im_route' && Array.isArray(args.files) && args.files.length > 0) return filesTitle(args.files)
   const [label, field] = TITLES[tool]
-  const value = field === undefined ? undefined : args[field]
+  // A task changed without a new title is named by what found it.
+  const value = field === undefined ? undefined : tool === 'task_set' && typeof args.title !== 'string' ? args.match : args[field]
   if (typeof value !== 'string' || value.trim() === '') return label
   const shown = (field === 'file' ? value.split(/[/\\]/u).at(-1) ?? value : value).trim()
   const chars = [...shown]

@@ -42,8 +42,9 @@ import { parseDdl, weekView } from './shared/ddl.ts'
 import { OwnFailures, ownFailureText } from './host/failure.ts'
 import { assistantSettings } from './shared/settings.ts'
 import type { Person, SandboxMode } from './shared/settings.ts'
-import { CALENDAR_FILE } from './shared/files.ts'
+import { CALENDAR_FILE, TASKS_FILE } from './shared/files.ts'
 import { RecordStore } from './host/records/store.ts'
+import { openTasksText } from './host/records/tasks.ts'
 import { recordTools } from './host/records/tools.ts'
 import { DELEGATION_TOOLS } from './host/own-subagents.ts'
 import { createToolFence } from './host/tool-fence.ts'
@@ -248,16 +249,17 @@ export function apply(ctx: Context, config: Config): void {
 
   /** The folder of the assistant an agent works for. */
   const folderOf = (agent: AgentLike | undefined): string | undefined => personOf(agent)?.cwd ?? agent?.session.header.cwd
-  /** @returns the schedule file of that folder, or undefined while there is none. */
-  const scheduleOf = (agent: AgentLike | undefined): string | undefined => {
+  /** @returns one of that folder's record files, or undefined while there is none. */
+  const fileOf = (agent: AgentLike | undefined, name: string): string | undefined => {
     const cwd = folderOf(agent)
     if (cwd === undefined) return undefined
     try {
-      return readFileSync(join(cwd, CALENDAR_FILE), 'utf8')
+      return readFileSync(join(cwd, name), 'utf8')
     } catch {
       return undefined
     }
   }
+  const scheduleOf = (agent: AgentLike | undefined): string | undefined => fileOf(agent, CALENDAR_FILE)
   /** Add one context to the prompt; an empty text leaves it out. */
   const context = (name: string, order: number, text: (agent: AgentLike | undefined) => string, required = false): void => {
     ctx.effect(() => host.systemPrompt.context({
@@ -425,6 +427,7 @@ export function apply(ctx: Context, config: Config): void {
   host.on('session/event', guarded(warn, 'own failure', (session: SessionLike, event: { type: string; data?: unknown }) => {
     if (event.type === 'turn/end' && governed(session)) failures.ended(session.id, event.data, Date.now())
   }) as never)
+  context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${TASKS_FILE})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
   context('failure', 115, agent => (agent === undefined ? '' : ownFailureText(failures.get(agent.session.id), zoneOf(agent))))
   context('off-peak', 113, (agent) => {
     const windows = service.peakWindows()

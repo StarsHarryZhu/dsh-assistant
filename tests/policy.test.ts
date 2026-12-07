@@ -54,9 +54,9 @@ describe('the router policy', () => {
     expect(sections.map(section => section.name)).toEqual([SECTION.router])
     expect(sections[0]?.text).toContain('records yourself, everything else to workers')
     expect(contexts.map(context => context.name)).toEqual([
-      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
+      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
     ])
-    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['balance_check', 'brief_set', 'calendar_add', 'calendar_update', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'wake_after', 'wake_cancel'])
+    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['balance_check', 'brief_set', 'calendar_add', 'calendar_update', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'task_set', 'wake_after', 'wake_cancel'])
     expect(commands.map(command => command.name)).toEqual(['ddl'])
   })
 
@@ -162,6 +162,18 @@ describe('the router policy', () => {
     const workspace = contexts.find(context => context.name === 'dsh-assisstant:workspace')?.text({ agent }) ?? ''
     expect(workspace).toContain('Your name is 阿福')
     expect(workspace).toContain('asked to be called 妈妈')
+  })
+
+  it('shows what is open on the task board, and nothing finished', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-tasks-'))
+    const agent = fakeAgent(fakeSession('r1', { cwd }))
+    const { contexts } = mount('router', { cwd })
+    const board = (): string => contexts.find(context => context.name === 'dsh-assisstant:tasks')?.text({ agent }) ?? 'missing'
+    expect(board()).toContain('No task on the board is open.')
+    writeFileSync(join(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
+    expect(board()).toContain('#a1b2 working "查机票" (worker w1)')
+    expect(board()).not.toContain('订酒店')
+    expect(board()).toContain('1 done task stays for the user to archive.')
   })
 
   it('says when nothing is recorded yet', () => {

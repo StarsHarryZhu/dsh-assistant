@@ -164,6 +164,18 @@ export interface WechatRequest {
   readonly options?: WechatOptions
 }
 
+/** What the task board can ask the host to do with a task. */
+export const BOARD_ACTIONS = ['archive', 'unarchive', 'delete'] as const
+
+/** A task board request the page writes; a new nonce makes the host act again. */
+export interface BoardRequest {
+  readonly personId: string
+  readonly action: (typeof BOARD_ACTIONS)[number]
+  /** The task's id in `tasks.md`. */
+  readonly taskId: string
+  readonly nonce: string
+}
+
 /** One step of a connection diagnosis, in plain Chinese. */
 export interface WechatCheck {
   readonly label: string
@@ -331,6 +343,22 @@ export function readWechatRequest(value: unknown): WechatRequest | undefined {
   if (!(WECHAT_ACTIONS as readonly unknown[]).includes(action)) return undefined
   const options = readWechatOptions(record.options)
   return { personId, action: action as WechatRequest['action'], nonce, ...(options === undefined ? {} : { options }) }
+}
+
+/**
+ * Read the pending task board request.
+ * @param value - the stored `boardRequest` value.
+ * @returns the request, or undefined when there is none or it is malformed.
+ */
+export function readBoardRequest(value: unknown): BoardRequest | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const personId = text(record.personId)
+  const taskId = text(record.taskId)
+  const nonce = text(record.nonce)
+  if (personId === undefined || taskId === undefined || nonce === undefined) return undefined
+  if (!(BOARD_ACTIONS as readonly unknown[]).includes(record.action)) return undefined
+  return { personId, action: record.action as BoardRequest['action'], taskId, nonce }
 }
 
 /** @returns the well-formed options, or undefined when none is. */

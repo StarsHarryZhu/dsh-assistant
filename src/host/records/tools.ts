@@ -22,13 +22,15 @@ import { LOGS_FOLDER, addLogEntry } from './logs.ts'
 import { MAX_KEY_CHARS, MAX_VALUE_CHARS, MEMO_FILE, setMemo } from './memos.ts'
 import { PERSONA_FIELDS, PERSONA_FILE, setPersonaField } from './persona.ts'
 import type { PersonaField } from './persona.ts'
-import { CALENDAR_FILE, PROFILE_FILE } from '../../shared/files.ts'
+import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from '../../shared/files.ts'
+import { MAX_TASK_DETAIL, MODEL_TASK_STATUSES } from '../../shared/tasks.ts'
 import { PROFILE_FIELDS, ZONE_FIELD, setProfileField } from './profile.ts'
 import type { ProfileField } from './profile.ts'
 import { PROJECTS_FOLDER, editProject } from './projects.ts'
 import { RECALL_KINDS, recall } from './recall.ts'
 import type { RecallKind } from './recall.ts'
 import type { RecordStore } from './store.ts'
+import { editTasks, openTasksText, taskLine } from './tasks.ts'
 import { namedFile } from './store.ts'
 
 /** Which user a call acts for. */
@@ -45,8 +47,8 @@ export interface RecordToolDeps {
   settings(): SharedSettings
 }
 
-/** Tools only the assistant conversation has: deleting a whole record, what it knows about them, and how it talks. */
-export const ROUTER_ONLY_TOOLS: readonly string[] = ['record_delete', 'profile_set', 'persona_set']
+/** Tools only the assistant conversation has: deleting a whole record, what it knows about them, how it talks, and the task board. */
+export const ROUTER_ONLY_TOOLS: readonly string[] = ['record_delete', 'profile_set', 'persona_set', 'task_set']
 
 /** Every tool's result. */
 interface Outcome {
@@ -429,6 +431,40 @@ export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): un
         if (!result.ok) return { ok: false, message: result.message }
         target.store.write(PERSONA_FILE, result.text)
         return { ok: true, message: `Adjusted ${args.field}.` }
+      }),
+    }),
+    defineTool({
+      name: 'task_set',
+      description: 'Keep the task board the user reads: the work you hand to workers, what each is doing, and where it stands. '
+        + 'Add a task when you plan or hand out work, change it as it moves, and remove one only when it is dropped before it is done. '
+        + 'Finished tasks stay until the user archives or deletes them on the board.',
+      parameters: {
+        action: { type: 'string', required: true, enum: ['add', 'change', 'remove'], description: 'add: a new task. change: new status, detail, title, or worker, given below. remove: dropped before it was done.' },
+        match: { type: 'string', description: 'For change and remove: the task\'s id, such as #a1b2, or its title.' },
+        title: { type: 'string', description: 'Short, in the user\'s language and words.' },
+        detail: { type: 'string', description: `What it is, what the worker is doing, and how it stands, in plain words in the user's language; it replaces the old detail. At most ${MAX_TASK_DETAIL} characters.` },
+        status: { type: 'string', enum: MODEL_TASK_STATUSES, description: 'todo: planned, not handed out yet. working: a worker has it. done: finished, or given up (the detail says which). A new task with a worker is working.' },
+        worker: { type: 'string', description: 'The session id of the worker that has it, from delegate\'s result; an empty string clears it.' },
+      },
+      output: OUTPUT,
+      presentCall: args => card(recordToolTitle('task_set', args)),
+      execute: (args, exec) => run(exec, (target, now) => {
+        const action = args.action as 'add' | 'change' | 'remove'
+        const result = editTasks(target.store.read(TASKS_FILE), {
+          action,
+          match: args.match,
+          title: args.title,
+          detail: args.detail,
+          status: args.status as 'todo' | 'working' | 'done' | undefined,
+          worker: args.worker,
+        }, now)
+        if (!result.ok) return { ok: false, message: result.message }
+        target.store.write(TASKS_FILE, result.text)
+        const verb = { add: 'Added', change: 'Changed', remove: 'Removed' }[action]
+        return {
+          ok: true,
+          message: sentences(`${verb}: ${taskLine(result.task)}.`, result.cut ? `The detail was cut to ${MAX_TASK_DETAIL} characters.` : '', openTasksText(result.text)),
+        }
       }),
     }),
   ]

@@ -12,6 +12,7 @@
  *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
+ * - carries out the task board's requests (archive, restore, delete) on `tasks.md`;
  * - runs the page's WeChat requests against its im-robot and stores each binding
  *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
@@ -26,10 +27,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { ASSISTANT_DEFAULTS, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, MAX_BALANCE_CHECK_MINUTES, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
+import { ASSISTANT_DEFAULTS, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, MAX_BALANCE_CHECK_MINUTES, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
 import { parsePeakHours, peakSpanAt } from './shared/peak.ts'
 import { queryBalance } from './host/balance.ts'
+import { BoardRequests } from './host/board.ts'
 import type { BalanceState } from './host/balance.ts'
 import { pruneOldFiles, wechatFolder } from './host/inbox.ts'
 import { processZone, readProfileZone } from './shared/time.ts'
@@ -37,7 +39,9 @@ import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
-import { PROFILE_FILE } from './shared/files.ts'
+import { PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
+import { parseTasks } from './shared/tasks.ts'
+import { taskLine } from './host/records/tasks.ts'
 import { RecordStore } from './host/records/store.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { presetOf } from './host/compat.ts'
@@ -85,6 +89,7 @@ export interface Config {
   people: Volatile<unknown[]>
   wechatRequest: Volatile<unknown>
   wechatState: Volatile<Record<string, unknown>>
+  boardRequest: Volatile<unknown>
 }
 
 export const Config: z<Config> = z.object({
@@ -113,6 +118,7 @@ export const Config: z<Config> = z.object({
   people: z.array(z.any()).default([]).description('The assistant list (managed by the assistant page)').volatile(),
   wechatRequest: z.any().description('The assistant page\'s latest WeChat request').volatile(),
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
+  boardRequest: z.any().description('The task board\'s latest request').volatile(),
 }) as unknown as z<Config>
 
 /** How long WeChat's row may be gone before the page says so; starting the app takes less. */
@@ -426,6 +432,10 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
 
+  // ---- the task board's requests ----
+  const board = new BoardRequests({ people: () => people, warn })
+  board.seen(readBoardRequest(live(config?.boardRequest)))
+
   // A QR code or a scan in progress cannot survive a restart.
   background('QR code expiry', () => writer.write(() => {
     const states = wechatStates()
@@ -539,7 +549,12 @@ export function apply(ctx: Context, config: Config): void {
       if (reachQuiet) quietPasses.add(sessionId)
       note(sessionId, text)
     },
-    start: person => (person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)),
+    start: (person) => {
+      const report = person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)
+      if (report === undefined || person.cwd === undefined) return report
+      const working = parseTasks(readText(join(person.cwd, TASKS_FILE))).filter(task => task.status === 'working').map(taskLine)
+      return working.length === 0 ? report : { ...report, working }
+    },
     startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },
     tidy: person => (person.cwd === undefined ? undefined : tidyView(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
     prune: (person) => {
@@ -619,6 +634,7 @@ export function apply(ctx: Context, config: Config): void {
     retitle()
     background('assistant list', reconcile)
     background('WeChat request', () => link.handle(readWechatRequest(live(config?.wechatRequest))))
+    background('task board request', () => { board.handle(readBoardRequest(live(config?.boardRequest))) })
     pushRobotOptions()
     schedule()
   }) as never)

@@ -140,6 +140,16 @@ export interface WechatRequest {
     /** The options to apply, with `action: 'options'`. */
     readonly options?: WechatOptions;
 }
+/** What the task board can ask the host to do with a task. */
+export declare const BOARD_ACTIONS: readonly ["archive", "unarchive", "delete"];
+/** A task board request the page writes; a new nonce makes the host act again. */
+export interface BoardRequest {
+    readonly personId: string;
+    readonly action: (typeof BOARD_ACTIONS)[number];
+    /** The task's id in `tasks.md`. */
+    readonly taskId: string;
+    readonly nonce: string;
+}
 /** One step of a connection diagnosis, in plain Chinese. */
 export interface WechatCheck {
     readonly label: string;
@@ -204,6 +214,12 @@ export declare function readWorkerModels(value: unknown): WorkerModel[];
  * @returns the request, or undefined when there is none or it is malformed.
  */
 export declare function readWechatRequest(value: unknown): WechatRequest | undefined;
+/**
+ * Read the pending task board request.
+ * @param value - the stored `boardRequest` value.
+ * @returns the request, or undefined when there is none or it is malformed.
+ */
+export declare function readBoardRequest(value: unknown): BoardRequest | undefined;
 /** @returns the well-formed options, or undefined when none is. */
 export declare function readWechatOptions(value: unknown): WechatOptions | undefined;
 /**

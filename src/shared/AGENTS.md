@@ -19,6 +19,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `files.ts` — the names of the workspace files both halves read.
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
 - `ddl.ts` — parses `ddl.md`, including repeating items, and renders the week view and today's items in a zone.
+- `tasks.ts` — `tasks.md`, the task board: its sections, line format, reading and writing, and task ids.
 
 ## 4. Progress
 

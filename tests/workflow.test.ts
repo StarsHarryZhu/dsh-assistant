@@ -106,8 +106,37 @@ describe('the router\'s records', () => {
     expect(router).toContain('done with the tools before you reply, never waved through with `[silent]`')
     expect(router).toContain('a log still being kept never is')
     expect(router).toContain('What you cannot tell stays.')
+    expect(router).toContain('Never delete a past schedule item yourself')
     expect(router).toContain('never files or folders in the workspace')
     expect(router).toContain('Never announce it, ask about it, or route it to WeChat')
+  })
+})
+
+describe('the task board', () => {
+  const section = router.slice(router.indexOf('## The task board'), router.indexOf('## When something goes wrong'))
+
+  it('is kept by the conversation alone, in the same turn, quietly', () => {
+    expect(section).toContain('You alone keep it, with `task_set`, in the same turn')
+    expect(section).toContain('never mention the board, its updates, or task ids to the user')
+    expect(section).toContain('is never a reason to speak')
+    expect(section).toContain('still ends with exactly `[silent]`, after its `task_set`')
+  })
+
+  it('gets a working task with its worker for each delegation, and a todo for planned work', () => {
+    expect(section).toContain('`status` working, `worker` the session id `delegate` returned')
+    expect(section).toContain('Each part of a big request gets its own task.')
+    expect(section).toContain('a task with `todo`')
+  })
+
+  it('follows every report status', () => {
+    for (const status of ['done →', 'nothing to do →', 'blocked →', 'failed and given up →']) expect(section).toContain(status)
+  })
+
+  it('leaves finished and archived tasks to the user, and model research off the board', () => {
+    expect(section).toContain('Finished tasks are the user\'s.')
+    expect(section).toContain('Never remove one')
+    expect(section).toContain('leave archived ones alone')
+    expect(section).toContain('`model_notes_set`')
   })
 })
 
