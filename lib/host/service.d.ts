@@ -63,7 +63,7 @@ export declare function noteAgent(agent: AgentLike, text: string): void;
 /** Where a session's latest user input came from. */
 export type InputChannel = 'web' | 'wechat';
 /** What became of routing a turn's reply. */
-export type RouteOutcome =
+export type RouteOutcome = 
 /** The reply goes to the chat app when the turn ends. */
 {
     readonly status: 'routed';
