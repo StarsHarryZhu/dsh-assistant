@@ -9,8 +9,8 @@
  * - plain titles for the record tools' calls in the conversation;
  * - assistant conversations left out of the host's session lists;
  * - while the host's conversation view shows an assistant conversation: the header
- *   menu that switches assistants or creates one, the IM tab and the
- *   assistant's own settings tab among its view tabs, and a root attribute
+ *   menu that switches assistants or creates one, the task board, the IM tab,
+ *   and the assistant's own settings tab among its view tabs, and a root attribute
  *   that hides the composer's permission picker (the host pins it anyway).
  *
  * Assistant conversations use the host's own conversation view, so plugins that
@@ -34,9 +34,11 @@ import type {
   SessionsLike,
   SlotsLike,
   UiWorkspaceLike,
+  WorkspaceFilesLike,
   WorkspacesLike,
 } from './host.ts'
 import { rememberAssistant } from './assistants.ts'
+import { createBoardView } from './board.tsx'
 import { hideSessionRows, hideWorkspaceMembers } from './hidden-sessions.ts'
 import { createImView } from './im.tsx'
 import { en, fallbackT, zh } from './locales.ts'
@@ -56,10 +58,10 @@ export const inject = ['slots', 'locale']
 export const ASSISTANT_ATTRIBUTE = 'data-dsh-assisstant-session'
 
 /** Ids of the view tabs added to assistant conversations. */
-export const VIEW_IDS = { im: 'dsh-assisstant-im', settings: 'dsh-assisstant-settings' } as const
+export const VIEW_IDS = { board: 'dsh-assisstant-board', im: 'dsh-assisstant-im', settings: 'dsh-assisstant-settings' } as const
 
 /** Their places among the view tabs: Chat is 0, Trajectory 10, plugin tabs from 20 (Context 20, Stats 40). */
-export const VIEW_ORDER = { im: 11, settings: 12 } as const
+export const VIEW_ORDER = { board: 11, im: 12, settings: 13 } as const
 
 /** Id of the header menu and its place among the header's actions, ahead of the preset label (-10). */
 export const SWITCHER = { id: 'dsh-assisstant-switcher', order: -20 } as const
@@ -147,6 +149,15 @@ export function apply(ctx: ClientContextLike): void {
       scope.effect?.(() => () => { if (session === service) session = undefined }, `${PLUGIN_ID}: remote session`)
     })
   })
+  let files: WorkspaceFilesLike | undefined
+  guard('workspace files', () => {
+    // Each remote namespace is its own service: reading one without its inject throws.
+    ctx.inject?.(['remote', 'remote.workspaceFiles'], (scope) => {
+      const service = (scope.get?.('remote') as { workspaceFiles?: WorkspaceFilesLike } | undefined)?.workspaceFiles
+      files = service
+      scope.effect?.(() => () => { if (files === service) files = undefined }, `${PLUGIN_ID}: workspace files`)
+    })
+  })
   guard('pages', () => {
     ctx.inject?.(['configForms'], (scope) => {
       const forms = scope.get?.('configForms') as ConfigFormsLike | undefined
@@ -189,6 +200,7 @@ export function apply(ctx: ClientContextLike): void {
         }
       })
 
+      const BoardView = createBoardView({ form, files: () => files })
       const ImView = createImView({ form, directories: () => directories })
       const SettingsView = createAssistantSettings({
         form,
@@ -202,6 +214,14 @@ export function apply(ctx: ClientContextLike): void {
       const Switcher = createSwitcher({ form, workspace, createAssistant: () => { createRequested = true; openPage() } })
       const registerViews = (): (() => void) => {
         const disposeViews = scopedSlots.inject('conversation.view', () => {
+          const board = scopedSlots.register({
+            name: 'conversation.view',
+            id: VIEW_IDS.board,
+            order: VIEW_ORDER.board,
+            locale: PACKAGE_NAME,
+            label: () => fallbackT('view.board'),
+            inject: (sessionId: string) => ({ sessionId }),
+          }, BoardView)
           const im = scopedSlots.register({
             name: 'conversation.view',
             id: VIEW_IDS.im,
@@ -218,7 +238,7 @@ export function apply(ctx: ClientContextLike): void {
             label: () => fallbackT('view.settings'),
             inject: (sessionId: string) => ({ sessionId }),
           }, SettingsView)
-          return () => { settings(); im() }
+          return () => { settings(); im(); board() }
         })
         const disposeSwitcher = scopedSlots.inject('conversation.session.header.actions', () => scopedSlots.register({
           name: 'conversation.session.header.actions',

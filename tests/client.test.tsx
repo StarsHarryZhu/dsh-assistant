@@ -395,7 +395,7 @@ describe('the browser half', () => {
     expect(selected.at(-1)).toBe('dsh-assisstant')
   })
 
-  it('adds the IM and settings tabs and locks the pickers while the conversation view shows an assistant conversation', () => {
+  it('adds the task board, IM, and settings tabs and locks the pickers while the conversation view shows an assistant conversation', () => {
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
     const { registrations } = loadClient(form, { sessions: fake.sessions })
@@ -405,10 +405,11 @@ describe('the browser half', () => {
     expect(views()).toEqual([])
     expect(document.documentElement.hasAttribute('data-dsh-assisstant-session')).toBe(false)
     fake.show('s-mom')
-    expect(views()).toEqual(['dsh-assisstant-im', 'dsh-assisstant-settings'])
-    // Right after the host's Chat (0) and Trajectory (10), before plugin tabs such as Context (20).
+    expect(views()).toEqual(['dsh-assisstant-board', 'dsh-assisstant-im', 'dsh-assisstant-settings'])
+    // Right after the host's Chat (0) and Trajectory (10), before plugin tabs such as Context (20): the board first, then IM, then settings.
     const orders = registrations.filter(entry => entry.name === 'conversation.view').map(entry => entry.order as number)
     expect(orders.every(order => order > 10 && order < 20)).toBe(true)
+    expect(orders).toEqual([...orders].sort((a, b) => a - b))
     expect(document.documentElement.getAttribute('data-dsh-assisstant-session')).toBe('s-mom')
     fake.show(undefined)
     expect(views()).toEqual([])
@@ -836,5 +837,127 @@ describe('the browser half', () => {
     const encoded = encode('https://ilinkai.weixin.qq.com/qr/abc')
     expect(encoded?.size).toBeGreaterThanOrEqual(21)
     expect(encoded?.cells.length).toBeGreaterThan(50)
+  })
+})
+
+/** Fake `ctx.remote.workspaceFiles` over a set of files; one that is not there reads as not found. */
+function fakeFiles(initial: Record<string, string>) {
+  const files: Record<string, string> = { ...initial }
+  const reads: string[] = []
+  return {
+    files,
+    reads,
+    workspaceFiles: {
+      read: async (sessionId: string, path: string) => {
+        reads.push(`${sessionId}:${path}`)
+        return path in files
+          ? { ok: true, value: { text: files[path], eof: true } }
+          : { ok: false, error: { code: 'workspace-file/not-found', message: `"${path}" does not exist` } }
+      },
+    },
+  }
+}
+
+describe('the task board', () => {
+  /** 2026-12-07 12:00 in Shanghai, a Monday. */
+  const NOW = Date.parse('2026-12-07T04:00:00Z')
+  const PROFILE = '# Profile\n\n- Time zone: Asia/Shanghai\n'
+  const SCHEDULE = '# DDL 与行程\n\n## 重复\n\n- 每周三 19:00 · 日程 · 钢琴课\n\n## 待完成\n\n- [ ] 2026-11-20T02:00Z · 日程 · 上个月的体检\n- [ ] 2026-12-10T06:00Z · 日程 · 看牙医\n- [ ] 无日期 · DDL · 买新眼镜\n'
+  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 小帮手 session-w1 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 已完成\n\n- [#c7d8] 订酒店 · 小帮手 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
+
+  afterEach(() => {
+    vi.useRealTimers()
+    localStorage.clear()
+  })
+
+  /** @returns the board of the assistant 阿福, rendered, over the given files. */
+  async function openBoard(initial: Record<string, string>, extra: Record<string, unknown> = {}) {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
+    const { form, mutations } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const fake = fakeSessions()
+    const files = fakeFiles(initial)
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: files.workspaceFiles }, 'remote.workspaceFiles': {}, ...extra })
+    fake.show('s-mom')
+    const Board = find('conversation.view', 'dsh-assisstant-board')
+    render(<Board sessionId="s-mom" />)
+    return { files, mutations }
+  }
+
+  it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
+    const { files } = await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
+    expect(await screen.findByText('2026年12月')).toBeTruthy()
+    expect(files.reads).toEqual(['s-mom:ddl.md', 's-mom:tasks.md', 's-mom:profile.md'])
+    expect(screen.getByText('14:00 看牙医')).toBeTruthy()
+    expect(screen.getAllByText('19:00 钢琴课').length).toBeGreaterThan(0)
+    expect(screen.getByText('12月7日 周一')).toBeTruthy()
+    expect(screen.getByText('这天没有安排。')).toBeTruthy()
+    expect(screen.getByText('买新眼镜')).toBeTruthy()
+    const wednesday = screen.getAllByRole('gridcell').find(cell => cell.textContent?.startsWith('9') && !(cell as HTMLButtonElement).disabled) as HTMLElement
+    fireEvent.click(wednesday)
+    expect(screen.getByText('12月9日 周三')).toBeTruthy()
+    expect(screen.getByText('19:00 钢琴课（每周三）')).toBeTruthy()
+  })
+
+  it('goes back to last month, with what has passed, and no further either way than the twelve months', async () => {
+    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await screen.findByText('2026年12月')
+    fireEvent.click(screen.getByLabelText('上个月'))
+    expect(screen.getByText('2026年11月')).toBeTruthy()
+    expect(screen.getByText('10:00 上个月的体检')).toBeTruthy()
+    expect((screen.getByLabelText('上个月') as HTMLButtonElement).disabled).toBe(true)
+    for (let step = 0; step < 11; step += 1) fireEvent.click(screen.getByLabelText('下个月'))
+    expect(screen.getByText('2027年10月')).toBeTruthy()
+    expect((screen.getByLabelText('下个月') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByText('今天'))
+    expect(screen.getByText('2026年12月')).toBeTruthy()
+  })
+
+  it('lists the tasks by status, and archives, restores, and deletes finished ones through the host', async () => {
+    const { mutations } = await openBoard({ 'tasks.md': TASKS, 'profile.md': PROFILE })
+    fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
+    expect(screen.getByText('查一月去东京的机票')).toBeTruthy()
+    expect(screen.getByText('比较三家航司的直飞价格。')).toBeTruthy()
+    expect(screen.getByText('小帮手 session-w1 · 更新于 12/07 周一 11:05')).toBeTruthy()
+    expect(screen.queryByText('旧的事')).toBeNull()
+    const requests = () => mutations.flatMap(entry => entry.ops).filter(op => op.op === 'set' && op.path[0] === 'boardRequest').map(op => (op as { value: Record<string, unknown> }).value)
+    fireEvent.click(screen.getByText('归档'))
+    expect(requests()[0]).toMatchObject({ personId: 'mom', action: 'archive', taskId: 'c7d8' })
+    fireEvent.click(screen.getByText('已归档（1）'))
+    expect(screen.getByText('旧的事')).toBeTruthy()
+    fireEvent.click(screen.getByText('恢复'))
+    expect(requests()[1]).toMatchObject({ action: 'unarchive', taskId: 'z9y8' })
+    // Only finished tasks can be archived or deleted, and deleting asks once more.
+    expect(screen.getAllByText('删除')).toHaveLength(2)
+    fireEvent.click(screen.getAllByText('删除')[0] as HTMLElement)
+    expect(screen.getByText('删除任务「订酒店」？删除后找不回来。')).toBeTruthy()
+    expect(requests()).toHaveLength(2)
+    fireEvent.click(screen.getAllByText('删除')[0] as HTMLElement)
+    expect(requests()[2]).toMatchObject({ action: 'delete', taskId: 'c7d8' })
+    // The part shown is remembered in this browser.
+    expect(localStorage.getItem('dsh-assisstant:board-part')).toBe('tasks')
+  })
+
+  it('reads the files again while it is open', async () => {
+    const { files } = await openBoard({ 'profile.md': PROFILE })
+    fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
+    expect(screen.getByText('还没有任务。助理把事情交给小帮手时，会记在这里。')).toBeTruthy()
+    files.files['tasks.md'] = TASKS
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(await screen.findByText('查一月去东京的机票')).toBeTruthy()
+  })
+
+  it('says so when the workspace cannot be read', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
+    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const fake = fakeSessions()
+    const { find } = loadClient(form, {
+      sessions: fake.sessions,
+      remote: { workspaceFiles: { read: async () => ({ ok: false, error: { code: 'workspace-file/outside-workspace', message: 'not allowed' } }) } },
+      'remote.workspaceFiles': {},
+    })
+    fake.show('s-mom')
+    const Board = find('conversation.view', 'dsh-assisstant-board')
+    render(<Board sessionId="s-mom" />)
+    expect(await screen.findByText('读不到工作区里的文件。原因：not allowed')).toBeTruthy()
   })
 })

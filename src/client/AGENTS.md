@@ -2,7 +2,7 @@
 
 ## 1. Role
 
-The browser half, bundled by `build.js` into one module-loader factory. It registers the Assistant row in the left sidebar, which leads straight to an assistant's conversation, with a page behind it that holds the form creating an assistant; and the settings every assistant shares on the Plugins screen. An assistant's conversation opens in the host's own conversation view (the user chose its look over a self-drawn one, accepting that plugins which change that view reach it too); while that view shows an assistant conversation, the browser half makes the title a menu that switches assistants or creates one, adds an IM tab (the WeChat connection) and the assistant's own settings tab to the view tabs, and marks the root so the composer's permission picker is hidden; its model and effort pickers stay usable.
+The browser half, bundled by `build.js` into one module-loader factory. It registers the Assistant row in the left sidebar, which leads straight to an assistant's conversation, with a page behind it that holds the form creating an assistant; and the settings every assistant shares on the Plugins screen. An assistant's conversation opens in the host's own conversation view (the user chose its look over a self-drawn one, accepting that plugins which change that view reach it too); while that view shows an assistant conversation, the browser half makes the title a menu that switches assistants or creates one, adds a task board tab (the schedule as a calendar and the work handed to workers), an IM tab (the WeChat connection), and the assistant's own settings tab to the view tabs, and marks the root so the composer's permission picker is hidden; its model and effort pickers stay usable.
 
 ## 2. Constraints
 
@@ -17,11 +17,12 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - Numbers and clock times show what is typed, an empty box included, and are corrected when the field is left (nearest bound, whole numbers except the balance threshold, the previous value when nothing readable was typed); a number or a time is saved only once the field is left or Enter is pressed, so nothing half typed is ever stored.
 - Worker models are a multi-choice menu with no "same as the conversation": the last one cannot be unchecked.
 - Menus portal to the body because the conversation header clips overflow.
-- The IM and settings tabs follow the host's Chat (0) and Trajectory (10) tabs and come before plugin tabs, which start at 20 (`VIEW_ORDER`). The header menu comes before the preset label at -10 (`SWITCHER`).
+- The task board, IM, and settings tabs follow the host's Chat (0) and Trajectory (10) tabs, in that order, and come before plugin tabs, which start at 20 (`VIEW_ORDER`).
+- The task board reads `ddl.md`, `tasks.md`, and `profile.md` of the conversation's workspace through `remote.workspaceFiles` (on every supported host), never through the settings row, and again every five seconds while it is open: the host's change stream needs its supervised-stream wrapper, which this bundle does not rely on. A missing file reads as empty. Its calendar shows twelve months from the first of last month in the profile's zone (this computer's until one is recorded); its archive, restore, and delete are requests through the settings row, for finished tasks only, and deleting asks once more. The header menu comes before the preset label at -10 (`SWITCHER`).
 - The tabs and the header menu exist only while the conversation view holds an assistant conversation: those lists are shared by every session, so they are registered and removed as the view changes.
 - Imports outside the bundle are limited to `react`, `react/jsx-runtime`, and `react-dom`; host services are typed structurally in `host.ts`.
 - Every control is inline: the desktop shell has no `window.prompt`.
-- The assistant list and WeChat requests are written through the settings form of the settings row; the host writes its findings back the same way.
+- The assistant list, WeChat requests, and task board requests are written through the settings form of the settings row; the host writes its findings back the same way.
 
 ## 3. Contents
 
@@ -31,6 +32,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - `switcher.tsx` — the assistant's name in the conversation header, as the menu that switches assistants or creates one.
 - `menu.tsx` — the dropdown both menus use.
 - `im.tsx` — the IM tab: QR binding, then the account, the conversation's model and effort, the assistant's permission (also used by the settings tab), send mode, commands, the fixed settings disabled, diagnosis, reconnect, removal.
+- `board.tsx` — the task board tab: the month calendar of the schedule with the chosen day and the undated items, and the tasks by status with archive, restore, and delete.
 - `record-row.tsx` — the plain title a record tool's call shows in the conversation.
 - `hidden-sessions.ts` — leaves assistant conversations out of the host's session lists.
 - `silent-turns.ts` — marks the host-note turns that said nothing (only thinking, or the silent reply) and did nothing, retried model requests and context rows such as the clock included, and in those that did something the silent reply's row alone, for the stylesheet to hide.
@@ -56,6 +58,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - Fixed (2026-11-09, found on Desktop 0.2.2-rc.1): a heartbeat whose model request the host retried (five 502s, seven minutes) stayed in view with its `[silent]`, because its `model-retry` row counted as saying something; that row is now quiet. The oldest turn on screen, whose trigger row is above the loaded page, is judged by the absence of a person's message instead of by its trigger. The watch also follows text-only changes, so a streamed reply's last piece re-marks its turn.
 - Fixed (2026-11-16, found in the 0.2.2-rc.3 test host): a router turn answering a worker's report with `[silent]` stayed in view when the policy's clock line was drawn in it as a `context` row; that row is now quiet.
 - Done (2026-11-15, user request): the settings tab also picks the permission; the Plugins screen sets DeepSeek's peak hours, corrected when the field is left, and whether work that can wait waits for off-peak hours.
+- Done (2026-12-07, user request): the task board tab between Trajectory and IM.
 - Open (2026-11-15): the sidebar row's first click once did nothing on Desktop; the page now asks again while it stays up. One click opened the conversation on the packaged 0.2.2-rc.3 host (2026-11-16, from the new-session page and the Plugins page); the real Desktop app has not been tried.
 - Fixed (2026-11-16, found on a 0.2.1-rc.5 test host when the floor went back down): a host-note turn answering `[silent]` stayed in view there, because rc.5 marks the answer row with `data-turn-process-answer` and draws its text without a reply body; such a row now speaks only when it says more than the silent reply.
 - Known limits: other plugins' changes to the conversation view also apply to assistant conversations; the sidebar's content search can still find assistant conversations.

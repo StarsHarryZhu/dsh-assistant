@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { ASSISTANT_DEFAULTS, PLUGIN_ID, readPeople, readWechatStates } from '../shared/settings.ts'
-import type { AssistantSettings, Person, SandboxMode, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
+import type { AssistantSettings, BoardRequest, Person, SandboxMode, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
 import type { ConfigFormLike, FormSnapshotLike } from './host.ts'
 
 /** What the page needs from the form. */
@@ -170,6 +170,12 @@ export function removePerson(form: ConfigFormLike, view: AssistantsView, id: str
 export function requestWechat(form: ConfigFormLike, personId: string, action: WechatRequest['action'], options?: WechatOptions): Promise<boolean> {
   const request: WechatRequest = { personId, action, nonce: newId(), ...(options === undefined ? {} : { options: { ...options } }) }
   return form.mutate([{ op: 'set', path: ['wechatRequest'], value: { ...request } }])
+}
+
+/** Ask the host to archive, restore, or delete one task on an assistant's task board. */
+export function requestBoard(form: ConfigFormLike, personId: string, action: BoardRequest['action'], taskId: string): Promise<boolean> {
+  const request: BoardRequest = { personId, action, taskId, nonce: newId() }
+  return form.mutate([{ op: 'set', path: ['boardRequest'], value: { ...request } }])
 }
 
 const LAST_ASSISTANT_KEY = `${PLUGIN_ID}:last-session`

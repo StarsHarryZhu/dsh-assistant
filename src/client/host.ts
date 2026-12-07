@@ -81,6 +81,18 @@ export interface ModelDirectoriesLike {
   directoryFor(sessionId: string): ModelDirectoryLike
 }
 
+/** One page of a workspace file (`WorkspaceFileText`), reduced to its text. */
+export interface WorkspaceFileTextLike {
+  readonly text: string
+  readonly eof?: boolean
+}
+
+/** `ctx.remote.workspaceFiles`, reduced to reading a file of a session's workspace. */
+export interface WorkspaceFilesLike {
+  /** A path relative to the session's workspace; the range counts lines from 1. */
+  read(sessionId: string, path: string, range: { readonly offset?: number; readonly limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileTextLike>>
+}
+
 /** `ctx.remote.session`, reduced to the model catalog. */
 export interface RemoteSessionLike {
   modelCatalog(): Promise<RemoteResultLike<{ groups: readonly CatalogGroup[] }>>

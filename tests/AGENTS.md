@@ -31,6 +31,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
+- `schedule.test.ts` — the task board's calendar: weeks, local days, spans, repeats, what is over, and the window's edges.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.
 - `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
