@@ -2,13 +2,21 @@
    settings page. Every class carries the dsa- prefix. The only rules that
    target host markup apply while the conversation view shows an assistant
    conversation (the root attribute the browser half sets): they hide the
-   permission picker and name the preset in the header. Colors come from the
+   permission picker, hide the composer under the task board, and name the
+   preset in the header. Colors come from the
    host theme, so light and dark modes follow it. */
 
 /* The assistant's sandbox mode with automatic refusal may match no host
    permission preset and read "Custom"; the IM tab picks it instead. The
    slot element itself carries an inline display, so its children are hidden. */
 :root[data-dsh-assisstant-session] [data-slot='conversation.input.permission'] > * {
+  display: none;
+}
+/* The task board is for reading, not for chatting (the user's request,
+   2026-12-07): while the session's view holds it, the composer's seat, the
+   session slot's next sibling, is hidden with the status line in it. Only the
+   active tab's view is mounted, so the composer comes back on the other tabs. */
+:root[data-dsh-assisstant-session] [data-slot='conversation.session']:has(.dsa-board-view) ~ :has(> [data-slot='conversation.composer']) {
   display: none;
 }
 /* The hidden preset is missing from the roster the header label reads, so the
@@ -154,6 +162,7 @@ nav:has(+ * .dsa-switcher) { display: none; }
 
 /* The composer floats over the bottom of a view, so a view scrolls past it. */
 .dsa-view { box-sizing: border-box; width: 100%; max-width: 880px; margin: 0 auto; padding: 16px 20px 200px; color: var(--dsw-alias-label-primary, inherit); overflow-y: auto; height: 100%; }
+.dsa-board-view { padding-bottom: 32px; }
 .dsa-im { display: flex; flex-direction: column; gap: 16px; font-size: 13px; }
 .dsa-im-head { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l2, #ddd); }
 .dsa-im-mark { flex: none; }

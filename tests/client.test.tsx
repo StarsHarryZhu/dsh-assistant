@@ -898,6 +898,14 @@ describe('the task board', () => {
     expect(screen.getByText('19:00 钢琴课（每周三）')).toBeTruthy()
   })
 
+  it('has no composer under it: its view carries the class the stylesheet hides the composer\'s seat by', async () => {
+    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await screen.findByText('2026年12月')
+    expect(document.querySelector('.dsa-view.dsa-board-view .dsa-board')).not.toBeNull()
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'client', 'styles.css'), 'utf8')
+    expect(css).toContain(":root[data-dsh-assisstant-session] [data-slot='conversation.session']:has(.dsa-board-view) ~ :has(> [data-slot='conversation.composer']) {\n  display: none;\n}")
+  })
+
   it('goes back to last month, with what has passed, and no further either way than the twelve months', async () => {
     await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
     await screen.findByText('2026年12月')

@@ -59,9 +59,9 @@ export function createBoardView(deps: BoardDeps) {
     const t = props.t ?? fallbackT
     const view = assistantsView(useForm(deps.form))
     const person = view.people.find(entry => entry.sessionId !== undefined && entry.sessionId === props.sessionId)
-    if (person?.sessionId === undefined) return <div className="dsa-view"><p className="dsa-note">{t('im.notAssistant')}</p></div>
+    if (person?.sessionId === undefined) return <div className="dsa-view dsa-board-view"><p className="dsa-note">{t('im.notAssistant')}</p></div>
     return (
-      <div className="dsa-view">
+      <div className="dsa-view dsa-board-view">
         <Board key={person.id} person={person} sessionId={person.sessionId} deps={deps} t={t} />
       </div>
     )
