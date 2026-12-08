@@ -906,6 +906,22 @@ describe('the task board', () => {
     expect(css).toContain(":root[data-dsh-assisstant-session] [data-slot='conversation.session']:has(.dsa-board-view) ~ :has(> [data-slot='conversation.composer']) {\n  display: none;\n}")
   })
 
+  it('highlights today, whichever day is chosen, and only in its own month', async () => {
+    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await screen.findByText('2026年12月')
+    const current = () => screen.getAllByRole('gridcell').filter(cell => cell.getAttribute('aria-current') === 'date')
+    expect(current().map(cell => cell.querySelector('.dsa-calendar-number')?.textContent)).toEqual(['7'])
+    expect(current()[0]?.classList.contains('dsa-calendar-today')).toBe(true)
+    const ninth = screen.getAllByRole('gridcell').find(cell => cell.textContent?.startsWith('9') && !(cell as HTMLButtonElement).disabled) as HTMLElement
+    fireEvent.click(ninth)
+    expect(ninth.getAttribute('aria-selected')).toBe('true')
+    expect(current().map(cell => cell.querySelector('.dsa-calendar-number')?.textContent)).toEqual(['7'])
+    fireEvent.click(screen.getByLabelText('上个月'))
+    expect(current()).toEqual([])
+    const css = readFileSync(join(import.meta.dirname, '..', 'src', 'client', 'styles.css'), 'utf8')
+    expect(css).toContain('.dsa-calendar-today .dsa-calendar-number { font-weight: 700; color: #fff; background: var(--dsw-alias-state-business-primary, #4d6bfe); }')
+  })
+
   it('goes back to last month, with what has passed, and no further either way than the twelve months', async () => {
     await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
     await screen.findByText('2026年12月')

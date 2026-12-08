@@ -196,9 +196,17 @@ nav:has(+ * .dsa-switcher) { display: none; }
 }
 .dsa-calendar-day:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
 .dsa-calendar-outside { opacity: 0.35; cursor: default; }
-.dsa-calendar-number { font-size: 12px; color: var(--dsw-alias-label-secondary, #666); }
-.dsa-calendar-today .dsa-calendar-number { font-weight: 700; color: var(--dsw-alias-label-primary, inherit); }
+.dsa-calendar-number {
+  align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary, #666);
+}
 .dsa-calendar-chosen { border-color: var(--dsw-alias-border-l4, #999); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l4, #999); }
+/* Today stands out whichever day is chosen: the host's DeepSeek blue, which has a
+   light and a dark value, fills its number and tints its cell. */
+.dsa-calendar-today { border-color: var(--dsw-alias-state-business-primary, #4d6bfe); background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 12%, transparent); }
+.dsa-calendar-today:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 20%, transparent); }
+.dsa-calendar-today.dsa-calendar-chosen { box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary, #4d6bfe); }
+.dsa-calendar-today .dsa-calendar-number { font-weight: 700; color: #fff; background: var(--dsw-alias-state-business-primary, #4d6bfe); }
 .dsa-chip { font-size: 11px; line-height: 1.35; padding: 0 4px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
 .dsa-chip-more { font-size: 11px; color: var(--dsw-alias-label-secondary, #666); padding: 0 4px; }
 .dsa-past { opacity: 0.55; }

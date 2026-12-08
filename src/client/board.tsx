@@ -201,7 +201,7 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
       <div className="dsa-calendar-grid" role="grid">
         {t('board.weekdays').split(',').map(name => <div key={name} className="dsa-calendar-weekday">{name}</div>)}
         {days.map(cell => (
-          <button key={cell.iso} type="button" role="gridcell" aria-selected={cell.iso === day.iso} disabled={!cell.inMonth}
+          <button key={cell.iso} type="button" role="gridcell" aria-selected={cell.iso === day.iso} aria-current={cell.today ? 'date' : undefined} disabled={!cell.inMonth}
             className={['dsa-calendar-day', cell.inMonth ? '' : 'dsa-calendar-outside', cell.today ? 'dsa-calendar-today' : '', cell.iso === day.iso ? 'dsa-calendar-chosen' : ''].filter(Boolean).join(' ')}
             onClick={() => { setChosen(cell.iso) }}>
             <span className="dsa-calendar-number">{cell.day}</span>
