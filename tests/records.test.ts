@@ -10,6 +10,7 @@ import { RecordStore } from '../src/host/records/store.ts'
 import { datesPassed, pruneRecords, tidyView } from '../src/host/records/tidy.ts'
 import { ASSISTANT_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
 import { DEFAULTS } from '../src/shared/settings.ts'
+import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
 import type { SharedSettings } from '../src/host/service.ts'
 
 const NOW = Date.parse('2026-11-02T12:00:00Z')
@@ -30,189 +31,6 @@ function setup(options: { role?: 'assistant' | 'worker'; settings?: Partial<Shar
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }) })
 afterEach(() => { vi.useRealTimers() })
-
-describe('calendar_add', () => {
-  it('stores a local time as UTC and says when the reminder will come', async () => {
-    const { call, file } = setup()
-    const result = await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
-    expect(result.ok).toBe(true)
-    expect(result.message).toContain('11/05 周四 14:30 · 日程 · 看牙医')
-    expect(result.message).toContain('A reminder will come 30 minutes before, at 14:00.')
-    expect(file('ddl.md')).toContain('- [ ] 2026-11-05T19:30Z · 日程 · 看牙医')
-  })
-
-  it('applies the default times and promises no reminder without a clock time', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '交水电费', kind: 'DDL', date: '2026-11-06' })
-    await call('calendar_add', { title: '回老家', kind: '日程', date: '2026-11-07' })
-    await call('calendar_add', { title: '买新眼镜', kind: 'DDL' })
-    const text = file('ddl.md')
-    expect(text).toContain('- [ ] 2026-11-07T04:59Z · DDL · 交水电费')
-    expect(text).toContain('- [ ] 2026-11-07T05:00Z – 2026-11-08T04:59Z · 日程 · 回老家')
-    expect(text).toContain('- [ ] 无日期 · DDL · 买新眼镜')
-    expect(text.indexOf('交水电费')).toBeLessThan(text.indexOf('回老家'))
-    expect(text.indexOf('回老家')).toBeLessThan(text.indexOf('买新眼镜'))
-  })
-
-  it('refuses a past time and malformed input without writing', async () => {
-    const { call, root } = setup()
-    expect((await call('calendar_add', { title: 'x', kind: 'DDL', date: '2020-01-01' })).ok).toBe(false)
-    expect((await call('calendar_add', { title: 'x', kind: 'DDL', date: '2026-13-40' })).ok).toBe(false)
-    expect((await call('calendar_add', { title: 'x', kind: 'DDL', date: '2026-11-05', time: '25:00' })).ok).toBe(false)
-    expect((await call('calendar_add', { title: 'x', kind: 'DDL', time: '10:00' })).ok).toBe(false)
-    expect(readdirSync(root)).toEqual([])
-  })
-
-  it('says so when it is too late for the lead time', async () => {
-    const soon = setup()
-    const result = await soon.call('calendar_add', { title: '开会', kind: '日程', date: '2026-11-02', time: '07:10' })
-    expect(result.ok).toBe(true)
-    expect(result.message).toContain('no reminder will come')
-  })
-
-  it('leaves out the reminder when asked, and marks that in the file', async () => {
-    const { call, file } = setup()
-    const result = await call('calendar_add', { title: '开会', kind: '日程', date: '2026-11-05', time: '10:00', remind: false })
-    expect(result.message).not.toContain('reminder')
-    expect(file('ddl.md')).toContain('· 日程 · 开会（不提醒）')
-    await call('calendar_update', { match: '开会', action: 'change', time: '11:00' })
-    expect(file('ddl.md')).toContain('· 日程 · 开会（不提醒）')
-    const again = await call('calendar_update', { match: '开会', action: 'change', remind: true })
-    expect(again.message).toContain('A reminder will come')
-    expect(file('ddl.md')).not.toContain('不提醒')
-  })
-
-  it('says where quiet hours move a reminder', async () => {
-    const { call } = setup({ quiet: { quietStart: '22:00', quietEnd: '08:00' } })
-    const morning = await call('calendar_add', { title: '早会', kind: '日程', date: '2026-11-05', time: '08:15' })
-    expect(morning.message).toContain('it will come at 11/05 08:00 instead')
-    const night = await call('calendar_add', { title: '夜班', kind: '日程', date: '2026-11-05', time: '23:30' })
-    expect(night.message).toContain('it will come at 11/05 21:59 instead')
-  })
-
-  it('reads a time in another zone when told, showing it in theirs', async () => {
-    const { call, file } = setup()
-    const result = await call('calendar_add', { title: '东京开会', kind: '日程', date: '2026-11-05', time: '15:00', time_zone: 'Asia/Tokyo' })
-    expect(result.ok).toBe(true)
-    expect(file('ddl.md')).toContain('2026-11-05T06:00Z · 日程 · 东京开会')
-    expect(result.message).toContain('11/05 周四 01:00')
-    expect((await call('calendar_add', { title: 'x', kind: '日程', date: '2026-11-05', time: '15:00', time_zone: '东京' })).ok).toBe(false)
-  })
-
-  it('records each kind of repeat in local time', async () => {
-    const { call, file } = setup()
-    const first = await call('calendar_add', { title: '吃药', kind: '日程', repeat: 'daily', time: '08:00' })
-    expect(first.message).toContain('A reminder will come 30 minutes before each time')
-    await call('calendar_add', { title: '钢琴课', kind: '日程', repeat: 'weekly', date: '2026-11-04', time: '19:00' })
-    await call('calendar_add', { title: '健身', kind: '日程', repeat: 'weekly', weekdays: [5, 1, 3], time: '00:10' })
-    await call('calendar_add', { title: '交房租', kind: 'DDL', repeat: 'monthly', date: '2026-12-05', time: '09:00' })
-    await call('calendar_add', { title: '妈妈生日', kind: '日程', repeat: 'yearly', date: '2027-03-05' })
-    const text = file('ddl.md')
-    expect(text).toContain('- 每天 08:00 · 日程 · 吃药')
-    expect(text).toContain('- 每周三 19:00 · 日程 · 钢琴课')
-    expect(text).toContain('- 每周一三五 00:10 · 日程 · 健身')
-    expect(text).toContain('- 每月5日 09:00 · DDL · 交房租')
-    expect(text).toContain('- 每年3月5日 · 日程 · 妈妈生日')
-    expect(text.indexOf('## 重复')).toBeLessThan(text.indexOf('## 待完成'))
-  })
-
-  it('needs a date for a repeat that has no other anchor', async () => {
-    const { call } = setup()
-    expect((await call('calendar_add', { title: '交房租', kind: 'DDL', repeat: 'monthly' })).ok).toBe(false)
-  })
-
-  it('keeps hand-written lines and adds the section an older file lacks', async () => {
-    const { call, root, file } = setup()
-    writeFileSync(join(root, 'ddl.md'), '# DDL 与行程\n\n我自己写的一句话\n\n## 待完成\n\n- [ ] 2026-11-05T19:30Z · 日程 · 看牙医\n- [ ] 2026-01-01T00:00Z · DDL · 早过去了\n\n## 已完成\n')
-    await call('calendar_add', { title: '吃药', kind: '日程', repeat: 'daily', time: '08:00' })
-    await call('calendar_add', { title: '开会', kind: '日程', date: '2026-11-04', time: '10:00' })
-    const text = file('ddl.md')
-    expect(text).toContain('我自己写的一句话')
-    expect(text).not.toContain('早过去了')
-    expect(text.indexOf('## 重复')).toBeLessThan(text.indexOf('## 待完成'))
-    expect(text.indexOf('开会')).toBeLessThan(text.indexOf('看牙医'))
-  })
-})
-
-describe('calendar_update', () => {
-  it('moves an item, keeping what was not changed', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
-    const byDate = await call('calendar_update', { match: '牙医', action: 'change', date: '2026-11-06' })
-    expect(byDate.message).toContain('11/06 周五 14:30')
-    expect(file('ddl.md')).toContain('2026-11-06T19:30Z · 日程 · 看牙医')
-    const byTime = await call('calendar_update', { match: '看牙医', action: 'change', time: '16:00' })
-    expect(byTime.ok).toBe(true)
-    expect(file('ddl.md')).toContain('2026-11-06T21:00Z · 日程 · 看牙医')
-    expect(byTime.message).toContain('A reminder will come 30 minutes before, at 15:30.')
-  })
-
-  it('keeps a span\'s length when it moves', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '开会', kind: '日程', date: '2026-11-05', time: '10:00', end_time: '11:30' })
-    await call('calendar_add', { title: '回老家', kind: '日程', date: '2026-11-07', end_date: '2026-11-09' })
-    await call('calendar_update', { match: '开会', action: 'change', date: '2026-11-06' })
-    await call('calendar_update', { match: '回老家', action: 'change', date: '2026-11-14' })
-    const text = file('ddl.md')
-    expect(text).toContain('2026-11-06T15:00Z – 2026-11-06T16:30Z · 日程 · 开会')
-    expect(text).toContain('2026-11-14T05:00Z – 2026-11-17T04:59Z · 日程 · 回老家')
-  })
-
-  it('finishes, reopens, and removes', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
-    await call('calendar_update', { match: '看牙医', action: 'done' })
-    let text = file('ddl.md')
-    expect(text.indexOf('- [x] 2026-11-05T19:30Z · 日程 · 看牙医（完成 2026-11-02T12:00Z）')).toBeGreaterThan(text.indexOf('## 已完成'))
-    await call('calendar_update', { match: '看牙医', action: 'reopen' })
-    text = file('ddl.md')
-    expect(text).toContain('- [ ] 2026-11-05T19:30Z · 日程 · 看牙医\n')
-    await call('calendar_update', { match: '看牙医', action: 'remove' })
-    expect(file('ddl.md')).not.toContain('看牙医')
-  })
-
-  it('tells same-named items apart by date', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-12', time: '14:30' })
-    const ambiguous = await call('calendar_update', { match: '看牙医', action: 'remove' })
-    expect(ambiguous.ok).toBe(false)
-    expect(ambiguous.message).toContain('11/05 周四')
-    expect(ambiguous.message).toContain('11/12 周四')
-    const result = await call('calendar_update', { match: '看牙医', on: '2026-11-12', action: 'remove' })
-    expect(result.ok).toBe(true)
-    expect(file('ddl.md')).toContain('2026-11-05T19:30Z')
-    expect(file('ddl.md')).not.toContain('2026-11-12')
-  })
-
-  it('lists what exists when nothing matches', async () => {
-    const { call } = setup()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
-    const result = await call('calendar_update', { match: '理发', action: 'remove' })
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('看牙医')
-  })
-
-  it('changes a repeating item, and does not tick it', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '吃药', kind: '日程', repeat: 'daily', time: '08:00' })
-    await call('calendar_update', { match: '吃药', action: 'change', time: '09:00' })
-    expect(file('ddl.md')).toContain('- 每天 09:00 · 日程 · 吃药')
-    await call('calendar_update', { match: '吃药', action: 'change', repeat: 'weekly', weekdays: [1, 2] })
-    expect(file('ddl.md')).toContain('- 每周一二 09:00 · 日程 · 吃药')
-    expect((await call('calendar_update', { match: '吃药', action: 'done' })).ok).toBe(false)
-    expect((await call('calendar_update', { match: '吃药', action: 'remove' })).ok).toBe(true)
-  })
-
-  it('keeps a note when the title changes, and can change the note', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', note: '带病历' })
-    await call('calendar_update', { match: '看牙医', action: 'change', title: '洗牙' })
-    expect(file('ddl.md')).toContain('洗牙（带病历）')
-    await call('calendar_update', { match: '洗牙', action: 'change', note: '带医保卡' })
-    expect(file('ddl.md')).toContain('洗牙（带医保卡）')
-  })
-})
 
 describe('list_update', () => {
   it('creates, adds, ticks, unticks, and removes, and reports the open items', async () => {
@@ -350,36 +168,17 @@ describe('record_delete', () => {
   })
 })
 
-describe('removing a schedule item', () => {
-  it('takes an open one first, and a done one when no open one is named so', async () => {
-    const { call, file } = setup()
-    await call('calendar_add', { title: '买新眼镜', kind: 'DDL' })
-    await call('calendar_update', { match: '买新眼镜', action: 'done' })
-    await call('calendar_add', { title: '买新眼镜', kind: 'DDL', date: '2026-11-20' })
-    await call('calendar_update', { match: '买新眼镜', action: 'remove' })
-    expect(file('ddl.md')).toContain('- [x] 无日期 · DDL · 买新眼镜')
-    expect(file('ddl.md')).not.toContain('- [ ]')
-    expect((await call('calendar_update', { match: '买新眼镜', action: 'remove' })).ok).toBe(true)
-    expect(file('ddl.md')).not.toContain('买新眼镜')
-    expect((await call('calendar_update', { match: '买新眼镜', action: 'remove' })).ok).toBe(false)
-  })
-})
-
 describe('what is over', () => {
   it('is deleted by its date without the model, leaving files with nothing over untouched', () => {
     const { root, file } = setup()
     const store = new RecordStore(root)
     // 10/01 00:00 in New York is 04:00Z: the calendar shows last month, so what ended before that goes.
-    store.write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-10-01T03:59Z · 日程 · 上上个月的\n- [ ] 2026-10-01T04:00Z · 日程 · 上个月初的\n- [x] 2026-10-20T10:00Z · DDL · 上个月做完的（完成 2026-10-19T10:00Z）\n- [ ] 2026-11-01T10:00Z · 日程 · 过去的\n- [ ] 2026-11-09T10:00Z · 日程 · 以后的\n\n## 已完成\n\n- [x] 无日期 · DDL · 早做完的（完成 2026-10-20T10:00Z）\n')
+    const item = (id: string, title: string, start?: string) => ({ id, title, kind: '日程', ...(start === undefined ? {} : { start: Date.parse(start) }), reminders: [] })
+    store.write('schedule.json', writeSchedule([item('aaaa', '上上个月的', '2026-10-01T03:59Z'), item('bbbb', '上个月初的', '2026-10-01T04:00Z'), item('cccc', '过去的', '2026-11-01T10:00Z'), item('dddd', '以后的', '2026-11-09T10:00Z'), item('eeee', '没日期的')]))
     store.write('lists/买菜.md', '# 买菜\n\n- [x] 旧东西（完成 2026-10-01）\n- [ ] 牛奶\n')
     store.write('lists/行李.md', '# 行李\n\n\n\n- [ ] 充电器\n')
     pruneRecords(store, ZONE, NOW)
-    expect(file('ddl.md')).not.toContain('上上个月的')
-    expect(file('ddl.md')).toContain('上个月初的')
-    expect(file('ddl.md')).toContain('上个月做完的')
-    expect(file('ddl.md')).toContain('过去的')
-    expect(file('ddl.md')).not.toContain('早做完的')
-    expect(file('ddl.md')).toContain('以后的')
+    expect(parseSchedule(file('schedule.json')).map(entry => entry.title)).toEqual(['上个月初的', '过去的', '以后的', '没日期的'])
     expect(file('lists/买菜.md')).not.toContain('旧东西')
     expect(file('lists/买菜.md')).toContain('牛奶')
     expect(file('lists/行李.md')).toBe('# 行李\n\n\n\n- [ ] 充电器\n')
@@ -395,10 +194,10 @@ describe('what is over', () => {
     const { root, call } = setup()
     const store = new RecordStore(root)
     expect(tidyView(store, ZONE, NOW)).toBeUndefined()
-    await call('calendar_add', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
+    await call('add_schedule', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30' })
     expect(tidyView(store, ZONE, NOW)).toBeUndefined()
-    await call('calendar_add', { title: '吃药', kind: '日程', time: '21:00', repeat: 'daily' })
-    await call('calendar_add', { title: '买新眼镜', kind: 'DDL' })
+    await call('add_schedule', { title: '吃药', kind: '日程', time: '21:00', repeat: 'daily' })
+    await call('add_schedule', { title: '买新眼镜', kind: 'DDL' })
     await call('list_update', { list: '买菜', add: ['牛奶'] })
     await call('list_update', { list: '买菜', check: ['牛奶'] })
     await call('list_update', { list: '行李', add: Array.from({ length: 10 }, (_, index) => `东西${index}`) })
@@ -406,8 +205,8 @@ describe('what is over', () => {
     await call('project_update', { project: '装修', goal: 'move in', status: 'finished', add_todo: ['clean'] })
     await call('log_add', { log: '血压', text: '135/85' })
     const view = tidyView(store, ZONE, NOW) as string
-    expect(view).toContain('- 每天 21:00 · 日程 · 吃药')
-    expect(view).toContain('- 未定日期 · DDL · 买新眼镜')
+    expect(view).toMatch(/- #[a-z0-9]{4} 每天 21:00 · 日程 · 吃药/u)
+    expect(view).toMatch(/- #[a-z0-9]{4} 未定日期 · DDL · 买新眼镜/u)
     expect(view).not.toContain('看牙医')
     expect(view).toContain('- 买菜: nothing open, so it is over, last changed ')
     expect(view).toContain('东西7, and 2 more')
@@ -514,7 +313,7 @@ describe('persona_set', () => {
 describe('recall', () => {
   it('searches every kind by keywords, with schedule times in local time', async () => {
     const { call } = setup()
-    await call('calendar_add', { title: '和王阿姨吃饭', kind: '日程', date: '2026-11-05', time: '18:00' })
+    await call('add_schedule', { title: '和王阿姨吃饭', kind: '日程', date: '2026-11-05', time: '18:00' })
     await call('memo_set', { key: '王阿姨电话', value: '138' })
     await call('list_update', { list: '要带的', add: ['给王阿姨的礼物'] })
     await call('log_add', { log: '记账', text: '王阿姨的礼物 200' })
@@ -532,10 +331,10 @@ describe('recall', () => {
 
   it('narrows by kind, name, and dates', async () => {
     const { call } = setup()
-    await call('calendar_add', { title: '近的', kind: '日程', date: '2026-11-05', time: '18:00' })
-    await call('calendar_add', { title: '远的', kind: '日程', date: '2026-12-25', time: '18:00' })
-    await call('calendar_add', { title: '每周的', kind: '日程', repeat: 'weekly', date: '2026-11-04' })
-    await call('calendar_add', { title: '每年的', kind: '日程', repeat: 'yearly', date: '2027-03-05' })
+    await call('add_schedule', { title: '近的', kind: '日程', date: '2026-11-05', time: '18:00' })
+    await call('add_schedule', { title: '远的', kind: '日程', date: '2026-12-25', time: '18:00' })
+    await call('add_schedule', { title: '每周的', kind: '日程', repeat: 'weekly', date: '2026-11-04' })
+    await call('add_schedule', { title: '每年的', kind: '日程', repeat: 'yearly', date: '2027-03-05' })
     const december = (await call('recall', { kind: 'calendar', from: '2026-12-01', to: '2026-12-31' })).message
     expect(december).toContain('远的')
     expect(december).toContain('每周的')
@@ -551,7 +350,10 @@ describe('recall', () => {
 
   it('marks schedule items whose time has passed, which stay until last month is over', async () => {
     const { root, call } = setup()
-    new RecordStore(root).write('ddl.md', '# DDL 与行程\n\n## 待完成\n\n- [ ] 2026-10-20T14:00Z · 日程 · 上个月的体检\n- [ ] 2026-11-05T14:00Z · 日程 · 下周的体检\n')
+    new RecordStore(root).write('schedule.json', writeSchedule([
+      { id: 'aaaa', title: '上个月的体检', kind: '日程', start: Date.parse('2026-10-20T14:00Z'), reminders: [] },
+      { id: 'bbbb', title: '下周的体检', kind: '日程', start: Date.parse('2026-11-05T14:00Z'), reminders: [] },
+    ]))
     const message = (await call('recall', { query: '体检' })).message
     expect(message).toContain('上个月的体检 (past)')
     expect(message).not.toContain('下周的体检 (past)')
@@ -570,15 +372,18 @@ describe('the two roles', () => {
   it('gives workers everything but deleting whole records, the profile, the persona, and the task board', () => {
     const assistant = setup().tools.map(tool => tool.name)
     const worker = setup({ role: 'worker' }).tools.map(tool => tool.name)
-    expect(assistant).toHaveLength(11)
+    expect(assistant).toHaveLength(14)
     expect(assistant.filter(name => !worker.includes(name))).toEqual([...ASSISTANT_ONLY_TOOLS])
   })
 
   it('shows a plain title on every call card', () => {
     const { tools } = setup()
     const args: Record<string, Record<string, unknown>> = {
-      calendar_add: { title: '看牙医', kind: '日程' },
-      calendar_update: { match: '看牙医', action: 'done' },
+      add_schedule: { title: '看牙医', kind: '日程' },
+      delete_schedule: { match: '看牙医' },
+      add_schedule_reminder: { schedule: '看牙医', text: '该出门了' },
+      update_schedule_reminder: { reminder: '#r1c2' },
+      delete_schedule_reminder: { reminder: '#r1c2' },
       list_update: { list: '买菜' },
       memo_set: { key: '钥匙', value: '鞋柜' },
       log_add: { log: '血压', text: '135/85' },
@@ -590,6 +395,6 @@ describe('the two roles', () => {
       task_set: { action: 'add', title: '查机票' },
     }
     for (const tool of tools) expect(tool.presentCall?.(args[tool.name])?.title, tool.name).toMatch(/\p{Script=Han}/u)
-    expect(tools[0]?.presentCall?.(args.calendar_add)?.title).toBe('记日程：看牙医')
+    expect(tools[0]?.presentCall?.(args.add_schedule)?.title).toBe('记日程：看牙医')
   })
 })

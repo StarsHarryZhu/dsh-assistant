@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { parseDdl } from '../shared/ddl.ts'
+import { parseSchedule } from '../shared/schedule-store.ts'
 import type { DdlEntry } from '../shared/ddl.ts'
 import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from '../shared/files.ts'
 import { addMonths, monthGrid, undatedItems } from '../shared/schedule.ts'
@@ -180,7 +180,8 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
   const [month, setMonth] = useState(today.slice(0, 7))
   const [chosen, setChosen] = useState(today)
   const shown = month < first ? first : month > last ? last : month
-  const entries: DdlEntry[] = parseDdl(props.text ?? '')
+  // Only the user's schedule: the reminders on it are the assistant's, and never drawn.
+  const entries: DdlEntry[] = parseSchedule(props.text)
   const weeks = monthGrid(entries, shown, window, now, zone)
   const days = weeks.flat()
   const day = days.find(entry => entry.iso === chosen && entry.inMonth) ?? days.find(entry => entry.inMonth) as MonthDay

@@ -14,7 +14,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - What the model keeps for itself is in English: `profile.md`, `persona.md`, and project goals, status, to-dos, and notes. Schedule titles, list items, memos, and log entries stay in the user's own words, because they are shown or read back to them; the formats of `ddl.md` and of list lines are unchanged for the same reason, and so is a reminder's prompt, which the automation page shows.
 - The profile has no member list. Its form of address holds only what the user asked for in chat: the assistant's settings are the starting point, and this overrides them.
 - Times in tool arguments and results are the user's own; the host converts them. Repeating items stay in local time in the file, one-off items in UTC.
-- Nothing here sets a reminder: the heartbeat reads `ddl.md` and gives them, so a tool only says when one will come. An item the user wants none for carries a fixed mark at the end of its title (`MUTED_MARK`).
+- A reminder is text the model writes on one item: before each time it happens, or at a fixed moment for an item that does not repeat; the heartbeat sends it word for word, so a tool only checks it (WeChat connected, `<keep>` paired, `through_quiet` only in a turn holding the user's message, not already past) and says when it will go out, quiet hours included. An item gets no reminder unless one is written.
 - A call may give a time in another zone (`time_zone`); the file holds UTC either way, and results show the user's own time. A repeating item follows the user's clock wherever they are.
 - The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it.
 - The persona's fixed core has no way in: its fields are a closed list and its values one line. The host, not the prompt, enforces the setting, the cooldown, and the length limit; a change the user asked for passes the cooldown.
@@ -23,10 +23,10 @@ The record tools and the file formats behind them: quick reads and writes of fix
 
 ## 3. Contents
 
-- `tools.ts` — the eleven tool definitions: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
+- `tools.ts` — the fourteen tool definitions: `add_schedule`, `delete_schedule`, `add_schedule_reminder`, `update_schedule_reminder`, `delete_schedule_reminder`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
 - `store.ts` — one user's files: reads, atomic writes, name-safe paths.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
-- `calendar.ts` — edits of `ddl.md`: add, change, finish, reopen, remove, prune (its line formats belong to `shared/ddl.ts`); dated items stay until they ended before the first of last month.
+- `calendar.ts` — edits of `schedule.json` (its shapes belong to `shared/schedule-store.ts`): add an item with its reminders, delete one, add, change, or delete a reminder, mark reminders sent, prune (dated items stay until they ended before the first of last month); the reminders due at a look, the view the assistant reads, and the items of an old `ddl.md`.
 - `lists.ts` — `lists/<name>.md`: groups of things ticked off.
 - `memos.ts` — `memo.md`: named facts, a new value replacing the old.
 - `logs.ts` — `logs/<name>.md`: dated entries that keep their history.

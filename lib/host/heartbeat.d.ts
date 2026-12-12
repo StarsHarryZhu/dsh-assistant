@@ -31,6 +31,7 @@
  * @module dsh-assisstant/host/heartbeat
  */
 import type { Person } from '../shared/settings.ts';
+import type { DueReminder } from './records/calendar.ts';
 import type { ScheduleLike } from './types.ts';
 import type { StartReport } from './unfinished.ts';
 /**
@@ -75,6 +76,10 @@ export interface HeartbeatDeps {
      * @param reachQuiet - quiet hours are on, and the turn may reach the user in them.
      */
     sendNote(sessionId: string, text: string, reachQuiet: boolean): void;
+    /** Send reminders whose time has come, word for word, without the model: in the app, and on WeChat for those that say so. */
+    remind?(person: Person, sessionId: string, due: readonly DueReminder[]): void;
+    /** Move a Markdown schedule from earlier versions into `schedule.json`; true when it did now. */
+    migrate?(person: Person): boolean;
     /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
     prune?(person: Person): void;
     /** What the records hold, for the model to tidy; undefined when nothing is recorded. */
@@ -111,8 +116,8 @@ export interface NoteParts {
     readonly nextBeat: number | undefined;
     /** Set for the daily brief: today's labels, empty when today is free. */
     readonly brief?: readonly string[] | undefined;
-    /** Reminders due now: "11/05 周四 14:30 · 日程 · 看牙医". */
-    readonly reminders: readonly string[];
+    /** Set once after the schedule moved from `ddl.md`: the usual reminder lead, in minutes. */
+    readonly migrated?: number | undefined;
     readonly wakes: readonly WakeRequest[];
     /** What the model left itself for this heartbeat. */
     readonly notes?: readonly string[] | undefined;
@@ -172,6 +177,8 @@ export declare class Heartbeat {
      */
     tick(): string[];
     private tickOne;
+    /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */
+    private migrate;
     /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */
     private tidyView;
     /**
@@ -184,6 +191,4 @@ export declare class Heartbeat {
     private saveQuietly;
     /** @returns when the heartbeat after one at `last` fires, not before `from`: after quiet hours when it falls inside them. */
     private nextBeat;
-    /** @returns the reminders whose time has come since the last look. */
-    private dueReminders;
 }

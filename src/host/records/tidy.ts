@@ -9,9 +9,9 @@
  */
 
 import { addDays, local } from '../../shared/time.ts'
-import { describeEntry, parseDdl } from '../../shared/ddl.ts'
 import { CALENDAR_FILE } from '../../shared/files.ts'
-import { pruneCalendar } from './calendar.ts'
+import { parseSchedule } from '../../shared/schedule-store.ts'
+import { itemLine, pruneSchedule } from './calendar.ts'
 import { LISTS_FOLDER, pruneList, readList } from './lists.ts'
 import { LOGS_FOLDER, readLog } from './logs.ts'
 import { MEMO_FILE, readMemos } from './memos.ts'
@@ -32,7 +32,7 @@ const MAX_LIST_ITEMS = 8
  * @param now - the current instant.
  */
 export function pruneRecords(store: RecordStore, zone: string, now: number): void {
-  const schedule = pruneCalendar(store.read(CALENDAR_FILE) ?? '', now, zone)
+  const schedule = pruneSchedule(store.read(CALENDAR_FILE), now, zone)
   if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
   for (const name of store.names(LISTS_FOLDER)) {
     const path = namedFile(LISTS_FOLDER, name)
@@ -80,9 +80,9 @@ export function tidyView(store: RecordStore, zone: string, now: number): string 
     return { name, text: store.read(path) ?? '', written, changed: at === undefined ? '' : `, last changed ${written}` }
   })
   const sections: [string, string[]][] = [
-    ['Schedule items without a date of their own', parseDdl(store.read(CALENDAR_FILE) ?? '')
-      .filter(entry => !entry.done && entry.start === undefined)
-      .map(entry => describeEntry(entry, zone))],
+    ['Schedule items without a date of their own (delete with delete_schedule)', parseSchedule(store.read(CALENDAR_FILE))
+      .filter(item => item.start === undefined)
+      .map(item => itemLine(item, zone))],
     ['Lists', files(LISTS_FOLDER).map(({ name, text, changed, written }) => {
       const { open } = readList(text)
       if (open.length === 0) return `${name}: nothing open, so it is over${changed}`

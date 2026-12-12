@@ -5,9 +5,11 @@
  */
 
 import { addDays, local } from '../../shared/time.ts'
-import { describeEntry, parseDdl, repeatsOn } from '../../shared/ddl.ts'
+import { repeatsOn } from '../../shared/ddl.ts'
 import type { DdlEntry } from '../../shared/ddl.ts'
 import { CALENDAR_FILE } from '../../shared/files.ts'
+import { parseSchedule } from '../../shared/schedule-store.ts'
+import { itemLine } from './calendar.ts'
 import { LISTS_FOLDER, readList } from './lists.ts'
 import { LOGS_FOLDER, readLog } from './logs.ts'
 import { MEMO_FILE, readMemos } from './memos.ts'
@@ -63,10 +65,10 @@ function calendarLines(store: RecordStore, query: RecallQuery, zone: string, now
   const from = query.from ?? '0000-01-01'
   const to = query.to ?? '9999-12-31'
   const today = local(now, zone).iso
-  return parseDdl(store.read(CALENDAR_FILE) ?? '').flatMap((entry) => {
+  return parseSchedule(store.read(CALENDAR_FILE)).flatMap((entry) => {
     if (entry.repeat !== undefined) {
       const within = query.from === undefined && query.to === undefined ? true : repeatsWithin(entry, query.from ?? today, to)
-      return within ? [describeEntry(entry, zone)] : []
+      return within ? [itemLine(entry, zone)] : []
     }
     if (entry.start !== undefined) {
       if (local(entry.end ?? entry.start, zone).iso < from || local(entry.start, zone).iso > to) return []
@@ -74,7 +76,7 @@ function calendarLines(store: RecordStore, query: RecallQuery, zone: string, now
       return []
     }
     const past = entry.start !== undefined && (entry.end ?? entry.start) < now
-    return [`${describeEntry(entry, zone)}${entry.done ? ' (done)' : ''}${past ? ' (past)' : ''}`]
+    return [`${itemLine(entry, zone)}${past ? ' (past)' : ''}`]
   })
 }
 

@@ -22,7 +22,7 @@
  * @module dsh-assisstant
  */
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -39,7 +39,11 @@ import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
-import { PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
+import { CALENDAR_FILE, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
+import { parseSchedule, writeSchedule } from './shared/schedule-store.ts'
+import { itemsFromDdl, markSent } from './host/records/calendar.ts'
+import type { DueReminder } from './host/records/calendar.ts'
+import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
 import { taskLine } from './host/records/tasks.ts'
 import { RecordStore } from './host/records/store.ts'
@@ -136,7 +140,7 @@ interface HostContext {
   get(name: 'schedule'): ScheduleLike | undefined
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
-  on(name: string, listener: (...args: never[]) => unknown): () => void
+  on(name: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): () => void
 }
 
 /** A live config value, or undefined when `apply` was called without the loader. */
@@ -474,6 +478,43 @@ export function apply(ctx: Context, config: Config): void {
     if (controller === undefined) return
     sendHostNote(controller, sessionId, text).catch((error: unknown) => { warn(`could not send a system note to ${sessionId}: ${String(error)}`) })
   }
+  // A reminder's reply is its own text: answered here, without the model, when nothing else came with it.
+  host.on('llm/stream', ((options: { sessionId?: string; messages?: readonly unknown[] } | undefined, next: () => unknown) => {
+    const sessionId = options?.sessionId
+    const text = sessionId === undefined || service.personForSession(sessionId) === undefined ? undefined : reminderReply(options?.messages ?? [])
+    return text === undefined ? next() : replyStream(text)
+  }) as never, { global: true, prepend: true })
+  const remind = (person: Person, sessionId: string, due: readonly DueReminder[]): void => {
+    const chat = due.filter(entry => entry.reminder.wechat).map(entry => entry.reminder.text)
+    if (chat.length > 0) {
+      try {
+        if (!chatConnected(person) || robot === undefined) throw new Error('WeChat is not connected')
+        robot.send(person.id, chat.join('\n\n'))
+      } catch (error) {
+        warn(`could not send ${person.name}'s reminder on WeChat, so it shows in the app only: ${String(error)}`)
+      }
+    }
+    // The app shows the text as it reads; the <keep> marks only tell WeChat what stays in one message.
+    note(sessionId, reminderNote(due.map(entry => entry.reminder.text.replace(/<\/?keep>/gu, ''))))
+    const once = due.filter(entry => entry.item.repeat === undefined).map(entry => entry.reminder.id)
+    if (once.length === 0 || person.cwd === undefined) return
+    const store = new RecordStore(person.cwd)
+    const marked = markSent(store.read(CALENDAR_FILE), once, Date.now())
+    if (marked !== undefined) store.write(CALENDAR_FILE, marked)
+  }
+  // A ddl.md of earlier versions joins schedule.json, which the model may already have written to, then rests as .migrated.
+  const migrateSchedule = (person: Person): boolean => {
+    if (person.cwd === undefined) return false
+    const store = new RecordStore(person.cwd)
+    const old = store.read(OLD_CALENDAR_FILE)
+    if (old === undefined) return false
+    const kept = parseSchedule(store.read(CALENDAR_FILE))
+    const items = itemsFromDdl(old, kept)
+    store.write(CALENDAR_FILE, writeSchedule([...kept, ...items]))
+    renameSync(join(person.cwd, OLD_CALENDAR_FILE), join(person.cwd, `${OLD_CALENDAR_FILE}.migrated`))
+    ctx.logger.info(`moved ${items.length} schedule item(s) of ${person.name} from ${OLD_CALENDAR_FILE} to ${CALENDAR_FILE}`)
+    return true
+  }
   const watchdog = new Watchdog({
     now: Date.now,
     stallMs: assistant => assistantSettings(service.personForSession(assistant)).watchdogStallMinutes * 60_000,
@@ -577,6 +618,9 @@ export function apply(ctx: Context, config: Config): void {
       return working.length === 0 ? report : { ...report, working }
     },
     startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },
+    remind,
+    // One moved at start is told at the heartbeat's next look, like one it moves itself.
+    migrate: person => migrateSchedule(person) || movedAtStart.delete(person.id),
     tidy: person => (person.cwd === undefined ? undefined : tidyView(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
     prune: (person) => {
       if (person.cwd === undefined) return
@@ -599,6 +643,14 @@ export function apply(ctx: Context, config: Config): void {
     warn,
     directory: join(dataDirectory(), 'heartbeat'),
   })
+  const movedAtStart = new Set<string>()
+  for (const person of people) {
+    try {
+      if (migrateSchedule(person)) movedAtStart.add(person.id)
+    } catch (error) {
+      warn(`could not move the schedule of ${person.name}: ${String(error)}`)
+    }
+  }
   const minute = setInterval(guarded(warn, 'minute timer', () => {
     watchdog.tick()
     ledger.alive()

@@ -104,7 +104,7 @@ export function monthGrid(entries: readonly DdlEntry[], month: string, window: {
         title: entry.title,
         ...(allDay || continued ? {} : { time: from.time }),
         ...(!continued && to.iso !== from.iso ? { until: allDay ? to.short : `${to.short} ${to.time}` } : {}),
-        done: entry.done,
+        done: entry.done === true,
         past,
         continued,
       })

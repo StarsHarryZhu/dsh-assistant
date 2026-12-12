@@ -40,8 +40,10 @@ import { ANSWER_NOTE, AnswerGuard } from './host/answer-guard.ts'
 import type { AssistantService } from './host/service.ts'
 import { formatYuan, reminderFor } from './host/balance.ts'
 import { assistantTools } from './host/assistant-tools.ts'
-import { calendarText, clockText, processZone, whenText } from './shared/time.ts'
-import { parseDdl, weekView } from './shared/ddl.ts'
+import { calendarText, clockText, local, processZone, whenText, zonedToUtc } from './shared/time.ts'
+import { weekView } from './shared/ddl.ts'
+import { parseSchedule } from './shared/schedule-store.ts'
+import { scheduleView } from './host/records/calendar.ts'
 import { OwnFailures, ownFailureText } from './host/failure.ts'
 import { assistantSettings } from './shared/settings.ts'
 import type { Person, SandboxMode } from './shared/settings.ts'
@@ -204,7 +206,7 @@ export function heartbeatContext(service: AssistantService, person: Person, zone
   const when = (ms: number): string => whenText(ms, zone)
   const lines = ['# Heartbeat and quiet hours', '']
   lines.push(settings.heartbeatMinutes > 0 ? `- Heartbeat: every ${settings.heartbeatMinutes} minutes.` : '- Heartbeat: off.')
-  lines.push(`- Daily brief: ${settings.dailyBriefTime === '' ? 'off' : settings.dailyBriefTime}. Reminders come ${settings.reminderLeadMinutes} minutes before timed items.`)
+  lines.push(`- Daily brief: ${settings.dailyBriefTime === '' ? 'off' : settings.dailyBriefTime}. Their usual reminder: ${settings.reminderLeadMinutes} minutes before a timed item.`)
   lines.push(settings.quietStart === '' || settings.quietStart === settings.quietEnd ? '- Daily quiet hours: none.' : `- Daily quiet hours: ${settings.quietStart}–${settings.quietEnd}.`)
   if (settings.tempQuietUntil !== undefined && settings.tempQuietUntil > Date.now()) {
     lines.push(`- Temporary quiet hours: until ${when(settings.tempQuietUntil)}${settings.tempQuietFrom !== undefined && settings.tempQuietFrom > Date.now() ? `, from ${when(settings.tempQuietFrom)}` : ''}.`)
@@ -404,7 +406,14 @@ export function apply(ctx: Context, config: Config): void {
       const root = person?.cwd ?? session?.header.cwd
       return session === undefined || root === undefined
         ? undefined
-        : { store: new RecordStore(root), zone: service.zoneFor(session), assistant: assistantSettings(person) }
+        : {
+          store: new RecordStore(root),
+          zone: service.zoneFor(session),
+          assistant: assistantSettings(person),
+          chat: person !== undefined && service.chatConnected(person),
+          // Only the assistant's own turn can hold the user's message; a worker's never does.
+          fromUser: agent?.session.id === session.id && service.turnFromUser(session.id),
+        }
     },
     settings: () => service.settings(),
     workState: worker => service.workState(worker),
@@ -419,10 +428,10 @@ export function apply(ctx: Context, config: Config): void {
 
   context('schedule', 107, (agent) => {
     if (folderOf(agent) === undefined) return ''
-    const file = scheduleOf(agent)
-    return file === undefined
-      ? `# Schedule (${CALENDAR_FILE})\n\nNo ${CALENDAR_FILE} yet: nothing is recorded.`
-      : `# Schedule (${CALENDAR_FILE}, converted to the user's time)\n\nThe host parsed ${CALENDAR_FILE} for you; trust this view and answer schedule questions from it.\n\n${weekView(parseDdl(file), new Date(), zoneOf(agent))}`
+    // The view changes with the file and the day, not each minute, so the host need not send it again in between.
+    const zone = zoneOf(agent)
+    const today = zonedToUtc(local(Date.now(), zone).iso, '00:00', zone)
+    return scheduleView(parseSchedule(scheduleOf(agent)), today, zone)
   })
   context('balance', 108, () => balanceText(service))
   context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id)))
@@ -488,7 +497,7 @@ export function apply(ctx: Context, config: Config): void {
       name: 'ddl',
       description: '列出未来一周的 DDL 和日程',
       // No file yet reads as an empty week.
-      handler: ({ agent }) => ({ kind: 'success', text: weekView(parseDdl(scheduleOf(agent) ?? ''), new Date(), zoneOf(agent)) }),
+      handler: ({ agent }) => ({ kind: 'success', text: weekView(parseSchedule(scheduleOf(agent)), new Date(), zoneOf(agent)) }),
     }))
   }
 }

@@ -6,8 +6,11 @@
  */
 /** Each record tool, with its label and the argument that names what it touches. */
 declare const TITLES: {
-    readonly calendar_add: readonly ["记日程", "title"];
-    readonly calendar_update: readonly ["改日程", "match"];
+    readonly add_schedule: readonly ["记日程", "title"];
+    readonly delete_schedule: readonly ["删日程", "match"];
+    readonly add_schedule_reminder: readonly ["设提醒", "schedule"];
+    readonly update_schedule_reminder: readonly ["改提醒", undefined];
+    readonly delete_schedule_reminder: readonly ["删提醒", undefined];
     readonly list_update: readonly ["改清单", "list"];
     readonly memo_set: readonly ["记备忘", "key"];
     readonly log_add: readonly ["记流水", "log"];

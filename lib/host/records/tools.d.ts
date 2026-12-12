@@ -5,7 +5,6 @@
  * Results are plain text for the model; a failure is a normal result it can act on.
  * @module dsh-assisstant/host/records/tools
  */
-import type { DdlEntry } from '../../shared/ddl.ts';
 import type { SharedSettings } from '../service.ts';
 import type { AssistantSettings } from '../../shared/settings.ts';
 import type { AgentLike } from '../types.ts';
@@ -15,8 +14,12 @@ import type { WorkState } from './tasks.ts';
 export interface RecordTarget {
     readonly store: RecordStore;
     readonly zone: string;
-    /** The assistant's own settings: the reminder lead and the quiet hours. */
+    /** The assistant's own settings: the usual reminder lead and the quiet hours. */
     readonly assistant: Pick<AssistantSettings, 'reminderLeadMinutes' | 'quietStart' | 'quietEnd' | 'tempQuietFrom' | 'tempQuietUntil'>;
+    /** Whether WeChat can take a reminder now. */
+    readonly chat?: boolean;
+    /** Whether the call's turn holds a message from the user, which alone may ask for quiet hours. */
+    readonly fromUser?: boolean;
 }
 /** What the tools need from the policy. */
 export interface RecordToolDeps {
@@ -33,15 +36,6 @@ export declare function card(title: string, kind?: 'read' | 'other'): {
     title: string;
     kind: "read" | "other";
 };
-/**
- * What the reminder of an item will be, for a tool's result: the heartbeat gives
- * it by reading the file, so nothing is set up here.
- * @param entry - the item as stored.
- * @param target - the assistant's zone and settings.
- * @param now - the current instant.
- * @returns a sentence, or an empty string when the item takes no reminder.
- */
-export declare function reminderSentence(entry: DdlEntry, target: Pick<RecordTarget, 'zone' | 'assistant'>, now: number): string;
 /**
  * Build the tools a role has.
  * @param role - `assistant` has them all; `worker` has all but {@link ASSISTANT_ONLY_TOOLS}.

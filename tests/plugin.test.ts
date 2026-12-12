@@ -1,3 +1,5 @@
+import { reminderNote } from '../src/host/reminder-reply.ts'
+import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -138,6 +140,32 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, wechat, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states } }
 }
 
+describe('a due reminder', () => {
+  it('is answered without the model in an assistant conversation, and left alone elsewhere', async () => {
+    const { ctx } = setup({ people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom' }] })
+    const stream = ctx.listeners.get('llm/stream')?.[0] as (options: unknown, next: () => unknown) => unknown
+    const messages = [{ role: 'user', content: [{ type: 'text', text: reminderNote(['该吃药了。']) }], source: { kind: 'host-note' } }]
+    const next = () => 'model'
+    expect(stream({ sessionId: 'other', messages }, next)).toBe('model')
+    expect(stream({ sessionId: 's-mom', messages: [{ ...messages[0], source: { kind: 'user' } }] }, next)).toBe('model')
+    const chunks: unknown[] = []
+    for await (const chunk of stream({ sessionId: 's-mom', messages }, next) as AsyncIterable<unknown>) chunks.push(chunk)
+    expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: '该吃药了。' })
+  })
+})
+
+describe('a schedule from ddl.md', () => {
+  it('joins schedule.json at start, beside what is there already, and rests as ddl.md.migrated', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'dsa-move-'))
+    writeFileSync(join(folder, 'ddl.md'), '# DDL\n\n## 待完成\n\n- [ ] 2030-01-01T10:00Z · 日程 · 旧的\n- [x] 2030-01-02T10:00Z · 日程 · 做完的（完成 2029-12-01T10:00Z）\n')
+    writeFileSync(join(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '新的', kind: '日程', start: Date.parse('2030-01-03T10:00Z'), reminders: [] }]))
+    setup({ people: [{ id: 'mom', name: '妈妈', cwd: folder, sessionId: 's-mom' }] })
+    expect(parseSchedule(readFileSync(join(folder, 'schedule.json'), 'utf8')).map(item => item.title)).toEqual(['旧的', '新的'])
+    expect(existsSync(join(folder, 'ddl.md'))).toBe(false)
+    expect(readFileSync(join(folder, 'ddl.md.migrated'), 'utf8')).toContain('做完的')
+  })
+})
+
 describe('the settings row', () => {
   it('provides the service with defaults and hides both presets', async () => {
     const { service, registry } = setup()
@@ -266,7 +294,7 @@ describe('the settings row', () => {
       first.ctx.dispose()
       delete (globalThis as Record<symbol, unknown>)[LAUNCH]
 
-      writeFileSync(join(folder, 'ddl.md'), '# DDL\n\n- [ ] 2020-01-01T10:00Z · 日程 · 过去的\n')
+      writeFileSync(join(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '过去的', kind: '日程', start: Date.parse('2020-01-01T10:00Z'), reminders: [] }]))
       const second = setup({ people })
       await vi.advanceTimersByTimeAsync(180_000)
       expect(second.prompts).toHaveLength(1)
@@ -275,7 +303,7 @@ describe('the settings row', () => {
       expect(second.prompts[0]?.text).toContain('- start-w1 "Find the train", at work since')
       expect(second.prompts[0]?.text).not.toContain('start-w2')
       expect(second.prompts[0]?.text).not.toContain('start-other')
-      expect(readFileSync(join(folder, 'ddl.md'), 'utf8')).not.toContain('过去的')
+      expect(readFileSync(join(folder, 'schedule.json'), 'utf8')).not.toContain('过去的')
       expect(second.ctx.warnings).toEqual([])
     } finally {
       vi.useRealTimers()

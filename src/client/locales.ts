@@ -152,7 +152,7 @@ export const zh: Record<string, string> = {
   'settings.personaCooldownHours': '两次调整之间至少间隔（小时）',
   'settings.personaMaxChars': '人设文件最长（字）',
   'settings.profileMaxChars': '画像文件最长（字）',
-  'settings.reminderLeadMinutes': '有具体时间的日程提前几分钟提醒',
+  'settings.reminderLeadMinutes': '新日程默认提前几分钟提醒',
   'settings.dailyBriefTime': '早上提示时间（如 08:00，留空关闭）',
   'settings.heartbeatMinutes': '每隔几分钟唤醒一次助理（0 表示关闭）',
   'settings.heartbeatIdleWake': '没有到期的事时也唤醒模型（更主动，也更费钱）',

@@ -5,6 +5,7 @@
  * assistant page renders with real React over fake host services.
  */
 
+import { writeSchedule } from '../src/shared/schedule-store.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as React from 'react'
@@ -419,14 +420,14 @@ describe('the browser half', () => {
   it('shows the record tools\' calls under plain titles, and no other tool\'s', () => {
     const { registrations, find } = loadClient(fakeForm({}).form)
     expect(registrations.filter(entry => entry.name === 'tool.call.toolview').map(entry => entry.key)).toEqual([
-      'calendar_add', 'calendar_update', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall', 'profile_set', 'persona_set',
+      'add_schedule', 'delete_schedule', 'add_schedule_reminder', 'update_schedule_reminder', 'delete_schedule_reminder', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall', 'profile_set', 'persona_set',
       'record_delete', 'im_route', 'wake_after', 'heartbeat_note', 'wake_cancel', 'quiet_set', 'brief_set', 'media_copy', 'task_set',
     ])
-    const Row = find('tool.call.toolview', 'calendar_add')
-    const settled = render(<Row toolName="calendar_add" phase="result" block={{ kind: 'ok', call: { argsRaw: '{"title":"看牙医","kind":"日程"}' } }} />)
+    const Row = find('tool.call.toolview', 'add_schedule')
+    const settled = render(<Row toolName="add_schedule" phase="result" block={{ kind: 'ok', call: { argsRaw: '{"title":"看牙医","kind":"日程"}' } }} />)
     expect(settled.container.textContent).toBe('记日程：看牙医')
     settled.unmount()
-    const preparing = render(<Row toolName="calendar_add" phase="preparing" block={{ argsRaw: '{"title":"看' }} />)
+    const preparing = render(<Row toolName="add_schedule" phase="preparing" block={{ argsRaw: '{"title":"看' }} />)
     expect(preparing.container.textContent).toBe('记日程')
     preparing.unmount()
   })
@@ -862,7 +863,12 @@ describe('the task board', () => {
   /** 2026-12-07 12:00 in Shanghai, a Monday. */
   const NOW = Date.parse('2026-12-07T04:00:00Z')
   const PROFILE = '# Profile\n\n- Time zone: Asia/Shanghai\n'
-  const SCHEDULE = '# DDL 与行程\n\n## 重复\n\n- 每周三 19:00 · 日程 · 钢琴课\n\n## 待完成\n\n- [ ] 2026-11-20T02:00Z · 日程 · 上个月的体检\n- [ ] 2026-12-10T06:00Z · 日程 · 看牙医\n- [ ] 无日期 · DDL · 买新眼镜\n'
+  const SCHEDULE = writeSchedule([
+    { id: 'a1b2', title: '钢琴课', kind: '日程', repeat: { rule: { kind: 'weekly', weekdays: [3] }, time: '19:00' }, reminders: [{ id: 'r1c2', minutesBefore: 30, text: '提醒的话不画在日历上', wechat: false }] },
+    { id: 'c3d4', title: '上个月的体检', kind: '日程', start: Date.parse('2026-11-20T02:00Z'), reminders: [] },
+    { id: 'e5f6', title: '看牙医', kind: '日程', start: Date.parse('2026-12-10T06:00Z'), reminders: [] },
+    { id: 'g7h8', title: '买新眼镜', kind: 'DDL', reminders: [] },
+  ])
   const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 小帮手 session-w1 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 已完成\n\n- [#c7d8] 订酒店 · 小帮手 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
 
   afterEach(() => {
@@ -884,14 +890,15 @@ describe('the task board', () => {
   }
 
   it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
-    const { files } = await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
+    const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
     expect(await screen.findByText('2026年12月')).toBeTruthy()
-    expect(files.reads).toEqual(['s-mom:ddl.md', 's-mom:tasks.md', 's-mom:profile.md'])
+    expect(files.reads).toEqual(['s-mom:schedule.json', 's-mom:tasks.md', 's-mom:profile.md'])
     expect(screen.getByText('14:00 看牙医')).toBeTruthy()
     expect(screen.getAllByText('19:00 钢琴课').length).toBeGreaterThan(0)
     expect(screen.getByText('12月7日 周一')).toBeTruthy()
     expect(screen.getByText('这天没有安排。')).toBeTruthy()
     expect(screen.getByText('买新眼镜')).toBeTruthy()
+    expect(screen.queryByText(/提醒的话不画在日历上/u)).toBeNull()
     const wednesday = screen.getAllByRole('gridcell').find(cell => cell.textContent?.startsWith('9') && !(cell as HTMLButtonElement).disabled) as HTMLElement
     fireEvent.click(wednesday)
     expect(screen.getByText('12月9日 周三')).toBeTruthy()
@@ -899,7 +906,7 @@ describe('the task board', () => {
   })
 
   it('has no composer under it: its view carries the class the stylesheet hides the composer\'s seat by', async () => {
-    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE })
     await screen.findByText('2026年12月')
     expect(document.querySelector('.dsa-view.dsa-board-view .dsa-board')).not.toBeNull()
     const css = readFileSync(join(import.meta.dirname, '..', 'src', 'client', 'styles.css'), 'utf8')
@@ -907,7 +914,7 @@ describe('the task board', () => {
   })
 
   it('highlights today, whichever day is chosen, and only in its own month', async () => {
-    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE })
     await screen.findByText('2026年12月')
     const current = () => screen.getAllByRole('gridcell').filter(cell => cell.getAttribute('aria-current') === 'date')
     expect(current().map(cell => cell.querySelector('.dsa-calendar-number')?.textContent)).toEqual(['7'])
@@ -923,7 +930,7 @@ describe('the task board', () => {
   })
 
   it('goes back to last month, with what has passed, and no further either way than the twelve months', async () => {
-    await openBoard({ 'ddl.md': SCHEDULE, 'profile.md': PROFILE })
+    await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE })
     await screen.findByText('2026年12月')
     fireEvent.click(screen.getByLabelText('上个月'))
     expect(screen.getByText('2026年11月')).toBeTruthy()

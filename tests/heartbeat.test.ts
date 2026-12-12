@@ -7,6 +7,8 @@ import { parsePeakHours, peakSpanAt } from '../src/shared/peak.ts'
 import type { PeakWindow } from '../src/shared/peak.ts'
 import type { AssistantSettings, Person } from '../src/shared/settings.ts'
 import type { StartReport } from '../src/host/unfinished.ts'
+import { writeSchedule } from '../src/shared/schedule-store.ts'
+import type { ScheduleItem } from '../src/shared/schedule-store.ts'
 
 const ZONE = 'Asia/Shanghai'
 /** An instant by its Shanghai wall clock. */
@@ -14,11 +16,15 @@ const at = (text: string): number => Date.parse(`${text}:00+08:00`)
 const MINUTE = 60_000
 
 /** A heartbeat over fake services, ticked by hand. */
-function setup(settings: Partial<AssistantSettings> = {}, options: { now?: string; directory?: string; file?: string } = {}) {
+function setup(settings: Partial<AssistantSettings> = {}, options: { now?: string; directory?: string; items?: ScheduleItem[] } = {}) {
   const person: Person = { id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom', settings }
   const world = {
     now: at(options.now ?? '2026-11-05T12:00'),
-    file: options.file,
+    items: options.items ?? [] as ScheduleItem[],
+    /** What went out as reminders: "MM-DDTHH:MM|text+text" by the Shanghai clock. */
+    reminders: [] as string[],
+    /** The schedule moves from ddl.md at the next look. */
+    migrate: false,
     running: false,
     chat: false,
     people: [person],
@@ -45,7 +51,15 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
     now: () => world.now,
     people: () => world.people,
     zoneFor: () => ZONE,
-    read: path => (path === '/w/ddl.md' ? world.file : undefined),
+    read: path => (path === '/w/schedule.json' ? writeSchedule(world.items) : undefined),
+    remind: (_person, _sessionId, due) => {
+      world.reminders.push(`${new Date(world.now + 8 * 3_600_000).toISOString().slice(5, 16)}|${due.map(entry => entry.reminder.text).join('+')}`)
+    },
+    migrate: () => {
+      const moved = world.migrate
+      world.migrate = false
+      return moved
+    },
     running: () => world.running,
     chatConnected: () => world.chat,
     sendNote: (_sessionId, text, reachQuiet) => {
@@ -81,8 +95,12 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
   return { world, beat, make, until, directory, person }
 }
 
-/** One timed item, in `ddl.md`'s format. */
-const item = (when: string, title: string) => `- [ ] ${new Date(at(when)).toISOString().slice(0, 16)}Z · 日程 · ${title}\n`
+let ids = 0
+/** One timed item, with a reminder a lead before it whose text is its title; no reminder at a lead below 0. */
+const item = (when: string, title: string, lead = 30, fields: Partial<ScheduleItem> = {}): ScheduleItem => {
+  ids += 1
+  return { id: `i${ids}`, title, kind: '日程', start: at(when), reminders: lead < 0 ? [] : [{ id: `r${ids}`, minutesBefore: lead, text: title, wechat: false }], ...fields }
+}
 
 describe('starting up', () => {
   it('owes nothing for the time before it, whatever the hour', () => {
@@ -116,8 +134,8 @@ describe('the daily brief', () => {
   })
 
   it('lists today\'s plans, and leaves out what repeats every day', () => {
-    const file = `${item('2026-11-05T14:30', '看牙医')}${item('2026-11-07T10:00', '远的')}- 每天 21:00 · 日程 · 吃药\n`
-    const { world, until } = setup({ heartbeatMinutes: 0, quietStart: '', quietEnd: '', reminderLeadMinutes: 0 }, { now: '2026-11-05T07:00', file })
+    const items = [item('2026-11-05T14:30', '看牙医', -1), item('2026-11-07T10:00', '远的', -1), item('2026-11-05T21:00', '吃药', -1, { start: undefined, repeat: { rule: { kind: 'daily' }, time: '21:00' } })]
+    const { world, until } = setup({ heartbeatMinutes: 0, quietStart: '', quietEnd: '' }, { now: '2026-11-05T07:00', items })
     until('2026-11-05T08:00')
     expect(world.notes[0]).toContain('Daily brief')
     expect(world.notes[0]).toContain('14:30 看牙医')
@@ -149,88 +167,67 @@ describe('the daily brief', () => {
 describe('reminders', () => {
   const quietFree = { heartbeatMinutes: 0, quietStart: '', quietEnd: '', dailyBriefTime: '' }
 
-  it('come at the lead time, once, naming the item', () => {
-    const { world, until } = setup(quietFree, { file: item('2026-11-05T14:30', '看牙医') })
+  it('are sent at their time, once, without waking the model', () => {
+    const { world, until } = setup(quietFree, { items: [item('2026-11-05T14:30', '看牙医')] })
     until('2026-11-05T13:59')
-    expect(world.notes).toEqual([])
+    expect(world.reminders).toEqual([])
     until('2026-11-05T14:00')
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('Reminders due now')
-    expect(world.notes[0]).toContain('11/05 周四 14:30 · 日程 · 看牙医')
+    expect(world.reminders).toEqual(['11-05T14:00|看牙医'])
     until('2026-11-05T16:00')
-    expect(world.notes).toHaveLength(1)
-  })
-
-  it('use each assistant\'s own lead', () => {
-    const { world, until } = setup({ ...quietFree, reminderLeadMinutes: 5 }, { file: item('2026-11-05T14:30', '看牙医') })
-    until('2026-11-05T14:24')
+    expect(world.reminders).toHaveLength(1)
     expect(world.notes).toEqual([])
-    until('2026-11-05T14:25')
-    expect(world.notes).toHaveLength(1)
   })
 
-  it('follow the file: a moved item at its new time, a cancelled or done one never', () => {
-    const { world, until } = setup(quietFree, { file: item('2026-11-05T14:30', '看牙医') })
+  it('go out together in one minute, and what else is due waits for the next', () => {
+    const items = [item('2026-11-05T14:30', '看牙医'), item('2026-11-05T14:40', '取快递', 40)]
+    const { world, until } = setup({ ...quietFree, dailyBriefTime: '14:00' }, { items })
+    until('2026-11-05T14:00')
+    expect(world.reminders).toEqual(['11-05T14:00|看牙医+取快递'])
+    expect(world.notes).toEqual([])
+    until('2026-11-05T14:01')
+    expect(world.notes).toHaveLength(1)
+    expect(world.notes[0]).toContain('Daily brief')
+  })
+
+  it('follow the file: a moved item at its new time, a deleted one never', () => {
+    const { world, until } = setup(quietFree, { items: [item('2026-11-05T14:30', '看牙医')] })
     until('2026-11-05T13:00')
-    world.file = item('2026-11-05T17:00', '看牙医')
+    world.items = [item('2026-11-05T17:00', '看牙医')]
     until('2026-11-05T14:30')
-    expect(world.notes).toEqual([])
+    expect(world.reminders).toEqual([])
     until('2026-11-05T16:30')
-    expect(world.notes).toHaveLength(1)
-    world.notes.length = 0
-    world.file = item('2026-11-05T19:00', '开会')
+    expect(world.reminders).toHaveLength(1)
+    world.items = [item('2026-11-05T19:00', '开会')]
     until('2026-11-05T18:00')
-    world.file = ''
+    world.items = []
     until('2026-11-05T19:00')
-    expect(world.notes).toEqual([])
-    world.file = item('2026-11-05T21:00', '做完的').replace('[ ]', '[x]')
-    until('2026-11-05T21:00')
-    expect(world.notes).toEqual([])
-  })
-
-  it('skip an item that asked for none, and one with no clock time', () => {
-    const file = `${item('2026-11-05T14:30', '开会（不提醒）')}- [ ] ${new Date(at('2026-11-05T23:59')).toISOString().slice(0, 16)}Z · DDL · 交作业\n- [ ] 无日期 · DDL · 买眼镜\n`
-    const { world, until } = setup(quietFree, { file })
-    until('2026-11-05T23:59')
-    expect(world.notes).toEqual([])
-  })
-
-  it('give nothing for an item added too late for its lead', () => {
-    const { world, until } = setup(quietFree)
-    until('2026-11-05T14:10')
-    world.file = item('2026-11-05T14:30', '马上开会')
-    until('2026-11-05T15:00')
-    expect(world.notes).toEqual([])
+    expect(world.reminders).toHaveLength(1)
   })
 
   it('come for each time an item repeats', () => {
-    const { world, until } = setup(quietFree, { file: '- 每天 19:00 · 日程 · 吃药\n' })
+    const { world, until } = setup(quietFree, { items: [item('2026-11-05T19:00', '吃药', 30, { start: undefined, repeat: { rule: { kind: 'daily' }, time: '19:00' } })] })
     until('2026-11-05T18:30')
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('11/05 周四 19:00 · 日程 · 吃药')
+    expect(world.reminders).toEqual(['11-05T18:30|吃药'])
     until('2026-11-06T18:30')
-    expect(world.notes).toHaveLength(2)
-    expect(world.notes[1]).toContain('11/06 周五 19:00')
+    expect(world.reminders).toEqual(['11-05T18:30|吃药', '11-06T18:30|吃药'])
   })
 
-  it('catch up after the computer slept, while the event is still ahead', () => {
-    const { world, beat } = setup(quietFree, { file: `${item('2026-11-05T14:30', '还来得及')}${item('2026-11-05T13:00', '已经过了')}` })
+  it('catch up after the computer slept, while the item is still ahead', () => {
+    const { world, beat } = setup(quietFree, { items: [item('2026-11-05T14:30', '还来得及'), item('2026-11-05T13:00', '已经过了')] })
     world.now = at('2026-11-05T14:10')
     beat.tick()
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('还来得及')
-    expect(world.notes[0]).not.toContain('已经过了')
+    expect(world.reminders).toEqual(['11-05T14:10|还来得及'])
   })
 
   it('wait for a running turn, and then come', () => {
-    const { world, until } = setup(quietFree, { file: item('2026-11-05T14:30', '看牙医') })
+    const { world, until } = setup(quietFree, { items: [item('2026-11-05T14:30', '看牙医')] })
     until('2026-11-05T13:59')
     world.running = true
     until('2026-11-05T14:05')
-    expect(world.notes).toEqual([])
+    expect(world.reminders).toEqual([])
     world.running = false
     until('2026-11-05T14:06')
-    expect(world.notes).toHaveLength(1)
+    expect(world.reminders).toEqual(['11-05T14:06|看牙医'])
   })
 })
 
@@ -248,29 +245,33 @@ describe('quiet hours', () => {
   })
 
   it('move a reminder of an event ahead of their end to their end', () => {
-    const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T21:00', file: item('2026-11-06T08:15', '早会') })
+    const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T21:00', items: [item('2026-11-06T08:15', '早会')] })
     until('2026-11-06T07:59')
-    expect(world.notes).toEqual([])
+    expect(world.reminders).toEqual([])
     until('2026-11-06T08:00')
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('早会')
+    expect(world.reminders).toEqual(['11-06T08:00|早会'])
   })
 
   it('move a reminder of an event inside them to the evening before', () => {
-    const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T21:00', file: item('2026-11-06T06:00', '赶早班') })
+    const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T21:00', items: [item('2026-11-06T06:00', '赶早班')] })
     until('2026-11-05T21:58')
-    expect(world.notes).toEqual([])
-    until('2026-11-05T21:59')
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('11/06 周五 06:00 · 日程 · 赶早班')
+    expect(world.reminders).toEqual([])
     until('2026-11-06T10:00')
-    expect(world.notes).toHaveLength(1)
+    expect(world.reminders).toEqual(['11-05T21:59|赶早班'])
   })
 
   it('give nothing for an event inside them added too late to move', () => {
     const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T22:30' })
-    world.file = item('2026-11-06T01:00', '半夜的事')
+    world.items = [item('2026-11-06T01:00', '半夜的事')]
     until('2026-11-06T10:00')
+    expect(world.reminders).toEqual([])
+  })
+
+  it('let through a reminder the user asked for at that moment', () => {
+    const flight = item('2026-11-06T03:00', '赶飞机', 60)
+    const { world, until } = setup({ ...quiet, heartbeatMinutes: 0 }, { now: '2026-11-05T22:30', items: [{ ...flight, reminders: flight.reminders.map(reminder => ({ ...reminder, throughQuiet: true as const })) }] })
+    until('2026-11-06T02:00')
+    expect(world.reminders).toEqual(['11-06T02:00|赶飞机'])
     expect(world.notes).toEqual([])
   })
 
@@ -370,7 +371,8 @@ describe('the heartbeat itself', () => {
   })
 
   it('reaches the model with nothing due only while the setting is on', () => {
-    const { world, until } = setup({ ...plain, heartbeatMinutes: 30, heartbeatIdleWake: false }, { file: item('2026-11-05T14:30', '看牙医') })
+    const { world, beat, until } = setup({ ...plain, heartbeatMinutes: 30, heartbeatIdleWake: false })
+    beat.addWake('mom', { at: at('2026-11-05T14:00'), reason: '回头看看', throughQuiet: false })
     until('2026-11-05T13:59')
     expect(world.notes).toEqual([])
     until('2026-11-05T14:00')
@@ -389,13 +391,12 @@ describe('the heartbeat itself', () => {
   })
 
   it('merges what is due in one minute into one note, and counts as the heartbeat', () => {
-    const { world, beat, until } = setup({ ...plain, heartbeatMinutes: 60, dailyBriefTime: '13:00' }, { file: item('2026-11-05T13:30', '看牙医') })
+    const { world, beat, until } = setup({ ...plain, heartbeatMinutes: 60, dailyBriefTime: '13:00' })
     beat.addWake('mom', { at: at('2026-11-05T13:00'), reason: '回头看看', throughQuiet: false })
     until('2026-11-05T13:00')
     const merged = world.notes.at(-1) as string
     expect(world.notes.filter(note => note.includes('Daily brief'))).toHaveLength(1)
     expect(merged).toContain('Daily brief')
-    expect(merged).toContain('Reminders due now')
     expect(merged).toContain('回头看看')
     expect(merged).not.toContain('Nothing is due')
   })
@@ -410,7 +411,7 @@ describe('the heartbeat itself', () => {
   })
 
   it('says when the next one comes, past quiet hours', () => {
-    const text = heartbeatText({ now: at('2026-11-05T21:30'), zone: ZONE, nextBeat: at('2026-11-06T08:00'), reminders: [], wakes: [], chat: false, inQuiet: false })
+    const text = heartbeatText({ now: at('2026-11-05T21:30'), zone: ZONE, nextBeat: at('2026-11-06T08:00'), wakes: [], chat: false, inQuiet: false })
     expect(text).toContain('Local time 2026-11-05 周四 21:30 (Asia/Shanghai)')
     expect(text).toContain('Next heartbeat around 11/06 周五 08:00')
   })
@@ -721,10 +722,10 @@ describe('the state file', () => {
   })
 
   it('forgets given reminders once their events are long past', () => {
-    const { world, until, directory } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', quietStart: '', quietEnd: '' }, { file: item('2026-11-05T14:30', '看牙医') })
+    const { world, until, directory } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', quietStart: '', quietEnd: '' }, { items: [item('2026-11-05T14:30', '看牙医')] })
     until('2026-11-05T14:00')
     expect(Object.keys(JSON.parse(readFileSync(join(directory, 'mom.json'), 'utf8')).reminded)).toHaveLength(1)
-    world.file = ''
+    world.items = []
     until('2026-11-06T20:00')
     expect(JSON.parse(readFileSync(join(directory, 'mom.json'), 'utf8')).reminded).toEqual({})
   })
@@ -757,5 +758,21 @@ describe('clearing the automation tasks earlier versions left', () => {
       edit: async (request, actor) => { calls.push(`${request.action}:${request.id}:${actor}`) },
     }, 's-mom')
     expect(calls).toEqual(['delete:done:s-mom'])
+  })
+})
+
+describe('the schedule moved from ddl.md', () => {
+  it('is told once, at the next look outside quiet hours, and survives a restart until then', () => {
+    const { world, make, until } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', reminderLeadMinutes: 45 }, { now: '2026-11-05T22:10' })
+    world.migrate = true
+    until('2026-11-05T22:30')
+    expect(world.notes).toEqual([])
+    const later = make()
+    until('2026-11-06T08:00', later)
+    expect(world.notes).toHaveLength(1)
+    expect(world.notes[0]).toContain('Their schedule has moved')
+    expect(world.notes[0]).toContain('their usual is 45 minutes before')
+    until('2026-11-06T12:00', later)
+    expect(world.notes).toHaveLength(1)
   })
 })

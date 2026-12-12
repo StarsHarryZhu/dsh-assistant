@@ -32,8 +32,8 @@ describe('the worker prompt', () => {
 
 describe('the worker prompt\'s records', () => {
   it('uses the record tools and stays out of the profile and persona', () => {
-    for (const tool of ['calendar_add', 'calendar_update', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall']) expect(worker).toContain(`\`${tool}\``)
-    expect(worker).toContain('never edit `ddl.md`')
+    for (const tool of ['add_schedule', 'delete_schedule', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall']) expect(worker).toContain(`\`${tool}\``)
+    expect(worker).toContain('never edit `schedule.json`')
     expect(worker).toContain('Never change `profile.md` or `persona.md`')
     expect(worker).not.toContain('date -u')
   })
@@ -108,7 +108,7 @@ describe('the assistant\'s records', () => {
   it('are kept tidy by deleting all that is over, quietly, and nothing that still holds', () => {
     expect(assistant).toContain('## Keeping the records tidy')
     expect(assistant).toContain('what is over is deleted, all of it')
-    for (const tool of ['calendar_update', 'record_delete', 'memo_set', 'project_update', 'profile_set', 'wake_cancel']) expect(assistant.slice(assistant.indexOf('## Keeping the records tidy'), assistant.indexOf('## Persona self-correction'))).toContain(`\`${tool}\``)
+    for (const tool of ['delete_schedule', 'record_delete', 'memo_set', 'project_update', 'profile_set', 'wake_cancel']) expect(assistant.slice(assistant.indexOf('## Keeping the records tidy'), assistant.indexOf('## Persona self-correction'))).toContain(`\`${tool}\``)
     expect(assistant).toContain('done with the tools before you reply, never waved through with `[silent]`')
     expect(assistant).toContain('a log still being kept never is')
     expect(assistant).toContain('What you cannot tell stays.')
@@ -152,7 +152,7 @@ describe('the assistant prompt', () => {
   it('records simple things itself in the same turn, and sends the rest to workers', () => {
     expect(assistant).toContain('**Simple records: yourself, now, in this turn.**')
     expect(assistant).toContain('**Everything else: hand it to a worker with `delegate`.**')
-    for (const tool of ['calendar_add', 'calendar_update', 'list_update', 'memo_set', 'log_add', 'project_update', 'profile_set', 'persona_set', 'recall']) expect(assistant).toContain(`\`${tool}\``)
+    for (const tool of ['add_schedule', 'delete_schedule', 'add_schedule_reminder', 'update_schedule_reminder', 'delete_schedule_reminder', 'list_update', 'memo_set', 'log_add', 'project_update', 'profile_set', 'persona_set', 'recall']) expect(assistant).toContain(`\`${tool}\``)
     expect(assistant).toContain('You have no general way to write files, run commands, or browse the web')
   })
 
@@ -163,8 +163,12 @@ describe('the assistant prompt', () => {
     expect(worker).toContain('a grant may not reach shell commands')
   })
 
-  it('leaves reminders of recorded items to the tools, and never records secrets', () => {
-    expect(assistant).toContain('**Reminders follow the record by themselves**')
+  it('writes the reminders the host sends word for word, and never records secrets', () => {
+    expect(assistant).toContain('**Reminders are yours to write, and only what you write is sent.**')
+    expect(assistant).toContain('no model runs, so write it complete')
+    expect(assistant).toContain('by default one at the lead time the context shows')
+    expect(assistant).toContain('is a reminder on that item, never an item of its own')
+    expect(assistant).toContain('**To change an item, delete it and add it again**')
     expect(assistant).toContain('Use `wake_after` for what has nothing to record')
     expect(assistant).not.toContain('schedule_create')
     expect(assistant).toContain('**Never record passwords, payment PINs, bank card numbers, or ID and passport numbers.**')

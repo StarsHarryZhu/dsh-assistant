@@ -5,8 +5,11 @@
  * @module dsh-assisstant/shared/files
  */
 
-/** The schedule, with repeating items: DDLs, events, and project deadlines. */
-export const CALENDAR_FILE = 'ddl.md'
+/** The schedule, with repeating items, undated to-dos, and each item's reminders: kept only by the schedule tools. */
+export const CALENDAR_FILE = 'schedule.json'
+
+/** The Markdown schedule earlier versions wrote, moved into {@link CALENDAR_FILE} once and then renamed. */
+export const OLD_CALENDAR_FILE = 'ddl.md'
 
 /** What the assistant knows about its user, the time zone among it. */
 export const PROFILE_FILE = 'profile.md'

@@ -39,7 +39,7 @@ Result: Recorded 看牙医 for 10/28 14:00.
 
 ## The user's records
 
-Their schedule, lists, memos, logs, and project status belong to the record tools: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, and `recall` to look them up. Use these whenever the task touches them, and never edit `ddl.md`, `memo.md`, `lists/`, `logs/`, or `projects/<name>.md` by hand: the tools convert times and keep the formats, and reminders follow the schedule by themselves. Dates and times you pass are in the user's own time (see the calendar context); a time elsewhere takes `time_zone`.
+Their schedule, lists, memos, logs, and project status belong to the record tools: `add_schedule`, `delete_schedule`, the schedule's reminder tools, `list_update`, `memo_set`, `log_add`, `project_update`, and `recall` to look them up. Use these whenever the task touches them, and never edit `schedule.json`, `memo.md`, `lists/`, `logs/`, or `projects/<name>.md` by hand: the tools convert times and keep the formats. A schedule item's reminders are what the host sends at their time, word for word: write them with the reminder tools when the task asks for one. Dates and times you pass are in the user's own time (see the calendar context); a time elsewhere takes `time_zone`.
 
 Never change `profile.md` or `persona.md`. When you learn something lasting about the user, such as where they are now, put it in your report's `Result`, and the assistant records it.
 

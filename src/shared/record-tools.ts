@@ -10,8 +10,11 @@ const MAX_TITLE_VALUE = 60
 
 /** Each record tool, with its label and the argument that names what it touches. */
 const TITLES = {
-  calendar_add: ['记日程', 'title'],
-  calendar_update: ['改日程', 'match'],
+  add_schedule: ['记日程', 'title'],
+  delete_schedule: ['删日程', 'match'],
+  add_schedule_reminder: ['设提醒', 'schedule'],
+  update_schedule_reminder: ['改提醒', undefined],
+  delete_schedule_reminder: ['删提醒', undefined],
   list_update: ['改清单', 'list'],
   memo_set: ['记备忘', 'key'],
   log_add: ['记流水', 'log'],

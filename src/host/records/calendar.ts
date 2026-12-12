@@ -1,41 +1,41 @@
 /**
- * Edits of `ddl.md` behind the calendar tools: local dates and times come in,
- * UTC lines go out, and the file is pruned on every write. Pure: text in, text
- * out. The line formats are ddl.ts's.
+ * Edits of `schedule.json` behind the schedule tools: local dates and times come
+ * in, UTC instants go out, and each item carries the reminders the assistant
+ * wrote. Pure: text in, text out. Also what is due to be sent, the view the
+ * assistant reads, what is over, and the move from the Markdown `ddl.md`.
  * @module dsh-assisstant/host/records/calendar
  */
 
-import { CLOCK_TIME, addDays, calendarWindow, local, zonedToUtc } from '../../shared/time.ts'
-import { describeEntry, isAllDay, parseDdl, repeatsOn, ruleText } from '../../shared/ddl.ts'
+import { CLOCK_TIME, addDays, calendarWindow, local, whenText, zonedToUtc } from '../../shared/time.ts'
+import { describeEntry, isAllDay, parseDdl, repeatsOn } from '../../shared/ddl.ts'
 import type { DdlEntry, Repeat, RepeatRule } from '../../shared/ddl.ts'
-import { insertInSection, joinLines, linesOf, matching, oneLine } from './text.ts'
+import { parseSchedule, scheduleIds, writeSchedule } from '../../shared/schedule-store.ts'
+import type { Reminder, ScheduleItem } from '../../shared/schedule-store.ts'
+import { newTaskId, taskIdOf } from '../../shared/tasks.ts'
+import { remindAt } from '../quiet.ts'
+import type { QuietSettings } from '../quiet.ts'
+import { matching, oneLine } from './text.ts'
 
-/** Ends the title of an item the user does not want a reminder for. */
+/** Ends a `ddl.md` title the user did not want a reminder for. */
 const MUTED_MARK = '（不提醒）'
-
-const REPEATS_HEADING = '## 重复'
-const OPEN_HEADING = '## 待完成'
-const DONE_HEADING = '## 已完成'
-
-const TEMPLATE = `# DDL 与行程
-
-> 助理维护。每行是一项 DDL、日程或项目截止，时间是 UTC；「重复」里的时间是你当地的时间。早于上个月 1 号的事件自动删除；无日期事件完成 7 天后删除。
-
-${REPEATS_HEADING}
-
-${OPEN_HEADING}
-
-${DONE_HEADING}
-`
-
-/** How long an undated done item stays, in milliseconds. */
-const DONE_KEEP_MS = 7 * 86_400_000
 
 /** How many candidates a miss or an ambiguous match lists. */
 const MAX_CANDIDATES = 10
 
+/** How many dated items ahead the assistant's view lists. */
+const MAX_VIEW_ITEMS = 80
+
+/** The longest reminder text, in characters. */
+export const MAX_REMINDER_TEXT = 1000
+
+/** The longest a reminder may come before its item: 30 days, in minutes. */
+const MAX_MINUTES_BEFORE = 30 * 1440
+
+/** How many days ahead repeating items are looked at, beyond a reminder's lead. */
+const REPEAT_HORIZON_DAYS = 2
+
+const MINUTE_MS = 60_000
 const DATE = /^\d{4}-\d{2}-\d{2}$/u
-const DONE_AT = /（完成 (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)）\s*$/u
 
 export type RepeatName = RepeatRule['kind']
 
@@ -51,30 +51,33 @@ export interface CalendarItem {
   readonly repeat?: RepeatName | undefined
   /** ISO weekdays of a weekly repeat; defaults to the weekday of `date`. */
   readonly weekdays?: readonly number[] | undefined
-  /** true when they said not to be reminded; on a change, false asks for reminders again. */
-  readonly muted?: boolean | undefined
 }
 
-/** What to do to an item found by its title. */
-export type CalendarAction = 'change' | 'done' | 'reopen' | 'remove'
-
-/** An edit of an existing item. Omitted fields keep their values. */
-export interface CalendarEdit extends Partial<CalendarItem> {
-  readonly match: string
-  /** A local date that narrows the match when several items share a title. */
-  readonly on?: string | undefined
-  readonly action: CalendarAction
+/** A reminder as a tool gives it, in the user's local time. Omitted fields keep an edited reminder's values. */
+export interface ReminderInput {
+  readonly minutesBefore?: number | undefined
+  readonly date?: string | undefined
+  readonly time?: string | undefined
+  readonly text?: string | undefined
+  readonly wechat?: boolean | undefined
+  readonly throughQuiet?: boolean | undefined
 }
 
-/** The outcome: the new text and the entries before and after, or why not. */
-export type CalendarResult =
-  | { readonly ok: true; readonly text: string; readonly entry?: DdlEntry; readonly previous?: DdlEntry }
+/** What a reminder's checks need to know of the call. */
+export interface ReminderContext {
+  readonly now: number
+  readonly zone: string
+  /** Whether WeChat can take it now. */
+  readonly chat: boolean
+  /** Whether the call's turn holds a message from the user, which alone can ask for quiet hours. */
+  readonly fromUser: boolean
+  readonly quiet: QuietSettings
+}
+
+/** The outcome: the new text and the item touched, or why not. */
+export type ScheduleResult =
+  | { readonly ok: true; readonly text: string; readonly item: ScheduleItem; readonly reminder?: Reminder }
   | { readonly ok: false; readonly message: string }
-
-/** @returns "YYYY-MM-DDTHH:MMZ". */
-function utc(ms: number): string {
-  return `${new Date(ms).toISOString().slice(0, 16)}Z`
-}
 
 /** @returns whether the text is a real calendar date. */
 function validDate(text: string): boolean {
@@ -82,11 +85,6 @@ function validDate(text: string): boolean {
   const [year, month, day] = text.split('-').map(Number) as [number, number, number]
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-}
-
-/** @returns the days from one date to another. */
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00Z`) - Date.parse(`${from}T00:00Z`)) / 86_400_000)
 }
 
 /** @returns the first thing wrong with the given dates and times, if any. */
@@ -128,235 +126,374 @@ function repeatOf(item: CalendarItem): Repeat | string {
   return { rule: { kind: 'yearly', month, day }, ...time }
 }
 
-/** @returns the item's title with its note. */
-function fullTitle(title: string, note: string | undefined): string {
-  const cleaned = note === undefined ? '' : oneLine(note)
-  return cleaned === '' ? oneLine(title) : `${oneLine(title)}（${cleaned}）`
+/** @returns a new id for an item or a reminder, not taken in the file. */
+function freshId(items: readonly ScheduleItem[], random: () => number): string {
+  return newTaskId(scheduleIds(items), random)
 }
 
-/** @returns whether the user asked for no reminder of this item. */
-export function isMuted(entry: Pick<DdlEntry, 'title'>): boolean {
-  return entry.title.endsWith(MUTED_MARK)
+/** @returns the item's line for the model: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — 带医保卡". */
+export function itemLine(item: ScheduleItem, zone: string): string {
+  return `#${item.id} ${describeEntry(item, zone)}${item.note === undefined ? '' : ` — ${item.note}`}`
 }
 
-/** @returns the title without the mark. */
-function unmutedTitle(title: string): string {
-  return title.endsWith(MUTED_MARK) ? title.slice(0, -MUTED_MARK.length) : title
+/** @returns the instant an item's reminder is meant for, before quiet hours move it; for a repeating item, at that occurrence. */
+function momentOf(reminder: Reminder, event: number): number {
+  return reminder.minutesBefore === undefined ? reminder.at as number : event - reminder.minutesBefore * MINUTE_MS
 }
 
-/** @returns the title carrying the mark, or not. */
-function withMute(title: string, muted: boolean): string {
-  return title === '' || !muted ? title : `${title}${MUTED_MARK}`
-}
-
-/** @returns the entry's line in the file. */
-function lineOf(entry: DdlEntry, doneAt?: number): string {
-  if (entry.repeat !== undefined) {
-    return `- ${ruleText(entry.repeat.rule)}${entry.repeat.time === undefined ? '' : ` ${entry.repeat.time}`} · ${entry.kind} · ${entry.title}`
+/** @returns the instants a reminder could be due for, near now: its item's occurrences (or its own instant). */
+function eventsOf(item: ScheduleItem, reminder: Reminder, now: number, zone: string): number[] {
+  if (item.repeat === undefined) return [item.start ?? reminder.at as number]
+  const { rule, time } = item.repeat
+  const today = local(now, zone).iso
+  const days = REPEAT_HORIZON_DAYS + Math.ceil((reminder.minutesBefore ?? 0) / 1440)
+  const events: number[] = []
+  for (let offset = -1; offset <= days; offset += 1) {
+    const day = addDays(today, offset)
+    if (repeatsOn(rule, day)) events.push(zonedToUtc(day, time ?? '00:00', zone))
   }
-  const when = entry.start === undefined ? '无日期' : entry.end === undefined ? utc(entry.start) : `${utc(entry.start)} – ${utc(entry.end)}`
-  return `- [${entry.done ? 'x' : ' '}] ${when} · ${entry.kind} · ${entry.title}${doneAt === undefined ? '' : `（完成 ${utc(doneAt)}）`}`
+  return events
 }
 
-/** @returns whether an existing line sorts after an item starting at that instant. */
-function sortsAfter(line: string, start: number | undefined): boolean {
-  if (start === undefined) return false
-  const entry = parseDdl(line)[0]
-  return entry !== undefined && (entry.start === undefined || entry.start > start)
+/** @returns when a reminder is sent for an event: its moment, or where quiet hours move it unless it goes through them. */
+function sendAt(reminder: Reminder, event: number, quiet: QuietSettings, zone: string): number {
+  const moment = momentOf(reminder, event)
+  return reminder.throughQuiet === true ? moment : remindAt(quiet, event, (event - moment) / MINUTE_MS, zone)
+}
+
+/** One reminder whose time has come. */
+export interface DueReminder {
+  /** What it is remembered by once sent: the reminder and the moment it was meant for. */
+  readonly key: string
+  readonly item: ScheduleItem
+  readonly reminder: Reminder
+}
+
+/**
+ * The reminders whose time came after one look and up to another.
+ * @param items - the schedule.
+ * @param quiet - the assistant's quiet hours.
+ * @param from - the last look, exclusive.
+ * @param now - this look.
+ * @param zone - the user's IANA zone.
+ * @param sent - whether a key was already sent.
+ * @returns them in time order.
+ */
+export function dueReminders(items: readonly ScheduleItem[], quiet: QuietSettings, from: number, now: number, zone: string, sent: (key: string) => boolean): DueReminder[] {
+  const due: (DueReminder & { at: number })[] = []
+  for (const item of items) {
+    for (const reminder of item.reminders) {
+      if (reminder.sentAt !== undefined) continue
+      for (const event of eventsOf(item, reminder, now, zone)) {
+        // One that leads an occurrence that has begun is of no use any more, as after the computer slept through it.
+        if (reminder.minutesBefore !== undefined && event + MINUTE_MS < now) continue
+        const key = `${reminder.id}|${momentOf(reminder, event)}`
+        const at = sendAt(reminder, event, quiet, zone)
+        if (at > from && at <= now && !sent(key)) due.push({ key, item, reminder, at })
+      }
+    }
+  }
+  return due.sort((a, b) => a.at - b.at).map(({ key, item, reminder }) => ({ key, item, reminder }))
+}
+
+/** @returns how a reminder reads to the model: "#r1c2 30 min before (11/05 周四 14:00) · app + WeChat: "…"". */
+export function reminderLine(item: ScheduleItem, reminder: Reminder, zone: string): string {
+  const when = reminder.minutesBefore === undefined
+    ? whenText(reminder.at as number, zone)
+    : `${reminder.minutesBefore} min before${item.repeat !== undefined ? ' each time' : item.start === undefined ? '' : ` (${whenText((item.start) - reminder.minutesBefore * MINUTE_MS, zone)})`}`
+  const channel = reminder.wechat ? 'app + WeChat' : 'app only'
+  const extra = [reminder.throughQuiet === true ? 'through quiet hours' : '', reminder.sentAt === undefined ? '' : `sent ${whenText(reminder.sentAt, zone)}`].filter(Boolean)
+  return `#${reminder.id} ${when} · ${channel}${extra.length === 0 ? '' : ` · ${extra.join(' · ')}`}: ${JSON.stringify(reminder.text)}`
+}
+
+/**
+ * When a reminder will be sent, for a tool's result.
+ * @returns a sentence.
+ */
+function sendSentence(item: ScheduleItem, reminder: Reminder, ctx: ReminderContext): string {
+  const channel = reminder.wechat ? 'in the app and on WeChat' : 'in the app only'
+  if (item.repeat !== undefined) {
+    const next = eventsOf(item, reminder, ctx.now, ctx.zone).map(event => sendAt(reminder, event, ctx.quiet, ctx.zone)).find(at => at > ctx.now)
+    return `It will be sent ${reminder.minutesBefore} minutes before each time, ${channel}${next === undefined ? '' : `; next at ${whenText(next, ctx.zone)}`}${reminder.throughQuiet === true ? '' : '. One that falls in quiet hours comes before or after them'}.`
+  }
+  const event = item.start ?? reminder.at as number
+  const moment = momentOf(reminder, event)
+  const at = sendAt(reminder, event, ctx.quiet, ctx.zone)
+  if (at === moment) return `It will be sent at ${whenText(at, ctx.zone)}, ${channel}.`
+  return at > ctx.now
+    ? `${whenText(moment, ctx.zone)} falls in quiet hours, so it will be sent at ${whenText(at, ctx.zone)} instead, ${channel}.`
+    : `${whenText(moment, ctx.zone)} falls in quiet hours, and moving it before them is too late, so it will not be sent. If they want it then anyway, set through_quiet in a turn where they asked.`
+}
+
+/** @returns why a reminder's text cannot be sent as it is, if it cannot. */
+function invalidText(text: string): string | undefined {
+  if (text === '') return 'A reminder needs its text: what they will read, in their language.'
+  if ([...text].length > MAX_REMINDER_TEXT) return `A reminder may be ${MAX_REMINDER_TEXT} characters at most.`
+  let open = false
+  for (const tag of text.match(/<\/?keep>/gu) ?? []) {
+    if ((tag === '<keep>') === open) return 'Every <keep> needs its </keep>, and they do not nest.'
+    open = !open
+  }
+  return open ? 'Every <keep> needs its </keep>, and they do not nest.' : undefined
+}
+
+/** @returns the reminder made from the input over an earlier one, or why it cannot be. */
+function makeReminder(item: ScheduleItem, input: ReminderInput, ctx: ReminderContext, id: string, base?: Reminder): Reminder | string {
+  const givesMinutes = input.minutesBefore !== undefined
+  const givesMoment = input.date !== undefined || input.time !== undefined
+  if (givesMinutes && givesMoment) return 'Give minutes_before, or date and time, not both.'
+  const invalid = invalidTiming(input)
+  if (invalid !== undefined) return invalid
+  let timing: Pick<Reminder, 'minutesBefore' | 'at'>
+  if (givesMinutes) {
+    const minutes = input.minutesBefore as number
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_MINUTES_BEFORE) return `minutes_before is a whole number from 0 to ${MAX_MINUTES_BEFORE}.`
+    if (item.start === undefined && item.repeat === undefined) return 'This item has no date, so a reminder cannot come before it: give the reminder a date and time.'
+    timing = { minutesBefore: minutes }
+  } else if (givesMoment) {
+    if (item.repeat !== undefined) return 'A repeating item\'s reminder comes before each time: use minutes_before.'
+    if (input.date === undefined || input.time === undefined) return 'A reminder at a fixed moment needs both date and time.'
+    timing = { at: zonedToUtc(input.date, input.time, ctx.zone) }
+  } else if (base !== undefined) {
+    timing = base.minutesBefore === undefined ? { at: base.at as number } : { minutesBefore: base.minutesBefore }
+  } else {
+    return 'Say when it comes: minutes_before, or date and time.'
+  }
+  const text = (input.text ?? base?.text ?? '').trim()
+  const badText = invalidText(text)
+  if (badText !== undefined) return badText
+  const wechat = input.wechat ?? base?.wechat ?? false
+  if (wechat && !ctx.chat && input.wechat === true) return 'WeChat is not connected for them, so a reminder can only show in the app: set wechat false.'
+  const throughQuiet = input.throughQuiet ?? base?.throughQuiet === true
+  if (input.throughQuiet === true && !ctx.fromUser) return 'through_quiet is only for a moment the user asks for, and no message of theirs is in this turn. Leave it out.'
+  const reminder: Reminder = { id, ...timing, text, wechat, ...(throughQuiet ? { throughQuiet: true } : {}) }
+  if (item.repeat === undefined && momentOf(reminder, item.start ?? reminder.at as number) <= ctx.now) {
+    return `${whenText(momentOf(reminder, item.start ?? reminder.at as number), ctx.zone)} has already passed, so no reminder was set.`
+  }
+  return reminder
+}
+
+/** @returns the item a reference names: its id, or its title (narrowed by a date it falls on), or why none. */
+function findItem(items: readonly ScheduleItem[], match: string, on: string | undefined, zone: string): ScheduleItem | string {
+  const id = taskIdOf(match)
+  const byId = id === undefined ? undefined : items.find(item => item.id === id)
+  if (byId !== undefined) return byId
+  if (on !== undefined && !validDate(on)) return `The date "${on}" is wrong; write it as YYYY-MM-DD.`
+  const found = matching(items, match, item => item.title).filter(item => on === undefined || fallsOn(item, on, zone))
+  if (found.length === 1) return found[0] as ScheduleItem
+  const listed = (found.length === 0 ? items : found).slice(0, MAX_CANDIDATES).map(item => `- ${itemLine(item, zone)}`)
+  if (found.length === 0) return [`Nothing matches "${match}".`, ...(listed.length === 0 ? ['The schedule is empty.'] : ['What is there:', ...listed])].join('\n')
+  return [`"${match}" matches ${found.length} items; give its #id:`, ...listed].join('\n')
+}
+
+/**
+ * Add an item, with the reminders given for it.
+ * @param text - the file, undefined when absent.
+ * @param item - the new item, in local time.
+ * @param reminders - its reminders.
+ * @param ctx - the call's time, zone, and channels.
+ * @param random - for new ids.
+ * @returns the outcome, and the sentences on when each reminder will be sent.
+ */
+export function addSchedule(text: string | undefined, item: CalendarItem, reminders: readonly ReminderInput[], ctx: ReminderContext, random: () => number = Math.random): ScheduleResult & { readonly sentences?: readonly string[] } {
+  const invalid = invalidTiming(item)
+  if (invalid !== undefined) return { ok: false, message: invalid }
+  const title = oneLine(item.title)
+  if (title === '') return { ok: false, message: 'The title is empty.' }
+  const items = parseSchedule(text)
+  const note = item.note === undefined ? '' : oneLine(item.note)
+  const base = { id: freshId(items, random), title, kind: item.kind, ...(note === '' ? {} : { note }) }
+  let made: ScheduleItem
+  if (item.repeat !== undefined) {
+    const repeat = repeatOf(item)
+    if (typeof repeat === 'string') return { ok: false, message: repeat }
+    made = { ...base, repeat, reminders: [] }
+  } else {
+    if (item.date === undefined && (item.time !== undefined || item.endDate !== undefined || item.endTime !== undefined)) {
+      return { ok: false, message: 'A time needs a date too. An item with no date takes no time.' }
+    }
+    const times = timesOf(item, ctx.zone)
+    if (times.start !== undefined && (times.end ?? times.start) < ctx.now) {
+      return { ok: false, message: `${item.date} ${item.time ?? ''} has already passed, so nothing was recorded. Check the date and the year.` }
+    }
+    if (times.start !== undefined && times.end !== undefined && times.end < times.start) return { ok: false, message: 'The end is before the start.' }
+    made = { ...base, ...times, reminders: [] }
+  }
+  const sentences: string[] = []
+  const added: Reminder[] = []
+  for (const input of reminders) {
+    const reminder = makeReminder(made, input, ctx, freshId([...items, { ...made, reminders: added }], random))
+    if (typeof reminder === 'string') return { ok: false, message: `Nothing was recorded: a reminder is wrong. ${reminder}` }
+    added.push(reminder)
+    sentences.push(`Reminder #${reminder.id}: ${sendSentence(made, reminder, ctx)}`)
+  }
+  made = { ...made, reminders: added }
+  return { ok: true, text: writeSchedule([...items, made]), item: made, sentences }
+}
+
+/**
+ * Delete an item with its reminders: it is done, cancelled, or about to be added again changed.
+ * @param text - the file.
+ * @param match - its #id or title.
+ * @param on - a local date it falls on, to tell same-named items apart.
+ * @param zone - the user's IANA zone.
+ * @returns the outcome, with the item as it was.
+ */
+export function deleteSchedule(text: string | undefined, match: string, on: string | undefined, zone: string): ScheduleResult {
+  const items = parseSchedule(text)
+  const found = findItem(items, match, on, zone)
+  if (typeof found === 'string') return { ok: false, message: found }
+  return { ok: true, text: writeSchedule(items.filter(item => item !== found)), item: found }
+}
+
+/** What to do to a reminder. */
+export type ReminderEdit =
+  | { readonly action: 'add'; readonly schedule: string; readonly on?: string | undefined; readonly input: ReminderInput }
+  | { readonly action: 'update'; readonly reminder: string; readonly input: ReminderInput }
+  | { readonly action: 'delete'; readonly reminder: string }
+
+/**
+ * Add, change, or delete one reminder.
+ * @param text - the file.
+ * @param edit - which and how.
+ * @param ctx - the call's time, zone, and channels.
+ * @param random - for a new id.
+ * @returns the outcome, with the item and the reminder, and when it will be sent.
+ */
+export function editReminder(text: string | undefined, edit: ReminderEdit, ctx: ReminderContext, random: () => number = Math.random): ScheduleResult & { readonly sentence?: string } {
+  const items = parseSchedule(text)
+  let item: ScheduleItem
+  let old: Reminder | undefined
+  if (edit.action === 'add') {
+    const found = findItem(items, edit.schedule, edit.on, ctx.zone)
+    if (typeof found === 'string') return { ok: false, message: found }
+    item = found
+  } else {
+    const id = taskIdOf(edit.reminder)
+    const owner = items.find(entry => entry.reminders.some(reminder => reminder.id === id))
+    if (owner === undefined) return { ok: false, message: `No reminder is #${edit.reminder.replace(/^#/u, '')}. The schedule view lists every reminder with its #id.` }
+    item = owner
+    old = owner.reminders.find(reminder => reminder.id === id)
+  }
+  let reminders: Reminder[]
+  let reminder: Reminder | undefined
+  if (edit.action === 'delete') {
+    reminders = item.reminders.filter(entry => entry !== old)
+  } else {
+    const made = makeReminder(item, edit.input, ctx, old?.id ?? freshId(items, random), old)
+    if (typeof made === 'string') return { ok: false, message: made }
+    reminder = made
+    reminders = old === undefined ? [...item.reminders, made] : item.reminders.map(entry => (entry === old ? made : entry))
+  }
+  const changed = { ...item, reminders }
+  return {
+    ok: true,
+    text: writeSchedule(items.map(entry => (entry === item ? changed : entry))),
+    item: changed,
+    ...(reminder === undefined ? {} : { reminder, sentence: sendSentence(changed, reminder, ctx) }),
+    ...(old === undefined || edit.action !== 'delete' ? {} : { reminder: old }),
+  }
+}
+
+/**
+ * Mark reminders that come once as sent.
+ * @param text - the file.
+ * @param ids - the reminders sent.
+ * @param at - when.
+ * @returns the new text, or undefined when none of them is there.
+ */
+export function markSent(text: string | undefined, ids: readonly string[], at: number): string | undefined {
+  const items = parseSchedule(text)
+  let changed = false
+  const next = items.map((item) => {
+    if (item.repeat !== undefined || !item.reminders.some(reminder => ids.includes(reminder.id))) return item
+    changed = true
+    return { ...item, reminders: item.reminders.map(reminder => (ids.includes(reminder.id) ? { ...reminder, sentAt: at } : reminder)) }
+  })
+  return changed ? writeSchedule(next) : undefined
 }
 
 /**
  * Remove dated items that ended before the first of last month, which the task
- * board's calendar no longer shows, and undated items done over a week ago.
- */
-function prune(lines: readonly string[], now: number, zone: string): string[] {
-  const keepFrom = zonedToUtc(calendarWindow(now, zone).from, '00:00', zone)
-  return lines.filter((line) => {
-    const entry = parseDdl(line)[0]
-    if (entry === undefined || entry.repeat !== undefined) return true
-    if (entry.start !== undefined) return (entry.end ?? entry.start) >= keepFrom
-    if (!entry.done) return true
-    const doneAt = DONE_AT.exec(line)?.[1]
-    return doneAt === undefined || Date.parse(doneAt) + DONE_KEEP_MS >= now
-  })
-}
-
-/**
- * Remove what is over from the file: dated items that ended before the first of
- * last month, and undated items done over a week ago.
+ * board's calendar no longer shows; their reminders go with them.
  * @param text - the file.
  * @param now - the current instant.
  * @param zone - the user's IANA zone.
  * @returns the new text, or undefined when nothing is over.
  */
-export function pruneCalendar(text: string, now: number, zone: string): string | undefined {
-  const lines = linesOf(text)
-  const kept = prune(lines, now, zone)
-  return kept.length === lines.length ? undefined : joinLines(kept)
+export function pruneSchedule(text: string | undefined, now: number, zone: string): string | undefined {
+  const items = parseSchedule(text)
+  const keepFrom = zonedToUtc(calendarWindow(now, zone).from, '00:00', zone)
+  const kept = items.filter(item => item.start === undefined || (item.end ?? item.start) >= keepFrom)
+  return kept.length === items.length ? undefined : writeSchedule(kept)
 }
 
-/** Put the entry in its section, adding the section where an older file lacks it. */
-function place(lines: string[], entry: DdlEntry, doneAt?: number): void {
-  if (entry.repeat !== undefined) {
-    if (!lines.some(line => line.trim() === REPEATS_HEADING)) {
-      // An older file has no such section: it goes above the open items.
-      const open = lines.findIndex(line => line.trim() === OPEN_HEADING)
-      if (open >= 0) lines.splice(open, 0, REPEATS_HEADING, '')
-    }
-    insertInSection(lines, REPEATS_HEADING, lineOf(entry))
-    return
-  }
-  const heading = entry.done ? DONE_HEADING : OPEN_HEADING
-  if (!entry.done && !lines.some(line => line.trim() === OPEN_HEADING)) {
-    const done = lines.findIndex(line => line.trim() === DONE_HEADING)
-    if (done >= 0) lines.splice(done, 0, OPEN_HEADING, '')
-  }
-  insertInSection(lines, heading, lineOf(entry, doneAt), line => sortsAfter(line, entry.start))
+/** @returns whether a one-off item is over by now. */
+function passed(item: ScheduleItem, now: number): boolean {
+  return item.start !== undefined && (item.end ?? item.start) < now
 }
 
 /**
- * Add an item.
- * @param text - the file, undefined when absent.
- * @param item - the new item.
- * @param now - the current instant.
+ * The schedule as the assistant reads it each turn: every item with its #id and
+ * its reminders, in the user's time.
+ * @param items - the schedule.
+ * @param now - the current instant, or the start of today to keep the text the same all day.
  * @param zone - the user's IANA zone.
- * @returns the outcome.
+ * @returns the context's text.
  */
-export function addItem(text: string | undefined, item: CalendarItem, now: number, zone: string): CalendarResult {
-  const invalid = invalidTiming(item)
-  if (invalid !== undefined) return { ok: false, message: invalid }
-  const title = withMute(fullTitle(item.title, item.note), item.muted === true)
-  if (title === '') return { ok: false, message: 'The title is empty.' }
-  let entry: DdlEntry
-  if (item.repeat !== undefined) {
-    const repeat = repeatOf(item)
-    if (typeof repeat === 'string') return { ok: false, message: repeat }
-    entry = { done: false, repeat, kind: item.kind, title }
-  } else {
-    if (item.date === undefined && (item.time !== undefined || item.endDate !== undefined || item.endTime !== undefined)) {
-      return { ok: false, message: 'A time needs a date too. An item with no date takes no time.' }
+export function scheduleView(items: readonly ScheduleItem[], now: number, zone: string): string {
+  const lines = ['# Schedule (in the user\'s time)', '', 'Only the schedule tools change it. Under each item are its reminders: the host sends each at its time, word for word, in the app or on WeChat too; an item with none gets none. Answer schedule questions from this view.']
+  const block = (heading: string, list: readonly ScheduleItem[]): void => {
+    if (list.length === 0) return
+    lines.push('', heading)
+    for (const item of list) {
+      lines.push(`- ${itemLine(item, zone)}`)
+      lines.push(item.reminders.length === 0 ? '  Reminders: none' : `  Reminders:\n${item.reminders.map(reminder => `  - ${reminderLine(item, reminder, zone)}`).join('\n')}`)
     }
-    const times = timesOf(item, zone)
-    if (times.start !== undefined && (times.end ?? times.start) < now) {
-      return { ok: false, message: `${item.date} ${item.time ?? ''} has already passed, so nothing was recorded. Check the date and the year.` }
-    }
-    if (times.start !== undefined && times.end !== undefined && times.end < times.start) return { ok: false, message: 'The end is before the start.' }
-    entry = { done: false, ...times, kind: item.kind, title }
   }
-  const lines = linesOf(text ?? TEMPLATE)
-  place(lines, entry)
-  return { ok: true, text: joinLines(prune(lines, now, zone)), entry }
+  const ahead = items.filter(item => item.start !== undefined && !passed(item, now))
+  block('Repeating:', items.filter(item => item.repeat !== undefined))
+  block('From today on:', ahead.slice(0, MAX_VIEW_ITEMS))
+  if (ahead.length > MAX_VIEW_ITEMS) lines.push(`(${ahead.length - MAX_VIEW_ITEMS} more later: recall finds them.)`)
+  block('To do, with no date:', items.filter(item => item.start === undefined && item.repeat === undefined))
+  const over = items.filter(item => passed(item, now)).length
+  if (over > 0) lines.push('', `${over} past item${over === 1 ? ' stays' : 's stay'} for the task board's calendar until last month is over; they need nothing from you.`)
+  if (items.length === 0) lines.push('', 'Nothing is recorded yet.')
+  return lines.join('\n')
 }
 
-/** @returns whether the entry falls on a local date. */
+/**
+ * The items of a Markdown `ddl.md` from earlier versions, without its done ones
+ * and with no reminders, which it left to the host.
+ * @param text - the old file.
+ * @param taken - items already in `schedule.json`, whose ids the new ones keep clear of.
+ * @param random - for new ids.
+ * @returns the items.
+ */
+export function itemsFromDdl(text: string, taken: readonly ScheduleItem[] = [], random: () => number = Math.random): ScheduleItem[] {
+  const items: ScheduleItem[] = []
+  for (const entry of parseDdl(text)) {
+    if (entry.done === true) continue
+    const title = entry.title.endsWith(MUTED_MARK) ? entry.title.slice(0, -MUTED_MARK.length) : entry.title
+    if (title.trim() === '') continue
+    items.push({
+      id: freshId([...taken, ...items], random),
+      title,
+      kind: entry.kind,
+      ...(entry.start === undefined ? {} : { start: entry.start }),
+      ...(entry.end === undefined ? {} : { end: entry.end }),
+      ...(entry.repeat === undefined ? {} : { repeat: entry.repeat }),
+      reminders: [],
+    })
+  }
+  return items
+}
+
+/** @returns whether the item falls on a local date. */
 function fallsOn(entry: DdlEntry, date: string, zone: string): boolean {
   if (entry.repeat !== undefined) return repeatsOn(entry.repeat.rule, date)
   if (entry.start === undefined) return false
   return local(entry.start, zone).iso <= date && date <= local(entry.end ?? entry.start, zone).iso
-}
-
-/** @returns the entry's times after a change of date or time. */
-function movedTimes(entry: DdlEntry, edit: CalendarEdit, zone: string): { start?: number; end?: number } | string {
-  const changesTime = edit.date !== undefined || edit.time !== undefined || edit.endDate !== undefined || edit.endTime !== undefined
-  if (!changesTime) return { ...(entry.start === undefined ? {} : { start: entry.start }), ...(entry.end === undefined ? {} : { end: entry.end }) }
-  if (entry.start === undefined && edit.date === undefined) return 'This item has no date yet; changing its time needs a date too.'
-  const kind = edit.kind ?? entry.kind
-  const old = entry.start === undefined ? undefined : local(entry.start, zone)
-  const wholeDay = isAllDay(entry, zone)
-  const dueOnly = kind !== '日程' && old?.time === '23:59'
-  const date = edit.date ?? (old as { iso: string }).iso
-  const time = edit.time ?? (wholeDay || dueOnly ? undefined : old?.time)
-  const item: CalendarItem = { title: entry.title, kind, date, time, endDate: edit.endDate, endTime: edit.endTime }
-  if (edit.endDate !== undefined || edit.endTime !== undefined || entry.end === undefined) return timesOf(item, zone)
-  // A span keeps its length: a timed one exactly, a whole-day one in days.
-  if (!wholeDay) {
-    const start = zonedToUtc(date, time as string, zone)
-    return { start, end: start + entry.end - (entry.start as number) }
-  }
-  if (edit.time !== undefined) return timesOf(item, zone)
-  return timesOf({ ...item, endDate: addDays(date, daysBetween((old as { iso: string }).iso, local(entry.end, zone).iso)) }, zone)
-}
-
-/**
- * Change, finish, reopen, or remove an item found by its title.
- * @param text - the file, undefined when absent.
- * @param edit - which item and what to do.
- * @param now - the current instant.
- * @param zone - the user's IANA zone.
- * @returns the outcome.
- */
-export function updateItem(text: string | undefined, edit: CalendarEdit, now: number, zone: string): CalendarResult {
-  const invalid = invalidTiming(edit)
-  if (invalid !== undefined) return { ok: false, message: invalid }
-  if (edit.on !== undefined && !validDate(edit.on)) return { ok: false, message: `The date "${edit.on}" is wrong; write it as YYYY-MM-DD.` }
-  const lines = linesOf(text ?? TEMPLATE)
-  const every = lines.flatMap((line, index) => {
-    const entry = parseDdl(line)[0]
-    return entry === undefined ? [] : [{ index, entry }]
-  })
-  const among = (done: boolean) => every.filter(item => item.entry.done === done)
-  const named = (items: typeof every) => matching(items, edit.match, item => item.entry.title).filter(item => edit.on === undefined || fallsOn(item.entry, edit.on, zone))
-  const all = among(edit.action === 'reopen')
-  let found = named(all)
-  // What is done can be removed too, before its time comes; an open item of that name goes first.
-  if (found.length === 0 && edit.action === 'remove') found = named(among(true))
-  if (found.length === 0) {
-    const open = all.slice(0, MAX_CANDIDATES).map(item => `- ${describeEntry(item.entry, zone)}`)
-    return { ok: false, message: [`Nothing matches "${edit.match}".`, ...(open.length === 0 ? ['The schedule has nothing to change.'] : ['What is there:', ...open])].join('\n') }
-  }
-  if (found.length > 1) {
-    const listed = found.slice(0, MAX_CANDIDATES).map(item => `- ${describeEntry(item.entry, zone)}`)
-    return { ok: false, message: [`"${edit.match}" matches ${found.length} items; give the full title or on (that day's date):`, ...listed].join('\n') }
-  }
-  const { index, entry } = found[0] as { index: number; entry: DdlEntry }
-  lines.splice(index, 1)
-  let next: DdlEntry | undefined
-  let doneAt: number | undefined
-  if (edit.action === 'done') {
-    if (entry.repeat !== undefined) return { ok: false, message: 'A repeating item is not ticked off each time. To note that it was done this time, use log_add; when it is no longer needed, use remove.' }
-    next = { ...entry, done: true }
-    doneAt = now
-  } else if (edit.action === 'reopen') {
-    next = { ...entry, done: false }
-  } else if (edit.action === 'change') {
-    const changed = changedEntry(entry, edit, now, zone)
-    if (typeof changed === 'string') return { ok: false, message: changed }
-    next = changed
-  }
-  if (next !== undefined) place(lines, next, doneAt)
-  return { ok: true, text: joinLines(prune(lines, now, zone)), ...(next === undefined ? {} : { entry: next }), previous: entry }
-}
-
-/** @returns the entry after a `change`, or why it cannot change that way. */
-function changedEntry(entry: DdlEntry, edit: CalendarEdit, now: number, zone: string): DdlEntry | string {
-  const kind = edit.kind ?? entry.kind
-  const current = unmutedTitle(entry.title)
-  const named = edit.title === undefined && edit.note === undefined
-    ? current
-    : fullTitle(edit.title ?? current.replace(/（[^）]*）$/u, ''), edit.note ?? /（([^）]*)）$/u.exec(current)?.[1])
-  const title = withMute(named, edit.muted ?? isMuted(entry))
-  if (title === '') return 'The title is empty.'
-  if (entry.repeat !== undefined) {
-    if (edit.repeat === undefined && edit.date === undefined && edit.weekdays === undefined) {
-      const time = edit.time ?? entry.repeat.time
-      return { done: false, repeat: { rule: entry.repeat.rule, ...(time === undefined ? {} : { time }) }, kind, title }
-    }
-    const repeat = repeatOf({
-      title,
-      kind,
-      time: edit.time ?? entry.repeat.time,
-      date: edit.date,
-      repeat: edit.repeat ?? entry.repeat.rule.kind,
-      weekdays: edit.weekdays,
-    })
-    return typeof repeat === 'string' ? repeat : { done: false, repeat, kind, title }
-  }
-  if (edit.repeat !== undefined) return 'A one-off item cannot become a repeating one directly: remove it, then add it again with calendar_add.'
-  const times = movedTimes(entry, edit, zone)
-  if (typeof times === 'string') return times
-  if (times.start !== undefined && (times.end ?? times.start) < now) return 'The new time has already passed, so nothing changed. Check the date and the year.'
-  if (times.start !== undefined && times.end !== undefined && times.end < times.start) return 'The end is before the start.'
-  return { done: entry.done, ...times, kind, title }
 }
 
 /**

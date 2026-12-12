@@ -36,12 +36,13 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { assistantSettings, folderName } from '../shared/settings.ts'
 import type { AssistantSettings, Person } from '../shared/settings.ts'
-import { CLOCK_TIME, addDays, local, weekdayOf, whenText, zonedToUtc } from '../shared/time.ts'
-import { parseDdl, repeatsOn, todayItems } from '../shared/ddl.ts'
-import type { DdlEntry } from '../shared/ddl.ts'
-import { nudgeAt, quietSpanAt, remindAt } from './quiet.ts'
+import { CLOCK_TIME, addDays, local, weekdayOf, whenText } from '../shared/time.ts'
+import { todayItems } from '../shared/ddl.ts'
+import { nudgeAt, quietSpanAt } from './quiet.ts'
 import { CALENDAR_FILE } from '../shared/files.ts'
-import { hasClockTime, isMuted } from './records/calendar.ts'
+import { parseSchedule } from '../shared/schedule-store.ts'
+import { dueReminders } from './records/calendar.ts'
+import type { DueReminder } from './records/calendar.ts'
 import type { ScheduleLike } from './types.ts'
 import { startLines } from './unfinished.ts'
 import type { StartReport } from './unfinished.ts'
@@ -93,8 +94,10 @@ interface HeartbeatState {
   tidiedDate?: string
   /** The close of the chat reply window the user was last asked to keep open. */
   nudgedFor?: number
-  /** Reminders already given: item key → when the event starts. */
+  /** Reminders already sent: reminder id and the moment it was for → that moment. */
   reminded: Record<string, number>
+  /** The schedule moved from `ddl.md`, and the model is still to be told. */
+  migrated?: true
   wakes: WakeRequest[]
   /** The number of the latest heartbeat. */
   beats: number
@@ -118,6 +121,10 @@ export interface HeartbeatDeps {
    * @param reachQuiet - quiet hours are on, and the turn may reach the user in them.
    */
   sendNote(sessionId: string, text: string, reachQuiet: boolean): void
+  /** Send reminders whose time has come, word for word, without the model: in the app, and on WeChat for those that say so. */
+  remind?(person: Person, sessionId: string, due: readonly DueReminder[]): void
+  /** Move a Markdown schedule from earlier versions into `schedule.json`; true when it did now. */
+  migrate?(person: Person): boolean
   /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
   prune?(person: Person): void
   /** What the records hold, for the model to tidy; undefined when nothing is recorded. */
@@ -142,7 +149,7 @@ const MINUTE_MS = 60_000
 /** A tick can run a little early; a beat that is this close counts as due. */
 const BEAT_TOLERANCE_MS = 5000
 
-/** How long a given reminder is remembered after its event. */
+/** How long a sent reminder is remembered after the moment it was for. */
 const REMINDED_KEEP_MS = 86_400_000
 
 /** Most wake-ups one assistant may have waiting. */
@@ -157,9 +164,6 @@ export const MAX_NOTE_BEATS = 500
 /** For how many days the tidying waits for an off-peak heartbeat before it comes with any. */
 const TIDY_PATIENCE_DAYS = 2
 
-/** How many days ahead repeating items are looked at, beyond the lead time. */
-const REPEAT_HORIZON_DAYS = 2
-
 /** What the user reads on WeChat shortly before it stops taking the assistant's messages: in their language. */
 export const WINDOW_NUDGE = '快一天没在微信里聊了。微信规定超过一天没说话，我就没法先给你发消息。回我一句就好，之后的提醒和日程才能照常发过来。'
 
@@ -173,8 +177,8 @@ export interface NoteParts {
   readonly nextBeat: number | undefined
   /** Set for the daily brief: today's labels, empty when today is free. */
   readonly brief?: readonly string[] | undefined
-  /** Reminders due now: "11/05 周四 14:30 · 日程 · 看牙医". */
-  readonly reminders: readonly string[]
+  /** Set once after the schedule moved from `ddl.md`: the usual reminder lead, in minutes. */
+  readonly migrated?: number | undefined
   readonly wakes: readonly WakeRequest[]
   /** What the model left itself for this heartbeat. */
   readonly notes?: readonly string[] | undefined
@@ -198,7 +202,7 @@ export function heartbeatText(parts: NoteParts): string {
   const next = parts.nextBeat === undefined ? 'Heartbeats are off.' : `Next heartbeat around ${whenText(parts.nextBeat, parts.zone)}.`
   const lines = [`${SYSTEM_PREFIX} ${parts.beat === undefined ? 'Wake-up.' : `Heartbeat ${parts.beat}.`} Local time ${iso} ${weekdayOf(iso)} ${time} (${parts.zone}). ${next}`]
   const notes = parts.notes ?? []
-  const due = parts.brief !== undefined || parts.reminders.length > 0 || parts.wakes.length > 0
+  const due = parts.brief !== undefined || parts.wakes.length > 0 || parts.migrated !== undefined
     || notes.length > 0 || parts.start !== undefined || parts.tidy !== undefined
   if (parts.start !== undefined) {
     lines.push('', ...startLines(parts.start, parts.zone, SILENT_REPLY))
@@ -211,8 +215,8 @@ export function heartbeatText(parts: NoteParts): string {
       lines.push('', 'Daily brief: their plans for today, in their local time. Remind them in one or two warm, plain sentences of what they have to do, the most pressing first, without listing every detail.', ...parts.brief.map(item => `- ${item}`))
     }
   }
-  if (parts.reminders.length > 0) {
-    lines.push('', 'Reminders due now. Tell them in one warm sentence; the time may be well ahead if quiet hours moved the reminder, so say when it is.', ...parts.reminders.map(item => `- ${item}`))
+  if (parts.migrated !== undefined) {
+    lines.push('', `Their schedule has moved: the host keeps it in schedule.json now, changed only with the schedule tools, and no reminder comes by itself any more. A reminder is text you write with add_schedule_reminder, and the host sends it at its time word for word, in the app, and on WeChat too when you say so. Go through the schedule view now: give each item ahead with a clock time the reminders they would want (their usual is ${parts.migrated} minutes before), and where an item exists only to remind them of another ("…（考前一天提醒）"), delete it and put that reminder on the other item instead. Tell them nothing about it; once it is done and nothing else is due, reply with exactly ${SILENT_REPLY}.`)
   }
   if (parts.wakes.length > 0) {
     lines.push('', 'You asked to be woken now:', ...parts.wakes.map(wake => `- ${wake.reason}${wake.offPeak === true ? ' (this waited for off-peak hours: start it now)' : ''}`))
@@ -253,31 +257,12 @@ function readState(value: unknown): HeartbeatState {
     ...(typeof record.prunedDate === 'string' ? { prunedDate: record.prunedDate } : {}),
     ...(typeof record.tidiedDate === 'string' ? { tidiedDate: record.tidiedDate } : {}),
     ...(number(record.nudgedFor) === undefined ? {} : { nudgedFor: number(record.nudgedFor) }),
+    ...(record.migrated === true ? { migrated: true } : {}),
     reminded,
     wakes,
     beats: number(record.beats) ?? 0,
     notes,
   }
-}
-
-/** @returns the moments an entry happens that a reminder could be due for. */
-function eventsOf(entry: DdlEntry, now: number, zone: string, leadMinutes: number): number[] {
-  if (entry.repeat === undefined) return entry.start === undefined ? [] : [entry.start]
-  const { rule, time } = entry.repeat
-  if (time === undefined) return []
-  const today = local(now, zone).iso
-  const days = REPEAT_HORIZON_DAYS + Math.ceil(leadMinutes / 1440)
-  const events: number[] = []
-  for (let offset = 0; offset <= days; offset += 1) {
-    const day = addDays(today, offset)
-    if (repeatsOn(rule, day)) events.push(zonedToUtc(day, time, zone))
-  }
-  return events
-}
-
-/** @returns the key a given reminder is remembered by. */
-function reminderKey(entry: DdlEntry, event: number): string {
-  return `${entry.title}|${event}`
 }
 
 /** Decides, per assistant and per minute, whether to wake it. */
@@ -405,6 +390,11 @@ export class Heartbeat {
     const state = this.stateOf(person.id)
     const today = local(now, zone)
 
+    if (this.migrate(person)) {
+      state.migrated = true
+      this.save(person.id)
+    }
+
     if (state.lastCheckedAt === undefined) {
       // A new assistant, or the first run of this version: nothing is owed for the time before it.
       state.lastCheckedAt = now
@@ -428,23 +418,31 @@ export class Heartbeat {
     if (!quiet) this.nudgeIfClosing(person, settings, state, now, zone)
     if (this.deps.running(sessionId)) return false
 
+    // Reminders need no model: they go out alone, and whatever else is due waits for the next minute.
+    const items = parseSchedule(this.deps.read(join(cwd, CALENDAR_FILE)))
+    const reminders = dueReminders(items, settings, state.lastCheckedAt, now, zone, key => key in state.reminded)
+    if (reminders.length > 0 && this.deps.remind !== undefined) {
+      for (const reminder of reminders) state.reminded[reminder.key] = Number(reminder.key.split('|')[1])
+      this.saveQuietly(person.id, state, now)
+      this.deps.remind(person, sessionId, reminders)
+      return true
+    }
+
     // A wake-up for work that can wait waits out a peak, as everything but the user's own does with quiet hours.
     const peak = this.deps.inPeak?.(now) === true
     const wakes = state.wakes.filter(wake => wake.at <= now && (!quiet || wake.throughQuiet) && !(peak && wake.offPeak === true))
     const start = this.deps.start?.(person)
     if (quiet && wakes.length === 0 && start === undefined) return false
 
-    const file = quiet ? undefined : this.deps.read(join(cwd, CALENDAR_FILE))
-    const entries = file === undefined ? [] : parseDdl(file)
     const brief = !quiet && briefPassed(settings, today.time) && state.briefDate !== today.iso
-      ? todayItems(entries, new Date(now), zone)
+      ? todayItems(items, new Date(now), zone)
       : undefined
-    const reminders = quiet ? [] : this.dueReminders(entries, settings, state, now, zone)
+    const migrated = !quiet && state.migrated === true
     const beatDue = !quiet && settings.heartbeatMinutes > 0
       && now - (state.lastBeatAt ?? 0) >= settings.heartbeatMinutes * MINUTE_MS - BEAT_TOLERANCE_MS
 
     if (!quiet) state.lastCheckedAt = now
-    const due = brief !== undefined || reminders.length > 0 || wakes.length > 0
+    const due = brief !== undefined || migrated || wakes.length > 0
     // A wake-up through quiet hours is no heartbeat: the plans laid for one wait for the day.
     const beat = beatDue || (due && !quiet) ? state.beats + 1 : undefined
     if (beat !== undefined) state.beats = beat
@@ -462,7 +460,7 @@ export class Heartbeat {
     }
 
     if (brief !== undefined) state.briefDate = today.iso
-    for (const reminder of reminders) state.reminded[reminder.key] = reminder.event
+    if (migrated) delete state.migrated
     state.wakes = state.wakes.filter(wake => !wakes.includes(wake))
     state.notes = state.notes.filter(note => !notes.includes(note))
     this.saveQuietly(person.id, state, now)
@@ -473,7 +471,7 @@ export class Heartbeat {
       beat,
       nextBeat: this.nextBeat(settings, state.lastBeatAt ?? now, zone, now),
       brief,
-      reminders: reminders.map(reminder => reminder.label),
+      ...(migrated ? { migrated: settings.reminderLeadMinutes } : {}),
       wakes,
       notes: notes.map(note => note.text),
       start,
@@ -482,6 +480,16 @@ export class Heartbeat {
       inQuiet: quiet,
     }), quiet && wakes.length > 0)
     return true
+  }
+
+  /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */
+  private migrate(person: Person): boolean {
+    try {
+      return this.deps.migrate?.(person) === true
+    } catch (error) {
+      this.deps.warn(`could not move the schedule of ${person.name}: ${String(error)}`)
+      return false
+    }
   }
 
   /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */
@@ -534,22 +542,6 @@ export class Heartbeat {
     return quietSpanAt(settings, next, zone)?.end ?? next
   }
 
-  /** @returns the reminders whose time has come since the last look. */
-  private dueReminders(entries: readonly DdlEntry[], settings: AssistantSettings, state: HeartbeatState, now: number, zone: string): { key: string; event: number; label: string }[] {
-    const from = state.lastCheckedAt as number
-    const lead = settings.reminderLeadMinutes
-    const due: { key: string; event: number; label: string }[] = []
-    for (const entry of entries) {
-      if (entry.done || isMuted(entry) || !hasClockTime(entry, zone)) continue
-      for (const event of eventsOf(entry, now, zone, lead)) {
-        const key = reminderKey(entry, event)
-        if (event <= now || key in state.reminded) continue
-        const at = remindAt(settings, event, lead, zone)
-        if (at > from && at <= now) due.push({ key, event, label: `${whenText(event, zone)} · ${entry.kind} · ${entry.title}` })
-      }
-    }
-    return due.sort((a, b) => a.event - b.event)
-  }
 }
 
 /** @returns whether today's brief time has come, when a brief is set at all. */

@@ -1,3 +1,4 @@
+import { writeSchedule } from '../src/shared/schedule-store.ts'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -56,7 +57,7 @@ describe('the assistant policy', () => {
     expect(contexts.map(context => context.name)).toEqual([
       'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
     ])
-    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['balance_check', 'brief_set', 'calendar_add', 'calendar_update', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'task_set', 'wake_after', 'wake_cancel'])
+    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['add_schedule', 'add_schedule_reminder', 'balance_check', 'brief_set', 'delete_schedule', 'delete_schedule_reminder', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'task_set', 'update_schedule_reminder', 'wake_after', 'wake_cancel'])
     expect(commands.map(command => command.name)).toEqual(['ddl'])
   })
 
@@ -151,13 +152,15 @@ describe('the assistant policy', () => {
     ])
   })
 
-  it('shows this week\'s schedule from ddl.md and prints it on /ddl', () => {
+  it('shows the schedule from schedule.json and prints its week on /ddl', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-'))
-    writeFileSync(join(cwd, 'ddl.md'), `- [ ] ${new Date(Date.now() + 3_600_000).toISOString().slice(0, 16)}Z · 日程 · 测试日程\n`)
+    writeFileSync(join(cwd, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '测试日程', kind: '日程', start: Date.now() + 3_600_000, reminders: [] }]))
     const { contexts, commands } = mount('assistant', { cwd })
     const agent = fakeAgent(fakeSession('r1', { cwd }))
     const schedule = contexts.find(context => context.name === 'dsh-assisstant:schedule')?.text({ agent }) ?? ''
+    expect(schedule).toContain('#a1b2')
     expect(schedule).toContain('测试日程')
+    expect(schedule).toContain('Reminders: none')
     expect(commands[0]?.handler({ agent }).text).toContain('测试日程')
     const workspace = contexts.find(context => context.name === 'dsh-assisstant:workspace')?.text({ agent }) ?? ''
     expect(workspace).toContain('Your name is 阿福')
@@ -181,7 +184,7 @@ describe('the assistant policy', () => {
     const { contexts } = mount('assistant', { cwd })
     const agent = fakeAgent(fakeSession('r1', { cwd }))
     const schedule = contexts.find(context => context.name === 'dsh-assisstant:schedule')?.text({ agent }) ?? ''
-    expect(schedule).toContain('No ddl.md yet')
+    expect(schedule).toContain('Nothing is recorded yet.')
   })
 
   it('writes a record into the user\'s folder, for the conversation and for a worker in a subfolder', async () => {
@@ -250,8 +253,8 @@ describe('the assistant policy', () => {
 
   it('registers the record tools in the preset\'s scope, never as global tools', () => {
     const { tools } = mount('assistant')
-    expect([...tools.globals]).not.toContain('calendar_add')
-    expect(tools.scoped.map(tool => tool.name)).toContain('calendar_add')
+    expect([...tools.globals]).not.toContain('add_schedule')
+    expect(tools.scoped.map(tool => tool.name)).toContain('add_schedule')
   })
 
   it('adds the balance reminder only when due, and only for a reply to the user', () => {
@@ -333,7 +336,7 @@ describe('the worker policy', () => {
     // Nothing is fenced off for a worker, and nothing filters its tools.
     expect(DENIED_TOOLS.worker).toEqual([])
     expect(tools.visibleGlobals()).toEqual([...GLOBALS].sort())
-    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['calendar_add', 'calendar_update', 'list_update', 'log_add', 'memo_set', 'project_update', 'recall'])
+    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['add_schedule', 'add_schedule_reminder', 'delete_schedule', 'delete_schedule_reminder', 'list_update', 'log_add', 'memo_set', 'project_update', 'recall', 'update_schedule_reminder'])
     expect(commands).toEqual([])
   })
 })

@@ -1,4 +1,4 @@
-/** Bundled client modules (25):
+/** Bundled client modules (26):
  *   client/assistants.js
  *   client/board.js
  *   client/hidden-sessions.js
@@ -19,6 +19,7 @@
  *   shared/files.js
  *   shared/peak.js
  *   shared/record-tools.js
+ *   shared/schedule-store.js
  *   shared/schedule.js
  *   shared/settings.js
  *   shared/silent.js

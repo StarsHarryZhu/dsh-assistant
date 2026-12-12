@@ -18,7 +18,8 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.
 - `files.ts` — the names of the workspace files both halves read.
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
-- `ddl.ts` — parses `ddl.md`, including repeating items, and renders the week view and today's items in a zone.
+- `ddl.ts` — the schedule's item shape and repeat rules, the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
+- `schedule-store.ts` — `schedule.json`: items with their reminders, read tolerantly and written in order.
 - `tasks.ts` — `tasks.md`, the task board: its sections (failed ones included), line format, reading and writing, and task ids.
 - `schedule.ts` — the task board's calendar: the schedule placed on the days of a month, Monday first, within the calendar's window, and the undated items.
 
