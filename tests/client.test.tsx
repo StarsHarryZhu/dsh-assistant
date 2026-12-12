@@ -421,7 +421,7 @@ describe('the browser half', () => {
     const { registrations, find } = loadClient(fakeForm({}).form)
     expect(registrations.filter(entry => entry.name === 'tool.call.toolview').map(entry => entry.key)).toEqual([
       'add_schedule', 'delete_schedule', 'add_schedule_reminder', 'update_schedule_reminder', 'delete_schedule_reminder', 'list_update', 'memo_set', 'log_add', 'project_update', 'recall', 'profile_set', 'persona_set',
-      'record_delete', 'im_route', 'wake_after', 'heartbeat_note', 'wake_cancel', 'quiet_set', 'brief_set', 'media_copy', 'task_set',
+      'record_delete', 'im_route', 'wake_after', 'heartbeat_note', 'wake_cancel', 'quiet_set', 'brief_set', 'media_copy', 'schedule_image', 'task_set',
     ])
     const Row = find('tool.call.toolview', 'add_schedule')
     const settled = render(<Row toolName="add_schedule" phase="result" block={{ kind: 'ok', call: { argsRaw: '{"title":"看牙医","kind":"日程"}' } }} />)
@@ -430,6 +430,44 @@ describe('the browser half', () => {
     const preparing = render(<Row toolName="add_schedule" phase="preparing" block={{ argsRaw: '{"title":"看' }} />)
     expect(preparing.container.textContent).toBe('记日程')
     preparing.unmount()
+  })
+
+  it('shows the schedule picture under its title, read from the conversation\'s workspace, and opens it on a click', async () => {
+    const reads: string[] = []
+    const workspaceFiles = {
+      read: async () => ({ ok: false }),
+      readBytes: async (sessionId: string, path: string) => {
+        reads.push(`${sessionId}:${path}`)
+        return { ok: true, value: { data: new Uint8Array([137, 80, 78, 71]) } }
+      },
+    }
+    const made: string[] = []
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { made.push('blob:1'); return 'blob:1' })
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    const fake = fakeSessions()
+    const { find } = loadClient(fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] }).form, { sessions: fake.sessions, remote: { workspaceFiles }, 'remote.workspaceFiles': {} })
+    fake.show('s-mom')
+    const Row = find('tool.call.toolview', 'schedule_image')
+    const opened: string[] = []
+    const preparing = render(<Row toolName="schedule_image" phase="preparing" block={{ argsRaw: '' }} />)
+    expect(preparing.container.textContent).toBe('画一周日程')
+    expect(preparing.container.querySelector('img')).toBeNull()
+    preparing.unmount()
+    const done = render(<Row toolName="schedule_image" phase="result" cwd="/w" openFile={(path: string) => { opened.push(path) }}
+      block={{ isError: false, content: [{ type: 'text', text: '{"ok":true,"message":"Saved exports/日程-2026-12-12.png: their schedule …"}' }] }} />)
+    const image = await waitFor(() => {
+      const found = done.container.querySelector('img')
+      expect(found).not.toBeNull()
+      return found as HTMLImageElement
+    })
+    expect(image.getAttribute('src')).toBe('blob:1')
+    expect(reads).toEqual(['s-mom:exports/日程-2026-12-12.png'])
+    fireEvent.click(image)
+    expect(opened).toEqual(['/w/exports/日程-2026-12-12.png'])
+    done.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:1')
+    create.mockRestore()
+    revoke.mockRestore()
   })
 
   it('binds WeChat from the IM tab', async () => {
@@ -940,6 +978,50 @@ describe('the task board', () => {
     expect(screen.getByText('2027年10月')).toBeTruthy()
     expect((screen.getByLabelText('下个月') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByText('今天'))
+    expect(screen.getByText('2026年12月')).toBeTruthy()
+  })
+
+  it('shows a week, dates across and time down, and remembers the scale', async () => {
+    const week = writeSchedule([
+      { id: 'a1b2', title: '钢琴课', kind: '日程', repeat: { rule: { kind: 'weekly', weekdays: [3] }, time: '19:00' }, reminders: [] },
+      { id: 'e5f6', title: '看牙医', kind: '日程', start: Date.parse('2026-12-10T01:30Z'), end: Date.parse('2026-12-10T02:30Z'), reminders: [{ id: 'r1c2', minutesBefore: 30, text: '提醒的话不画在周视图上', wechat: false }] },
+      { id: 'k9m8', title: '组会', kind: '日程', start: Date.parse('2026-12-10T02:00Z'), end: Date.parse('2026-12-10T03:30Z'), reminders: [] },
+      { id: 'p2q3', title: '回老家', kind: '日程', start: Date.parse('2026-12-11T16:00Z'), end: Date.parse('2026-12-14T15:59Z'), reminders: [] },
+      { id: 'g7h8', title: '买新眼镜', kind: 'DDL', reminders: [] },
+    ])
+    await openBoard({ 'schedule.json': week, 'profile.md': PROFILE })
+    await screen.findByText('2026年12月')
+    fireEvent.click(screen.getByRole('tab', { name: '周' }))
+    expect(localStorage.getItem('dsh-assisstant:board-scale')).toBe('week')
+    expect(screen.getByText('12月7日 – 12月13日')).toBeTruthy()
+    const heads = screen.getAllByRole('columnheader')
+    expect(heads.map(head => head.textContent)).toEqual(['周一12/7', '周二12/8', '周三12/9', '周四12/10', '周五12/11', '周六12/12', '周日12/13'])
+    expect(heads[0]?.getAttribute('aria-current')).toBe('date')
+    // 09:30 and 10:00 overlap on Thursday, so they sit side by side; the trip spans Saturday and Sunday in the row above.
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>('.dsa-week-block'))
+    const dentist = blocks.find(block => block.textContent?.includes('看牙医')) as HTMLElement
+    const meeting = blocks.find(block => block.textContent?.includes('组会')) as HTMLElement
+    expect(dentist.style.left).toBe('0%')
+    expect(meeting.style.left).toBe('50%')
+    expect(dentist.style.top).toBe(`${1.5 * 40}px`)
+    expect(blocks.filter(block => block.textContent?.includes('钢琴课'))).toHaveLength(1)
+    const trip = document.querySelector<HTMLElement>('.dsa-week-bar') as HTMLElement
+    expect(trip.textContent).toContain('回老家')
+    expect(trip.style.gridColumn).toBe('7 / 9')
+    expect(screen.queryByText(/提醒的话不画在周视图上/u)).toBeNull()
+    expect(screen.getByText('买新眼镜')).toBeTruthy()
+    fireEvent.click(heads[3] as HTMLElement)
+    expect(screen.getByText('12月10日 周四')).toBeTruthy()
+    expect(screen.getByText('09:30 看牙医')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('上一周'))
+    expect(screen.getByText('11月30日 – 12月6日')).toBeTruthy()
+    // Last month's first is the window's first day: no week before the one holding it.
+    for (let step = 0; step < 5; step += 1) fireEvent.click(screen.getByLabelText('上一周'))
+    expect(screen.getByText('10月26日 – 11月1日')).toBeTruthy()
+    expect((screen.getByLabelText('上一周') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByText('今天'))
+    expect(screen.getByText('12月7日 – 12月13日')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '月' }))
     expect(screen.getByText('2026年12月')).toBeTruthy()
   })
 

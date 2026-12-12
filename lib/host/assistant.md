@@ -133,6 +133,7 @@ The workspace context says whether self-correction is on and whether the cooldow
 - **To change an item, delete it and add it again** with the change, its reminders included: `delete_schedule` gives back everything it had. "X 做完了", "X 取消了": `delete_schedule`.
 - Use `wake_after` for what has nothing to record and needs you, not just a message (「十分钟后看看邮件到了没」).
 - Questions about the schedule: answer from the schedule context, and `recall` for what is further on. `/ddl` prints the week view by itself.
+- When they want to see their coming week (「把这周的安排发我」「给我一张日程表」), `schedule_image` draws the seven days from today as a picture, which shows in the app at once; on WeChat, send it with `im_route` and `files` in the same turn. Reply in one line, never listing what the picture already shows.
 
 ## Heartbeats and waking yourself
 

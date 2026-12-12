@@ -23,7 +23,9 @@ import { PLUGIN_ID } from '../shared/settings.ts'
 import type { Person } from '../shared/settings.ts'
 import { parseTasks } from '../shared/tasks.ts'
 import type { Task, TaskStatus } from '../shared/tasks.ts'
-import { calendarWindow, local, processZone, readProfileZone, weekdayOf } from '../shared/time.ts'
+import { addDays, calendarWindow, local, processZone, readProfileZone, weekdayOf } from '../shared/time.ts'
+import { weekLayout, weekStart } from '../shared/week-layout.ts'
+import type { WeekLayout } from '../shared/week-layout.ts'
 import { assistantsView, requestBoard, useForm } from './assistants.ts'
 import type { ConfigFormLike, Translate, WorkspaceFilesLike } from './host.ts'
 import { fallbackT } from './locales.ts'
@@ -36,6 +38,18 @@ const CELL_ITEMS = 3
 
 /** Which part this browser showed last. */
 const PART_KEY = `${PLUGIN_ID}:board-part`
+
+/** Which scale of the calendar this browser showed last. */
+const SCALE_KEY = `${PLUGIN_ID}:board-scale`
+
+/** How tall an hour of the week view is, in pixels. */
+const HOUR_PX = 40
+
+/** The least height of a block that shows its title and time on lines of their own. */
+const TWO_LINES_PX = 30
+
+/** The calendar's two scales. */
+type Scale = 'week' | 'month'
 
 /** What the tab reads. */
 export interface BoardDeps {
@@ -177,28 +191,53 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
   const today = local(now, zone).iso
   const first = window.from.slice(0, 7)
   const last = addMonths(window.to.slice(0, 7), -1)
+  const firstWeek = weekStart(window.from)
+  const lastWeek = weekStart(addDays(window.to, -1))
+  const [scale, setScale] = useState<Scale>(storedScale)
   const [month, setMonth] = useState(today.slice(0, 7))
+  const [week, setWeek] = useState(weekStart(today))
   const [chosen, setChosen] = useState(today)
   const shown = month < first ? first : month > last ? last : month
+  const shownWeek = week < firstWeek ? firstWeek : week > lastWeek ? lastWeek : week
   // Only the user's schedule: the reminders on it are the assistant's, and never drawn.
   const entries: DdlEntry[] = parseSchedule(props.text)
-  const weeks = monthGrid(entries, shown, window, now, zone)
-  const days = weeks.flat()
-  const day = days.find(entry => entry.iso === chosen && entry.inMonth) ?? days.find(entry => entry.inMonth) as MonthDay
+  const inWindow = (iso: string): string => (iso < window.from ? window.from : iso)
+  const pick = (next: Scale): void => {
+    setScale(next)
+    if (next === 'week') setWeek(weekStart(chosen))
+    else setMonth(chosen.slice(0, 7))
+    try {
+      localStorage.setItem(SCALE_KEY, next)
+    } catch {
+      // Storage can be blocked; the month shows first then.
+    }
+  }
   const go = (next: string): void => {
     setMonth(next)
     setChosen(next === today.slice(0, 7) ? today : `${next}-01`)
   }
-  const undated = undatedItems(entries)
-  const [year, number] = shown.split('-').map(Number) as [number, number]
-  return (
-    <div className="dsa-calendar">
-      <div className="dsa-row dsa-calendar-head">
+  const goWeek = (next: string): void => {
+    setWeek(next)
+    setChosen(next === weekStart(today) ? today : inWindow(next))
+  }
+  const dayOf = (iso: string): MonthDay | undefined => monthGrid(entries, iso.slice(0, 7), window, now, zone).flat().find(entry => entry.iso === iso && entry.inMonth)
+  let day: MonthDay
+  let grid: ReactNode
+  let head: ReactNode
+  if (scale === 'month') {
+    const weeks = monthGrid(entries, shown, window, now, zone)
+    const days = weeks.flat()
+    day = days.find(entry => entry.iso === chosen && entry.inMonth) ?? days.find(entry => entry.inMonth) as MonthDay
+    const [year, number] = shown.split('-').map(Number) as [number, number]
+    head = (
+      <>
         <button type="button" className="dsa-button" disabled={shown <= first} aria-label={t('board.prev')} onClick={() => { go(addMonths(shown, -1)) }}>‹</button>
         <strong className="dsa-calendar-title">{t('board.month', { year, month: number })}</strong>
         <button type="button" className="dsa-button" disabled={shown >= last} aria-label={t('board.next')} onClick={() => { go(addMonths(shown, 1)) }}>›</button>
         <button type="button" className="dsa-button" disabled={shown === today.slice(0, 7) && chosen === today} onClick={() => { go(today.slice(0, 7)) }}>{t('board.today')}</button>
-      </div>
+      </>
+    )
+    grid = (
       <div className="dsa-calendar-grid" role="grid">
         {t('board.weekdays').split(',').map(name => <div key={name} className="dsa-calendar-weekday">{name}</div>)}
         {days.map(cell => (
@@ -215,6 +254,34 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
           </button>
         ))}
       </div>
+    )
+  } else {
+    const layout = weekLayout(entries, shownWeek, now, zone)
+    const pickedIso = layout.days.some(entry => entry.iso === chosen) ? chosen : inWindow(shownWeek)
+    day = dayOf(pickedIso) ?? { iso: pickedIso, day: Number(pickedIso.slice(8)), inMonth: true, today: pickedIso === today, items: [] }
+    head = (
+      <>
+        <button type="button" className="dsa-button" disabled={shownWeek <= firstWeek} aria-label={t('board.prevWeek')} onClick={() => { goWeek(addDays(shownWeek, -7)) }}>‹</button>
+        <strong className="dsa-calendar-title">{t('board.week', { from: dateText(shownWeek), to: dateText(addDays(shownWeek, 6)) })}</strong>
+        <button type="button" className="dsa-button" disabled={shownWeek >= lastWeek} aria-label={t('board.nextWeek')} onClick={() => { goWeek(addDays(shownWeek, 7)) }}>›</button>
+        <button type="button" className="dsa-button" disabled={shownWeek === weekStart(today) && chosen === today} onClick={() => { goWeek(weekStart(today)) }}>{t('board.today')}</button>
+      </>
+    )
+    grid = <Week layout={layout} chosen={day.iso} from={window.from} choose={setChosen} t={t} />
+  }
+  const undated = undatedItems(entries)
+  return (
+    <div className="dsa-calendar">
+      <div className="dsa-row dsa-calendar-head">
+        <div className="dsa-segments" role="tablist">
+          {(['week', 'month'] as const).map(name => (
+            <button key={name} type="button" role="tab" aria-selected={scale === name} className={`dsa-segment${scale === name ? ' dsa-segment-on' : ''}`}
+              onClick={() => { pick(name) }}>{t(`board.scale.${name}`)}</button>
+          ))}
+        </div>
+        {head}
+      </div>
+      {grid}
       <section className="dsa-day">
         <h4>{t('board.day.title', { date: `${Number(day.iso.slice(5, 7))}月${day.day}日`, weekday: weekdayOf(day.iso) })}</h4>
         {day.items.length === 0
@@ -318,5 +385,80 @@ function TaskCard(props: { task: Task; zone: string; act: (task: Task, action: '
           </div>
         ))}
     </article>
+  )
+}
+
+/** @returns the scale this browser showed last; the month until one is chosen. */
+function storedScale(): Scale {
+  try {
+    return localStorage.getItem(SCALE_KEY) === 'week' ? 'week' : 'month'
+  } catch {
+    return 'month'
+  }
+}
+
+/** @returns "12月8日". */
+function dateText(iso: string): string {
+  return `${Number(iso.slice(5, 7))}月${Number(iso.slice(8))}日`
+}
+
+/** @returns the class of a kind's colour. */
+function kindClass(kind: string): string {
+  if (kind === '日程') return 'dsa-kind-event'
+  if (kind === '项目') return 'dsa-kind-project'
+  return 'dsa-kind-deadline'
+}
+
+/** The week: dates across, the user's time down, whole-day items in a row above. */
+function Week(props: { layout: WeekLayout; chosen: string; from: string; choose(iso: string): void; t: Translate }): ReactNode {
+  const { layout, chosen, from, choose } = props
+  const hours = Array.from({ length: layout.endHour - layout.startHour }, (_, index) => layout.startHour + index)
+  const top = (minutes: number): number => (minutes / 60 - layout.startHour) * HOUR_PX
+  return (
+    <div className="dsa-week" role="grid">
+      <div className="dsa-week-row">
+        <div className="dsa-week-axis-cell" />
+        {layout.days.map(day => (
+          <button key={day.iso} type="button" role="columnheader" aria-selected={day.iso === chosen} aria-current={day.today ? 'date' : undefined} disabled={day.iso < from}
+            className={['dsa-week-day', day.today ? 'dsa-calendar-today' : '', day.iso === chosen ? 'dsa-calendar-chosen' : ''].filter(Boolean).join(' ')}
+            onClick={() => { choose(day.iso) }}>
+            <span className="dsa-week-weekday">{day.weekday}</span>
+            <span className="dsa-calendar-number">{day.label}</span>
+          </button>
+        ))}
+      </div>
+      {layout.bars.length > 0 && (
+        <div className="dsa-week-row dsa-week-bars">
+          {layout.bars.map((bar, index) => (
+            <span key={index} title={`${bar.label} ${bar.title}`.trim()} style={{ gridColumn: `${bar.from + 2} / ${bar.to + 3}` }}
+              className={['dsa-week-bar', kindClass(bar.kind), bar.past ? 'dsa-past' : ''].filter(Boolean).join(' ')}>
+              {bar.label === '' ? '' : `${bar.label} `}{bar.title}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="dsa-week-row dsa-week-body" style={{ height: `${hours.length * HOUR_PX}px` }}>
+        <div className="dsa-week-axis">
+          {hours.map(hour => <span key={hour} style={{ top: `${(hour - layout.startHour) * HOUR_PX}px` }}>{`${String(hour).padStart(2, '0')}:00`}</span>)}
+        </div>
+        {layout.days.map((day, column) => (
+          <div key={day.iso} className={['dsa-week-column', day.today ? 'dsa-week-column-today' : ''].filter(Boolean).join(' ')} style={{ backgroundSize: `100% ${HOUR_PX}px` }}
+            onClick={() => { if (day.iso >= from) choose(day.iso) }}>
+            {layout.blocks.filter(block => block.day === column).map((block, index) => {
+              const height = Math.max(top(block.end) - top(block.start) - 2, 18)
+              return (
+                <span key={index} title={`${block.label} ${block.title}`}
+                  className={['dsa-week-block', kindClass(block.kind), block.deadline ? 'dsa-week-deadline' : '', block.past ? 'dsa-past' : ''].filter(Boolean).join(' ')}
+                  style={{ top: `${top(block.start)}px`, height: `${height}px`, left: `${(block.lane / block.lanes) * 100}%`, width: `calc(${100 / block.lanes}% - 2px)` }}>
+                  {height < TWO_LINES_PX
+                    ? <span className="dsa-week-line">{block.title} <span className="dsa-week-time">{block.label}</span></span>
+                    : <><span className="dsa-week-line dsa-week-title">{block.title}</span><span className="dsa-week-line dsa-week-time">{block.label}</span></>}
+                </span>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }

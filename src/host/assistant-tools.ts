@@ -8,6 +8,7 @@
  * @module dsh-assisstant/host/assistant-tools
  */
 
+import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Person } from '../shared/settings.ts'
 import { assistantSettings } from '../shared/settings.ts'
@@ -19,7 +20,13 @@ import { INBOX_FOLDER, copyFromInbox } from './inbox.ts'
 import { MAX_OUTBOUND_FILES, outboundFiles, workspaceName } from './outbound.ts'
 import { inDailyQuiet, quietSpanAt } from './quiet.ts'
 import { invalidTiming } from './records/calendar.ts'
+import { RecordStore } from './records/store.ts'
 import { card } from './records/tools.ts'
+import { EXPORTS_DAYS, renderPng, weekSvg } from './week-image.ts'
+import { CALENDAR_FILE, EXPORTS_FOLDER } from '../shared/files.ts'
+import { parseSchedule } from '../shared/schedule-store.ts'
+import { weekLayout } from '../shared/week-layout.ts'
+import type { WeekColumn } from '../shared/week-layout.ts'
 import type { AssistantService } from './service.ts'
 import type { AgentLike } from './types.ts'
 
@@ -350,6 +357,24 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
       execute: (args, exec) => run(exec, (person) => {
         if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace.' }
         return copyFromInbox(person.cwd, args.file, args.to)
+      }),
+    }),
+    defineTool({
+      name: 'schedule_image',
+      description: `Draw their schedule for the seven days from today as a picture (reminders are not shown), saved in ${EXPORTS_FOLDER}/ of the workspace. Send it with im_route and files when they want it on WeChat; it shows in the app by itself.`,
+      parameters: {},
+      output: OUTPUT,
+      presentCall: args => card(recordToolTitle('schedule_image', args)),
+      execute: (_args, exec) => run(exec, async (person, agent, now) => {
+        if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace.' }
+        const zone = deps.zone(agent)
+        const today = local(now, zone).iso
+        const layout = weekLayout(parseSchedule(new RecordStore(person.cwd).read(CALENDAR_FILE)), today, now, zone)
+        const first = layout.days[0] as WeekColumn
+        const last = layout.days[layout.days.length - 1] as WeekColumn
+        const path = `${EXPORTS_FOLDER}/日程-${today}.png`
+        await renderPng(weekSvg(layout, `日程 · ${first.label} ${first.weekday} – ${last.label} ${last.weekday}`), join(person.cwd, path))
+        return { ok: true, message: `Saved ${path}: their schedule from ${first.label} ${first.weekday} to ${last.label} ${last.weekday}, as a picture they can see in the app now. To send it on WeChat, call im_route with send true and files ["${path}"]. Pictures there are removed after ${EXPORTS_DAYS} days.` }
       }),
     }),
   ]

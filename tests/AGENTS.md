@@ -20,6 +20,8 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `ddl.test.ts` — the `ddl.md` parser and the week view.
 - `reminder-reply.test.ts` — which model requests a due reminder answers, and the stream it answers with.
 - `schedule-tools.test.ts` — the schedule tools over `schedule.json`, the reminders due at each look, the assistant's view, and the move from `ddl.md`.
+- `week-layout.test.ts` — the week grid: overlapping items side by side, the axis widened for early and late ones, whole-day and many-day items above, deadlines, repeats.
+- `week-image.test.ts` — the schedule picture: the SVG, its PNG at full size, and `schedule_image` saving it in `exports/` (the last two on a Mac only).
 - `watchdog.test.ts` — the watchdog, including a worker forgotten when its turn ends and a nested worker's stall reported to its lead.
 - `unfinished.test.ts` — the ledger of running work: what closing the app cuts off, what it does not, a start told from a reload, and the note.
 - `heartbeat.test.ts` — the daily brief, reminders, wake-ups (those for off-peak hours held through the peak), heartbeats, quiet hours, notes for later heartbeats, a start of the app, the daily tidying and clean-up, the ask to keep WeChat open, restarts, with a clock moved by hand.

@@ -43,6 +43,7 @@ import { hideSessionRows, hideWorkspaceMembers } from './hidden-sessions.ts'
 import { createImView } from './im.tsx'
 import { en, fallbackT, zh } from './locales.ts'
 import { createMainPage } from './page.tsx'
+import { createImageRow } from './image-row.tsx'
 import { RecordRow } from './record-row.tsx'
 import { createAssistantSettings, createSettings } from './settings.tsx'
 import { watchSilentTurns } from './silent-turns.ts'
@@ -128,9 +129,14 @@ export function apply(ctx: ClientContextLike): void {
   guard('styles', () => {
     ctx.effect?.(() => mountStyles(css), `${PLUGIN_ID}: styles`)
   })
+  let files: WorkspaceFilesLike | undefined
   guard('record rows', () => {
+    const ImageRow = createImageRow({
+      files: () => files,
+      sessionId: () => (typeof document === 'undefined' ? undefined : document.documentElement.getAttribute(ASSISTANT_ATTRIBUTE) ?? undefined),
+    })
     slots.inject('tool.call.toolview', () => {
-      const disposers = RECORD_TOOLS.map(key => slots.register({ name: 'tool.call.toolview', key, locale: PACKAGE_NAME }, RecordRow))
+      const disposers = RECORD_TOOLS.map(key => slots.register({ name: 'tool.call.toolview', key, locale: PACKAGE_NAME }, key === 'schedule_image' ? ImageRow : RecordRow))
       return () => { for (const dispose of disposers) dispose() }
     })
   })
@@ -149,7 +155,6 @@ export function apply(ctx: ClientContextLike): void {
       scope.effect?.(() => () => { if (session === service) session = undefined }, `${PLUGIN_ID}: remote session`)
     })
   })
-  let files: WorkspaceFilesLike | undefined
   guard('workspace files', () => {
     // Each remote namespace is its own service: reading one without its inject throws.
     ctx.inject?.(['remote', 'remote.workspaceFiles'], (scope) => {

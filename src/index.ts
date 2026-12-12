@@ -39,7 +39,8 @@ import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
-import { CALENDAR_FILE, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
+import { CALENDAR_FILE, EXPORTS_FOLDER, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
+import { EXPORTS_DAYS } from './host/week-image.ts'
 import { parseSchedule, writeSchedule } from './shared/schedule-store.ts'
 import { itemsFromDdl, markSent } from './host/records/calendar.ts'
 import type { DueReminder } from './host/records/calendar.ts'
@@ -627,6 +628,7 @@ export function apply(ctx: Context, config: Config): void {
       pruneRecords(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())
       const removed = pruneOldFiles(wechatFolder(person.cwd), assistantSettings(person).wechatMediaDays, Date.now())
       if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${assistantSettings(person).wechatMediaDays} days`)
+      pruneOldFiles(join(person.cwd, EXPORTS_FOLDER), EXPORTS_DAYS, Date.now())
     },
     chatWindow: (person) => {
       if (!chatConnected(person)) return undefined

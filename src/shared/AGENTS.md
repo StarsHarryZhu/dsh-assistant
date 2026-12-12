@@ -21,6 +21,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `ddl.ts` — the schedule's item shape and repeat rules, the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
 - `schedule-store.ts` — `schedule.json`: items with their reminders, read tolerantly and written in order.
 - `tasks.ts` — `tasks.md`, the task board: its sections (failed ones included), line format, reading and writing, and task ids.
+- `week-layout.ts` — one week of the schedule on a time grid in the user's zone, for the board's week view and the schedule picture.
 - `schedule.ts` — the task board's calendar: the schedule placed on the days of a month, Monday first, within the calendar's window, and the undated items.
 
 ## 4. Progress

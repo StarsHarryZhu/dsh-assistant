@@ -57,7 +57,7 @@ describe('the assistant policy', () => {
     expect(contexts.map(context => context.name)).toEqual([
       'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
     ])
-    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['add_schedule', 'add_schedule_reminder', 'balance_check', 'brief_set', 'delete_schedule', 'delete_schedule_reminder', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'task_set', 'update_schedule_reminder', 'wake_after', 'wake_cancel'])
+    expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['add_schedule', 'add_schedule_reminder', 'balance_check', 'brief_set', 'delete_schedule', 'delete_schedule_reminder', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'schedule_image', 'task_set', 'update_schedule_reminder', 'wake_after', 'wake_cancel'])
     expect(commands.map(command => command.name)).toEqual(['ddl'])
   })
 

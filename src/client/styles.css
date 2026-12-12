@@ -209,6 +209,40 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-calendar-today.dsa-calendar-chosen { box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary, #4d6bfe); }
 .dsa-calendar-today .dsa-calendar-number { font-weight: 700; color: #fff; background: var(--dsw-alias-state-business-primary, #4d6bfe); }
 .dsa-chip { font-size: 11px; line-height: 1.35; padding: 0 4px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
+.dsa-week { display: flex; flex-direction: column; gap: 4px; }
+.dsa-week-row { display: grid; grid-template-columns: 44px repeat(7, minmax(0, 1fr)); gap: 0 4px; }
+.dsa-week-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0;
+  border: 1px solid var(--dsw-alias-border-l2, #ddd); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.dsa-week-day:disabled { opacity: 0.35; cursor: default; }
+.dsa-week-day .dsa-calendar-number { align-self: center; }
+.dsa-week-weekday { font-size: 12px; color: var(--dsw-alias-label-secondary, #666); }
+.dsa-week-bars { grid-auto-flow: row dense; row-gap: 3px; }
+.dsa-week-bar { font-size: 11px; line-height: 1.6; padding: 0 6px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsa-week-body { position: relative; }
+.dsa-week-axis { position: relative; }
+.dsa-week-axis span { position: absolute; right: 4px; transform: translateY(-50%); font-size: 11px; color: var(--dsw-alias-label-secondary, #666); }
+.dsa-week-axis span:first-child { transform: none; }
+.dsa-week-column {
+  position: relative; border-radius: 4px;
+  background-image: linear-gradient(to bottom, var(--dsw-alias-border-l2, #e5e5e5) 1px, transparent 1px);
+}
+.dsa-week-column-today { background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 8%, transparent); }
+.dsa-week-block {
+  position: absolute; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; padding: 1px 4px; border-radius: 4px;
+  font-size: 11px; line-height: 1.35;
+}
+.dsa-week-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsa-week-title { font-weight: 600; }
+.dsa-week-time { opacity: 0.8; font-weight: 400; }
+.dsa-week-deadline { border-left: 3px solid currentColor; }
+.dsa-kind-event { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 18%, transparent); color: var(--dsw-alias-state-business-primary, #4d6bfe); }
+.dsa-kind-deadline { background: color-mix(in srgb, #e8730c 18%, transparent); color: #d0650a; }
+.dsa-kind-project { background: color-mix(in srgb, #1f9d55 18%, transparent); color: #1b8a4a; }
+.dsa-image-row { display: flex; flex-direction: column; gap: 6px; }
+.dsa-image-button { align-self: flex-start; padding: 0; border: 1px solid var(--dsw-alias-border-l2, #ddd); border-radius: 8px; overflow: hidden; background: #fff; cursor: zoom-in; }
+.dsa-image { display: block; width: 320px; max-width: 100%; height: auto; }
 .dsa-chip-more { font-size: 11px; color: var(--dsw-alias-label-secondary, #666); padding: 0 4px; }
 .dsa-past { opacity: 0.55; }
 .dsa-done { text-decoration: line-through; }

@@ -8,6 +8,8 @@
 export declare const CALENDAR_FILE = "schedule.json";
 /** The Markdown schedule earlier versions wrote, moved into {@link CALENDAR_FILE} once and then renamed. */
 export declare const OLD_CALENDAR_FILE = "ddl.md";
+/** Pictures the assistant makes for the user, such as the week's schedule: kept a few days. */
+export declare const EXPORTS_FOLDER = "exports";
 /** What the assistant knows about its user, the time zone among it. */
 export declare const PROFILE_FILE = "profile.md";
 /** The task board: the work handed to workers, kept by the assistant conversation. */

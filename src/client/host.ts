@@ -91,6 +91,8 @@ export interface WorkspaceFileTextLike {
 export interface WorkspaceFilesLike {
   /** A path relative to the session's workspace; the range counts lines from 1. */
   read(sessionId: string, path: string, range: { readonly offset?: number; readonly limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileTextLike>>
+  /** A whole file's bytes, for the schedule picture. */
+  readBytes?(sessionId: string, path: string, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
 }
 
 /** `ctx.remote.session`, reduced to the model catalog. */

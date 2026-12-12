@@ -1,9 +1,10 @@
-/** Bundled client modules (26):
+/** Bundled client modules (28):
  *   client/assistants.js
  *   client/board.js
  *   client/hidden-sessions.js
  *   client/host.js
  *   client/im.js
+ *   client/image-row.js
  *   client/index.js
  *   client/locales.js
  *   client/menu.js
@@ -25,4 +26,5 @@
  *   shared/silent.js
  *   shared/tasks.js
  *   shared/time.js
+ *   shared/week-layout.js
  */

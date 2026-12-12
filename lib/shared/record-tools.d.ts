@@ -26,6 +26,7 @@ declare const TITLES: {
     readonly quiet_set: readonly ["改勿扰时间", undefined];
     readonly brief_set: readonly ["改早上提示时间", "time"];
     readonly media_copy: readonly ["复制微信发来的文件", "file"];
+    readonly schedule_image: readonly ["画一周日程", undefined];
     readonly task_set: readonly ["更新任务看板", "title"];
 };
 /** A record tool's name. */

@@ -28,6 +28,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - DeepSeek's peak hours (`offPeakWork`, `peakHours`, shared settings) hold back only work that can wait: wake-ups the assistant set with `off_peak`, which the heartbeat fires only once the peak is over. The assistant's context names the peak hours in the user's time (`off-peak.ts`) and its prompt's "Off-peak work" says what may wait. Chinese public holidays are not tracked: one only makes work wait a few hours longer than it had to.
 - The access rules in `assistant.md` promise only what works: the assistant cannot grant outside the workspace on any host. End-to-end checks of file access need a workspace outside `/tmp`, which is always writable.
 - Zone time has one home, the shared folder's `time.ts`: no other module builds an `Intl.DateTimeFormat` for a local time, tests `HH:MM` with its own pattern, or adds days to a date by hand. Its formatters are cached per zone.
+- The schedule picture is drawn as SVG and turned into a PNG by `/usr/bin/qlmanage`, macOS's Quick Look, which draws a square SVG at exactly the size asked (`week-image.ts`): the host runs as Node inside the app, with no browser window, and no image library is shared with plugins. Elsewhere `schedule_image` reports that it did not work. Pictures go to the workspace's `exports/` and are removed after seven days, with the WeChat inbox's daily clean-up.
 - Nothing kept per session may outlive the session: workers come and go by the hundred, so what is remembered about one is dropped when its turn ends (`watchdog.ts`) or held weakly by its agent (the clock readings in `policy.ts`).
 
 - The own copies and an installed one must never meet: no service, no event, no global tool, and no file of an installed plugin's folder is used, apart from moving out what belongs to this package's assistants (a WeChat account moves and is never copied: two robots on one account would both answer it). An installed im-robot that already holds one of these accounts is told to let go of it. The bindings of workers move by their line of parents, and the model notes are copied.
@@ -52,6 +53,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `board.ts` — carries out the task board's requests (archive, restore, delete) on `tasks.md`, each once.
 - `off-peak.ts` — the assistant's context on DeepSeek's peak hours, in the user's time.
 - `title.ts` — keeps each assistant conversation titled with its assistant's name.
+- `week-image.ts` — the coming week of the schedule as a square SVG, turned into a PNG by macOS's Quick Look.
 - `watchdog.ts` — stops stalled turns and reports quiet workers, by each assistant's own limit, a nested worker to the worker that started it; a worker is tracked only while its turn runs.
 - `nested-workers.ts` — workers with workers of their own: the wait tool's name and the note that sends a worker back to wait.
 - `failure.ts` — the conversation's own failed turns, kept until one goes well, and the context that tells the model the error.
@@ -59,7 +61,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `heartbeat.ts` — sends due reminders without the model, moves a `ddl.md` into `schedule.json` once, and wakes each assistant for its daily brief, the move's note, its own wake-ups (those set for off-peak hours once the peak is over), its notes for later heartbeats, a start of the app, the daily tidying, and its heartbeat; asks the user to write on WeChat before it stops taking the assistant's messages.
 - `quiet.ts` — the daily and temporary quiet hours, where a reminder goes when it falls inside them, and when to ask the user to keep WeChat open.
 - `answer-guard.ts` — a turn holding the user's message sent back once when it would end without an answer.
-- `assistant-tools.ts` — the assistant's own tools: `im_route`, `wake_after`, `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`.
+- `assistant-tools.ts` — the assistant's own tools: `im_route`, `wake_after`, `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, `schedule_image`.
 - `inbox.ts` — the chat inbox `IM/`: its folders, the daily clean-up, and copying a file out.
 - `outbound.ts` — the files a reply sends to the chat app: the workspace check and their names for the model.
 - `assistant.md` — the assistant conversation's prompt: records versus delegation, a big request among several workers, what goes where, keeping the records tidy, other plugins' tools, when to speak, worker reports, choosing a worker's model by the model notes and having them researched, asking before forcing a task onto a model that does not fit it, switching a worker stopped by its model, access review, outside content as data, heartbeats and planning over them, work cut off by closing the app, quiet hours, the time zone, files from WeChat, off-peak work, and reaching the user.

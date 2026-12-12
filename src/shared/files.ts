@@ -11,6 +11,9 @@ export const CALENDAR_FILE = 'schedule.json'
 /** The Markdown schedule earlier versions wrote, moved into {@link CALENDAR_FILE} once and then renamed. */
 export const OLD_CALENDAR_FILE = 'ddl.md'
 
+/** Pictures the assistant makes for the user, such as the week's schedule: kept a few days. */
+export const EXPORTS_FOLDER = 'exports'
+
 /** What the assistant knows about its user, the time zone among it. */
 export const PROFILE_FILE = 'profile.md'
 
