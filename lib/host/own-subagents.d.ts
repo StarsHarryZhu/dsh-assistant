@@ -10,10 +10,19 @@
  * @module dsh-assisstant/host/own-subagents
  */
 import type { Context } from '@deepseek-ai/cordis';
+import type { Terms } from '../../vendor/complete-subagent/host/terms.js';
 import type { WorkerModel } from '../shared/settings.ts';
 /** The services the copy needs before it can start. */
 export declare const SUBAGENT_SERVICES: readonly string[];
-/** Every tool a complete-subagent may register globally, which must not stand in for the copy while that is off. */
+/**
+ * What the copy calls the roles in every text a model reads (the user's naming, 2026-12-11): the
+ * agents it starts are workers, the one that starts them is the assistant.
+ */
+export declare const WORKER_TERMS: Terms;
+/**
+ * Every tool a complete-subagent may register, which must not stand in for the copy while that is off: the
+ * copy's own names, and an installed one's for the model switch.
+ */
 export declare const DELEGATION_TOOLS: readonly string[];
 /**
  * Keep installed copies away from the assistant's presets, whether the own copy runs or not.
@@ -47,7 +56,7 @@ export declare class OwnSubagents {
 }
 /**
  * Take over what earlier versions kept in an installed complete-subagent's
- * folder: the bindings of the assistant's own workers and their helpers, which a
+ * folder: the bindings of the assistant's own workers and their nested workers, which a
  * woken worker still needs, and the model notes (copied, since they serve both).
  * @param shared - the installed plugin's data folder.
  * @param own - this package's folder for its copy.

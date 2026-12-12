@@ -12,7 +12,7 @@
  */
 /** A turn that is running, or was when the app closed. */
 export interface WorkEntry {
-    /** The session: the assistant conversation itself, a worker, or a worker's helper. */
+    /** The session: the assistant conversation itself, a worker, or a worker's nested worker. */
     readonly id: string;
     /** Who started it; absent for the conversation itself. */
     readonly parent?: string;
@@ -21,13 +21,13 @@ export interface WorkEntry {
     /** When the turn started, epoch milliseconds. */
     readonly since: number;
 }
-/** A worker whose work was cut off, its own or its helpers'. */
+/** A worker whose work was cut off, its own or its nested workers'. */
 export interface CutWorker {
     readonly id: string;
     readonly label?: string;
-    /** When its cut turn started; absent when only helpers it was waiting for were cut off. */
+    /** When its cut turn started; absent when only nested workers it was waiting for were cut off. */
     readonly since?: number;
-    readonly helpers: readonly WorkEntry[];
+    readonly nested: readonly WorkEntry[];
 }
 /** What an assistant is told at a start. */
 export interface StartReport {
@@ -78,9 +78,9 @@ export declare class WorkLedger {
     /**
      * Read what the last run left for an assistant conversation that existed then.
      * Call it once per conversation at the start, before anything runs.
-     * @param router - the assistant conversation.
+     * @param assistant - the assistant conversation.
      */
-    open(router: string): void;
+    open(assistant: string): void;
     private book;
     private save;
     /**
@@ -94,30 +94,30 @@ export declare class WorkLedger {
     /**
      * A turn started.
      * @param id - the session.
-     * @param router - the assistant conversation it works for (itself for that conversation).
+     * @param assistant - the assistant conversation it works for (itself for that conversation).
      * @param parent - who started the session; undefined for the conversation itself.
      */
-    started(id: string, router: string, parent?: string): void;
+    started(id: string, assistant: string, parent?: string): void;
     /**
      * A turn ended.
      * @param id - the session.
-     * @param router - the assistant conversation it works for.
+     * @param assistant - the assistant conversation it works for.
      * @param end - how it ended.
      */
-    ended(id: string, router: string, end: TurnEnd | undefined): void;
+    ended(id: string, assistant: string, end: TurnEnd | undefined): void;
     private keepStopped;
     /**
      * What an assistant is still to be told about this start.
-     * @param router - the assistant conversation.
+     * @param assistant - the assistant conversation.
      * @returns the report, or undefined when it has been told or is owed none.
      */
-    report(router: string): StartReport | undefined;
+    report(assistant: string): StartReport | undefined;
     /** The assistant has been told: it decides from here on. */
-    told(router: string): void;
+    told(assistant: string): void;
     /** Write down that the app is still running; call it once a minute. */
     alive(): void;
     /** Forget a removed assistant. */
-    forget(router: string): void;
+    forget(assistant: string): void;
     /** The plugin goes away, with the app or for a reload: what runs now stays written down. */
     dispose(): void;
 }

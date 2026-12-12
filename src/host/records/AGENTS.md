@@ -18,12 +18,12 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - A call may give a time in another zone (`time_zone`); the file holds UTC either way, and results show the user's own time. A repeating item follows the user's clock wherever they are.
 - The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it.
 - The persona's fixed core has no way in: its fields are a closed list and its values one line. The host, not the prompt, enforces the setting, the cooldown, and the length limit; a change the user asked for passes the cooldown.
-- What is over is deleted for good, never archived (the user's rule, 2026-12-03). `tidy.ts` deletes only what a date decides and changes no file that holds nothing over; everything that takes judgment is the model's, by the router prompt's "Keeping the records tidy"; the view names first the memos, lists, and projects without open to-dos whose every date has passed (`datesPassed`), a hint that never deletes anything by itself.
-- Passwords, PINs, card numbers, and ID numbers are kept out by the router prompt's rule; no format detects them.
+- What is over is deleted for good, never archived (the user's rule, 2026-12-03). `tidy.ts` deletes only what a date decides and changes no file that holds nothing over; everything that takes judgment is the model's, by the assistant prompt's "Keeping the records tidy"; the view names first the memos, lists, and projects without open to-dos whose every date has passed (`datesPassed`), a hint that never deletes anything by itself.
+- Passwords, PINs, card numbers, and ID numbers are kept out by the assistant prompt's rule; no format detects them.
 
 ## 3. Contents
 
-- `tools.ts` — the eleven tool definitions: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the router.
+- `tools.ts` — the eleven tool definitions: `calendar_add`, `calendar_update`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
 - `store.ts` — one user's files: reads, atomic writes, name-safe paths.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
 - `calendar.ts` — edits of `ddl.md`: add, change, finish, reopen, remove, prune (its line formats belong to `shared/ddl.ts`); dated items stay until they ended before the first of last month.
@@ -43,6 +43,6 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Done (2026-11-17): the `HH:MM` pattern and date arithmetic come from the parent folder's `calendar.ts` instead of local copies, and `tools.ts` exports the call card for the assistant's own tools.
 - Done (2026-12-03, user request): `tidy.ts`; `record_delete` for a whole list, log, or project record (in place of `list_update`'s `delete_list`); `calendar_update` removes done items too; `project_update` takes to-dos and notes out.
 - Done (2026-12-07, user choice for the task board's calendar): a dated schedule item is pruned only once it ended before the first of last month, not as soon as its time passes; `recall` marks a past one `(past)`.
-- Done (2026-12-07, user request): `task_set`, the router's tool over `tasks.md`, the task board; a finished task stays until the user archives or deletes it on the board (the user's choice).
+- Done (2026-12-07, user request): `task_set`, the assistant's tool over `tasks.md`, the task board; a finished task stays until the user archives or deletes it on the board (the user's choice).
 - Open: try the tools with the real model and measure what their schemas add to each request.
 - Goal later: a page or tab that shows these records to the user.

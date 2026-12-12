@@ -45,7 +45,7 @@ const STYLESHEETS = { 'client/styles.css': join(ROOT, 'src', 'client', 'styles.c
 const VENDOR = { 'client/vendor/qrcode-generator.js': join(ROOT, 'src', 'client', 'vendor', 'qrcode-generator.js') }
 
 /** Host files tsc does not emit: the prompts the policy reads next to its module. */
-const HOST_ASSETS = ['host/router.md', 'host/worker.md']
+const HOST_ASSETS = ['host/assistant.md', 'host/worker.md']
 
 if (!existsSync(TSC)) fail(`TypeScript is not linked; run "node scripts/link-dev.mjs" first (looked for ${TSC})`)
 tsc(['--noEmit', '-p', join(ROOT, 'tsconfig.json')], 'host typecheck')

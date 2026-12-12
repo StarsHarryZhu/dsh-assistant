@@ -11,6 +11,7 @@
  * at every step, and the fence applies it to the next capability call.
  * @module complete-subagent/host/tools
  */
+import type { Words } from './terms.ts';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { Fence } from './policy.ts';
 import type { RequestBroker, WriteRequest } from './requests.ts';
@@ -29,6 +30,8 @@ export interface ToolDeps {
     readonly resolvePolicy: (session: SessionLike) => SandboxPolicy;
     /** How long a parent has to answer. */
     readonly timeoutMs: () => number;
+    /** The copy's rewording of the message to the parent; omitted, the standalone wording. */
+    readonly words?: Words;
 }
 /** The message the parent receives. */
 export declare function requestMessage(request: WriteRequest, timeoutMs: number): string;

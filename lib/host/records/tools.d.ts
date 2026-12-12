@@ -23,7 +23,7 @@ export interface RecordToolDeps {
     settings(): SharedSettings;
 }
 /** Tools only the assistant conversation has: deleting a whole record, what it knows about them, how it talks, and the task board. */
-export declare const ROUTER_ONLY_TOOLS: readonly string[];
+export declare const ASSISTANT_ONLY_TOOLS: readonly string[];
 /** @returns a pending-call card with a plain title; the user reads it in the conversation. */
 export declare function card(title: string, kind?: 'read' | 'other'): {
     card: "generic";
@@ -41,8 +41,8 @@ export declare function card(title: string, kind?: 'read' | 'other'): {
 export declare function reminderSentence(entry: DdlEntry, target: Pick<RecordTarget, 'zone' | 'assistant'>, now: number): string;
 /**
  * Build the tools a role has.
- * @param role - `router` has them all; `worker` has all but {@link ROUTER_ONLY_TOOLS}.
+ * @param role - `assistant` has them all; `worker` has all but {@link ASSISTANT_ONLY_TOOLS}.
  * @param deps - the target, settings, and reminder service.
  * @returns tool definitions to register in the preset's scope.
  */
-export declare function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): unknown[];
+export declare function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps): unknown[];

@@ -45,6 +45,7 @@ import { Fence, patchResolve } from "./host/policy.js";
 import { childContext, pendingContext } from "./host/prompt.js";
 import { RequestBroker } from "./host/requests.js";
 import { claimPresets, isClaimed, presetScope, sessionPreset } from "./host/scope.js";
+import { localize, toolName, wordsFor } from "./host/terms.js";
 import { BindingStore, defaultStoreDirectory } from "./host/store.js";
 import { createAnswerTool, createGrantTool, createRequestTool, createRevokeTool } from "./host/tools.js";
 import { ANSWER_TOOL, DELEGATE_TOOLS, GRANT_TOOL, NOTES_TOOL, REQUEST_TOOL, REVOKE_TOOL, SWITCH_TOOL } from "./host/types.js";
@@ -120,6 +121,8 @@ export function embed(ctx, options) {
 function start(ctx, config, own) {
     const host = ctx;
     const timeoutMs = () => readTimeout(live(config?.requestTimeoutSeconds)) * 1000;
+    const terms = own?.terms;
+    const words = wordsFor(terms);
     const childPreset = readChildPreset(config?.childPreset);
     const maxDepth = readMaxDepth(config?.maxDepth);
     let bundleModels;
@@ -231,8 +234,10 @@ function start(ctx, config, own) {
         [NOTES_TOOL]: (agent) => models().length > 0 && canDelegate(agent),
         [SWITCH_TOOL]: (agent) => models().length > 0 && canDelegate(agent),
     };
-    const withheld = (tool, agent) => own?.withhold !== undefined
-        && own.withhold[sessionPreset(agent.session, presetSources) ?? '']?.includes(tool) === true;
+    const withheld = (tool, agent) => {
+        const names = own?.withhold?.[sessionPreset(agent.session, presetSources) ?? ''];
+        return names !== undefined && (names.includes(tool) || names.includes(toolName(tool, terms)));
+    };
     const visible = (tool, agent) => guarded(`the visibility check of ${tool}`, false, () => conditions[tool](agent) && !withheld(tool, agent));
     // The schemas list the configured models, so settings changes rebuild the tools; notes are read live.
     const deps = {
@@ -248,6 +253,7 @@ function start(ctx, config, own) {
         ownModel: readOwnModel(config?.ownModel),
         notes,
         maxDepth,
+        words,
     };
     const sites = new Set();
     let disposed = false;
@@ -261,9 +267,10 @@ function start(ctx, config, own) {
                 llm: deps.llm,
                 agents: () => host.get('agents'),
                 pendingRoutes,
+                words,
             })],
     ];
-    const register = (site, tool, definition) => site.host.tools.register(definition, { when: ({ agent }) => visible(tool, agent) });
+    const register = (site, tool, definition) => site.host.tools.register(localize(definition, terms), { when: ({ agent }) => visible(tool, agent) });
     /** Bring the delegation tools of every site up to the current model list. */
     const refresh = () => {
         const list = models();
@@ -313,7 +320,7 @@ function start(ctx, config, own) {
             text: context => guarded('the child context', '', () => {
                 const agent = agentOf(context);
                 const binding = agent === undefined || !serves(agent.session) ? undefined : fence.bindingOf(agent.session);
-                return binding === undefined ? '' : childContext(binding);
+                return binding === undefined ? '' : words(childContext(binding), binding.inherited === true);
             }),
         }), site.systemPrompt.context({
             name: `${name}:requests`,
@@ -322,7 +329,7 @@ function start(ctx, config, own) {
             required: true,
             text: context => guarded('the requests context', '', () => {
                 const agent = agentOf(context);
-                return agent === undefined || !serves(agent.session) ? '' : pendingContext(broker.pendingFor(agent.id));
+                return agent === undefined || !serves(agent.session) ? '' : words(pendingContext(broker.pendingFor(agent.id)));
             }),
         }), site.systemPrompt.context({
             name: `${name}:outages`,
@@ -331,7 +338,7 @@ function start(ctx, config, own) {
             required: true,
             text: context => guarded('the outages context', '', () => {
                 const agent = agentOf(context);
-                return agent === undefined || !serves(agent.session) ? '' : outageContext(outages.pendingFor(agent.id), models(), child => outages.refused(child));
+                return agent === undefined || !serves(agent.session) ? '' : words(outageContext(outages.pendingFor(agent.id), models(), child => outages.refused(child)));
             }),
         })];
     return {

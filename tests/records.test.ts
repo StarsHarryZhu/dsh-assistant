@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RecordStore } from '../src/host/records/store.ts'
 import { datesPassed, pruneRecords, tidyView } from '../src/host/records/tidy.ts'
-import { ROUTER_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
+import { ASSISTANT_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import type { SharedSettings } from '../src/host/service.ts'
 
@@ -17,9 +17,9 @@ const ZONE = 'America/New_York'
 
 type Tool = { name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }>; presentCall?(args: unknown): { title: string } | undefined }
 
-function setup(options: { role?: 'router' | 'worker'; settings?: Partial<SharedSettings>; quiet?: { quietStart: string; quietEnd: string } } = {}) {
+function setup(options: { role?: 'assistant' | 'worker'; settings?: Partial<SharedSettings>; quiet?: { quietStart: string; quietEnd: string } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsa-records-'))
-  const tools = recordTools(options.role ?? 'router', {
+  const tools = recordTools(options.role ?? 'assistant', {
     target: () => ({ store: new RecordStore(root), zone: ZONE, assistant: { reminderLeadMinutes: 30, quietStart: '', quietEnd: '', ...options.quiet } }),
     settings: () => ({ ...DEFAULTS, ...options.settings }) as SharedSettings,
   }) as Tool[]
@@ -568,10 +568,10 @@ describe('recall', () => {
 
 describe('the two roles', () => {
   it('gives workers everything but deleting whole records, the profile, the persona, and the task board', () => {
-    const router = setup().tools.map(tool => tool.name)
+    const assistant = setup().tools.map(tool => tool.name)
     const worker = setup({ role: 'worker' }).tools.map(tool => tool.name)
-    expect(router).toHaveLength(11)
-    expect(router.filter(name => !worker.includes(name))).toEqual([...ROUTER_ONLY_TOOLS])
+    expect(assistant).toHaveLength(11)
+    expect(assistant.filter(name => !worker.includes(name))).toEqual([...ASSISTANT_ONLY_TOOLS])
   })
 
   it('shows a plain title on every call card', () => {

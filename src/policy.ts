@@ -1,9 +1,9 @@
 /**
  * dsh-assisstant policy, mounted once in each hidden preset.
  *
- * `role: router` (the `dsh-assisstant` preset, each user's own
+ * `role: assistant` (the `dsh-assisstant` preset, each user's own
  * conversation):
- * - router.md as the whole system prompt;
+ * - assistant.md as the whole system prompt;
  * - contexts: the calendar, the workspace (who it is, profile, persona,
  *   projects), this week's schedule parsed from `ddl.md`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
@@ -22,7 +22,7 @@
  * `role: worker` (the `dsh-assisstant-worker` preset every `delegate` child
  * runs on): worker.md, the clock, the calendar and workspace contexts, the record
  * tools but the profile's and persona's, the same delegation tools, and every
- * global tool, unfiltered; a worker that starts helpers of its own, which run on this preset one level
+ * global tool, unfiltered; a worker that starts nested workers of its own, which run on this preset one level
  * further down, is kept waiting for them.
  * @module dsh-assisstant/policy
  */
@@ -60,27 +60,28 @@ import type {
 } from './host/types.ts'
 import { workspaceText } from './host/workspace.ts'
 import { offPeakText } from './host/off-peak.ts'
-import { MAX_KEEPER_NUDGES, WAIT_TOOL, keeperNote } from './host/helpers.ts'
+import { MAX_KEEPER_NUDGES, WAIT_TOOL, keeperNote } from './host/nested-workers.ts'
 
 export const name = 'dsh-assisstant-policy'
 export const inject = ['systemPrompt', 'tools', 'agents', 'dshAssisstant']
 
 /** Which preset this instance serves. */
-export type Role = 'router' | 'worker'
+export type Role = 'assistant' | 'worker'
 
 export interface Config {
-  role: Role
+  /** `router` is the assistant's earlier name, which a profile's root file may still hold. */
+  role: Role | 'router'
 }
 
 export const Config: z<Config> = z.object({
-  role: z.union(['router', 'worker']).default('router').description('Which hidden preset this policy row serves'),
+  role: z.union(['assistant', 'worker', 'router']).default('assistant').description('Which hidden preset this policy row serves'),
 }) as unknown as z<Config>
 
 /**
  * The global tools each role never gets; a name ending in `*` covers every tool
  * with that prefix. Every other global tool, from any plugin, gets through, so a
  * newly installed plugin's tools work in the assistant at once (a block list,
- * the user's choice, 2026-11-30). The router talks, records, and delegates, so
+ * the user's choice, 2026-11-30). The assistant talks, records, and delegates, so
  * it has no shell, no general file writes (office documents included), no web,
  * no other agent, and no widgets ("no IUI", 2026-11-01); some of these names
  * are preset tools on hosts that bundle the web app, listed in case a profile
@@ -88,14 +89,14 @@ export const Config: z<Config> = z.object({
  * 2026-12-01: workers filter no tool and no skill).
  */
 export const DENIED_TOOLS: Record<Role, readonly string[]> = {
-  router: [
+  assistant: [
     // Changing the folder would carry the conversation out of its workspace limit.
     'working_directory',
     // The heartbeat owns every timed thing; the host's automation tasks stay out.
     'schedule_*',
-    // The router asks in plain words only.
+    // The assistant asks in plain words only.
     'ask_user_question',
-    // Work is delegated through the assistant's own complete-subagent only, where the router reviews writes.
+    // Work is delegated through the assistant's own complete-subagent only, where the assistant reviews writes.
     'subagent', 'subagent_fork', 'list_subagent_models',
     // The host's shared task board would carry assistant work into other sessions.
     'team_task_*',
@@ -103,7 +104,7 @@ export const DENIED_TOOLS: Record<Role, readonly string[]> = {
     'write', 'edit', 'apply_patch', 'str_replace_editor', 'office_*', 'univer_*',
     'web_fetch', 'web_search',
     'agy_*',
-    // An installed complete-subagent's; the assistant's own copy keeps its own from the router (`own-subagents.ts`).
+    // An installed complete-subagent's; the assistant's own copy keeps its own from the assistant (`own-subagents.ts`).
     'delegate_fork',
     'ui_render',
   ],
@@ -112,7 +113,7 @@ export const DENIED_TOOLS: Record<Role, readonly string[]> = {
 
 /** The prompt section name of each role, which the assemble hook keys on. */
 export const SECTION: Record<Role, string> = {
-  router: 'dsh-assisstant:router',
+  assistant: 'dsh-assisstant:assistant',
   worker: 'dsh-assisstant:worker',
 }
 
@@ -150,7 +151,7 @@ export function settleSections<T extends PresentationLike>(assembly: T, role: Ro
   return { ...assembly, sections: assembly.sections.filter(section => section.name === SECTION[role]) }
 }
 
-/** @returns the router's text for the low-balance reminder, or an empty string. */
+/** @returns the assistant's text for the low-balance reminder, or an empty string. */
 export function balanceText(service: AssistantService): string {
   const { balanceThreshold, balanceReminder } = service.settings()
   const reminder = reminderFor(service.balance(), balanceThreshold, balanceReminder)
@@ -158,7 +159,7 @@ export function balanceText(service: AssistantService): string {
   return `# Balance\n\nThe account balance is low. In your next reply to a message from the user, add this sentence once, word for word, as the last line: ${reminder}\nDo not mention the balance otherwise, and never for it alone.`
 }
 
-/** @returns what the router must know when an assistant's permission is not the default the prompt assumes. */
+/** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */
 export function permissionText(mode: SandboxMode): string {
   if (mode === 'read-only') {
     return '# Permission\n\nThis assistant is read-only: workers cannot change any file and you cannot grant anything, so deny write-access requests. Your own records still work. When a request needs files changed, say in one plain sentence that the current permission does not allow it and that it can be changed in the IM tab.'
@@ -182,7 +183,7 @@ export function channelText(service: AssistantService, sessionId: string): strin
     : ['# Chat app: WeChat', '', `WeChat is connected, but the user's latest message came from the app, so answer it as usual, without WeChat markers, unless it should reach them on WeChat. ${routing}`, '', format].join('\n')
 }
 
-/** What the router must know while the own complete-subagent's row is off. */
+/** What the assistant must know while the own complete-subagent's row is off. */
 export const NO_DELEGATION = '# Background work is off\n\nThe user has switched off 完全子代理 (Complete Subagent), the part of this app that does background work, so there is no `delegate` and no worker can start. Keep talking and recording as usual. When a request needs a worker, say in one plain sentence that background work is switched off and that they can switch it on in the left sidebar under 插件, on the page of 助理; never pretend it is under way.'
 
 /** The longest part of a note for a later heartbeat that the context shows; all of it comes with the heartbeat. */
@@ -220,14 +221,14 @@ export function heartbeatContext(service: AssistantService, person: Person, zone
  */
 export function apply(ctx: Context, config: Config): void {
   const host = ctx as unknown as HostContext
-  const role: Role = config?.role === 'worker' ? 'worker' : 'router'
+  const role: Role = config?.role === 'worker' ? 'worker' : 'assistant'
   const service = host.dshAssisstant
   const prompt = readFileSync(new URL(`./host/${role}.md`, import.meta.url), 'utf8')
 
-  // A worker reads its assistant conversation's zone; a helper reaches it through the worker that started it.
-  const routerSessionOf = (agent: AgentLike | undefined): SessionLike | undefined => {
+  // A worker reads its assistant conversation's zone; a nested worker reaches it through the worker that started it.
+  const assistantSessionOf = (agent: AgentLike | undefined): SessionLike | undefined => {
     if (agent === undefined) return undefined
-    if (role === 'router') return agent.session
+    if (role === 'assistant') return agent.session
     let parent = agent.session.header.parentSession
     for (let hop = 0; hop < 4 && parent !== undefined; hop++) {
       const session = host.agents.get(parent)?.session
@@ -237,9 +238,9 @@ export function apply(ctx: Context, config: Config): void {
     }
     return undefined
   }
-  const zoneOf = (agent: AgentLike | undefined): string => service.zoneFor(routerSessionOf(agent))
+  const zoneOf = (agent: AgentLike | undefined): string => service.zoneFor(assistantSessionOf(agent))
   const personOf = (agent: AgentLike | undefined) => {
-    const session = routerSessionOf(agent)
+    const session = assistantSessionOf(agent)
     return session === undefined ? undefined : service.personForSession(session.id)
   }
 
@@ -315,7 +316,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }) as never, { prepend: true })
 
-  // The fence and the permission pin come first: neither depends on the router's extras.
+  // The fence and the permission pin come first: neither depends on the assistant's extras.
   // While the own complete-subagent is off, an installed one's tools do not take its place.
   const fence = createToolFence(host.tools, () => (service.delegating() ? DENIED_TOOLS[role] : [...DENIED_TOOLS[role], ...DELEGATION_TOOLS]))
   const warn = (message: string): void => { ctx.logger.warn(message) }
@@ -324,7 +325,7 @@ export function apply(ctx: Context, config: Config): void {
 
   // ---- the fixed permissions on the assistant conversation ----
   // Agent and session events reach a preset's plugins only for that preset's agents.
-  const governed = (session: SessionLike): boolean => role === 'router' && session.header.parentSession === undefined
+  const governed = (session: SessionLike): boolean => role === 'assistant' && session.header.parentSession === undefined
   const modeOf = (session: SessionLike): SandboxMode => assistantSettings(service.personForSession(session.id)).sandboxMode
   const pinPermissions = (session: SessionLike): void => {
     session.append('sandbox/mode', { mode: modeOf(session) })
@@ -344,49 +345,49 @@ export function apply(ctx: Context, config: Config): void {
     }
   }) as never)
 
-  // ---- workers that start helpers of their own wait for them ----
-  function workerHelpers(): void {
-    // Which helpers of each worker are working, so a worker that may wait inside its turn does not finish without them.
+  // ---- workers that start nested workers of their own wait for them ----
+  function nestedWorkers(): void {
+    // Which nested workers of each worker are working, so a worker that may wait inside its turn does not finish without them.
     const working = new Map<string, Set<string>>()
     const nudges = new Map<string, number>()
     const track = (session: SessionLike, busy: boolean): void => {
       const parent = session.header.parentSession
       if (parent === undefined) return
-      const helpers = working.get(parent) ?? new Set<string>()
-      if (busy) helpers.add(session.id)
+      const nested = working.get(parent) ?? new Set<string>()
+      if (busy) nested.add(session.id)
       else {
-        helpers.delete(session.id)
+        nested.delete(session.id)
         nudges.delete(parent)
       }
-      if (helpers.size === 0) working.delete(parent)
-      else working.set(parent, helpers)
+      if (nested.size === 0) working.delete(parent)
+      else working.set(parent, nested)
     }
-    // From 0.2.2-rc.2 a subagent settles as soon as its turn ends, so a worker that ends its turn with helpers working
-    // would hand on an unfinished report and lose its helpers' reports. The host awaits this hook before a turn closes,
+    // From 0.2.2-rc.2 a subagent settles as soon as its turn ends, so a worker that ends its turn with nested workers working
+    // would hand on an unfinished report and lose its nested workers' reports. The host awaits this hook before a turn closes,
     // and a steer here runs one more step in the same turn: the worker goes back to waiting. Hosts without the wait
     // tool keep a subagent with live children from settling, and there a worker ends its turn on purpose.
     const keep = (agent: AgentLike): void => {
       if (agent.steer === undefined) return
-      const helpers = working.get(agent.session.id)
-      if (helpers === undefined || helpers.size === 0) return
+      const nested = working.get(agent.session.id)
+      if (nested === undefined || nested.size === 0) return
       if (host.tools.get?.(WAIT_TOOL, agent) === undefined) return
       const count = nudges.get(agent.session.id) ?? 0
       if (count >= MAX_KEEPER_NUDGES) return
       nudges.set(agent.session.id, count + 1)
-      agent.steer(hostNote(keeperNote([...helpers])))
+      agent.steer(hostNote(keeperNote([...nested])))
     }
 
-    host.on('agent/created', guarded(warn, 'worker helpers', ({ agent }: { agent: AgentLike }) => { track(agent.session, true) }) as never)
-    host.on('agent/disposed', guarded(warn, 'worker helpers', ({ agent }: { agent: AgentLike }) => {
+    host.on('agent/created', guarded(warn, 'nested workers', ({ agent }: { agent: AgentLike }) => { track(agent.session, true) }) as never)
+    host.on('agent/disposed', guarded(warn, 'nested workers', ({ agent }: { agent: AgentLike }) => {
       track(agent.session, false)
       working.delete(agent.session.id)
       nudges.delete(agent.session.id)
     }) as never)
-    host.on('session/event', guarded(warn, 'worker helpers', (session: SessionLike, event: { type: string }) => {
+    host.on('session/event', guarded(warn, 'nested workers', (session: SessionLike, event: { type: string }) => {
       if (event.type === 'turn/start') track(session, true)
       if (event.type === 'turn/end') track(session, false)
     }) as never)
-    host.on('agent/turn-stopping', guarded(warn, 'worker helpers', ({ agent }: { agent: AgentLike }) => { keep(agent) }) as never)
+    host.on('agent/turn-stopping', guarded(warn, 'nested workers', ({ agent }: { agent: AgentLike }) => { keep(agent) }) as never)
   }
 
   // ---- delegation: the assistant's own complete-subagent, in front of an installed one ----
@@ -395,7 +396,7 @@ export function apply(ctx: Context, config: Config): void {
   // ---- the record tools: in this preset's scope, so no other session sees them ----
   for (const tool of recordTools(role, {
     target: (agent) => {
-      const session = routerSessionOf(agent)
+      const session = assistantSessionOf(agent)
       const person = session === undefined ? undefined : service.personForSession(session.id)
       const root = person?.cwd ?? session?.header.cwd
       return session === undefined || root === undefined
@@ -406,7 +407,7 @@ export function apply(ctx: Context, config: Config): void {
   })) ctx.effect(() => host.tools.register(tool))
 
   if (role === 'worker') {
-    workerHelpers()
+    nestedWorkers()
     return
   }
 

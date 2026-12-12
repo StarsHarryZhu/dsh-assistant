@@ -1,6 +1,6 @@
 /**
  * The fast path over `ddl.md`: parse the schedule file and render it in the
- * user's time zone without calling a model. The router reads the
+ * user's time zone without calling a model. The assistant reads the
  * result as inline context, `/ddl` shows it directly, the daily brief decides
  * from it whether there is anything to say today, and the calendar tools
  * (records/calendar.ts) edit the file with these same shapes.

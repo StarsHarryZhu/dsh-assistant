@@ -7,7 +7,7 @@
  * whether either is on or off.
  *
  * It answers WeChat on its own only for turns a WeChat message started; everything
- * else reaches WeChat through the router's `im_route`, so nothing goes twice, and
+ * else reaches WeChat through the assistant's `im_route`, so nothing goes twice, and
  * a reply that is only the silent marker never goes at all.
  * @module dsh-assisstant/host/own-wechat
  */

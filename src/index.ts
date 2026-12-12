@@ -94,7 +94,7 @@ export const Config: z<Config> = z.object({
   compactRatio: z.number().min(COMPACT_RATIO_RANGE.min).max(COMPACT_RATIO_RANGE.max).default(DEFAULTS.compactRatio)
     .description('Compact a conversation once its context reaches this share of the window').volatile(),
   workerModels: z.array(z.object({ provider: z.string().required(), model: z.string().required() })).default([...DEFAULT_WORKER_MODELS])
-    .description('The models background workers may run; the assistant conversation picks one per task').volatile(),
+    .description('The models background workers may run; the assistant picks one per task').volatile(),
   balanceThreshold: z.number().min(0).default(DEFAULTS.balanceThreshold)
     .description('Remind about recharging below this many yuan').volatile(),
   balanceCheckMinutes: z.natural().min(1).default(DEFAULTS.balanceCheckMinutes)
@@ -455,7 +455,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   const watchdog = new Watchdog({
     now: Date.now,
-    stallMs: router => assistantSettings(service.personForSession(router)).watchdogStallMinutes * 60_000,
+    stallMs: assistant => assistantSettings(service.personForSession(assistant)).watchdogStallMinutes * 60_000,
     cancel: (sessionId) => {
       try {
         host.get('sessionController')?.cancel({ sessionId })
@@ -470,7 +470,7 @@ export function apply(ctx: Context, config: Config): void {
       else noteAgent(agent, text)
     },
   })
-  /** @returns whether any live agent was started by this session (a worker, or a worker's helper). */
+  /** @returns whether any live agent was started by this session (a worker, or a worker's nested worker). */
   const hasWorkers = (sessionId: string): boolean => {
     for (const agent of host.get('agents').list()) {
       if (agent.session.header.parentSession === sessionId) return true
@@ -482,17 +482,17 @@ export function apply(ctx: Context, config: Config): void {
   const ledger = new WorkLedger({ now: Date.now, running: runningNow, warn, directory: join(dataDirectory(), 'work'), launch: launchId() })
   for (const person of people) if (person.sessionId !== undefined) ledger.open(person.sessionId)
   ctx.effect(() => () => ledger.dispose())
-  /** Follow the turns of an assistant conversation, its workers, and their helpers. */
-  const follow = (session: SessionLike, router: string, event: { type: string; data?: unknown }): void => {
-    if (service.personForSession(router) === undefined) return
-    if (event.type === 'turn/start') ledger.started(session.id, router, session.header.parentSession)
-    else if (event.type === 'turn/end') ledger.ended(session.id, router, event.data as TurnEnd | undefined)
+  /** Follow the turns of an assistant conversation, its workers, and their nested workers. */
+  const follow = (session: SessionLike, assistant: string, event: { type: string; data?: unknown }): void => {
+    if (service.personForSession(assistant) === undefined) return
+    if (event.type === 'turn/start') ledger.started(session.id, assistant, session.header.parentSession)
+    else if (event.type === 'turn/end') ledger.ended(session.id, assistant, event.data as TurnEnd | undefined)
     else if (event.type === 'subagent/catalog') {
       const { childId, label } = (event.data ?? {}) as { childId?: unknown; label?: unknown }
       if (typeof childId === 'string' && typeof label === 'string') ledger.nameTask(childId, label)
     }
   }
-  /** Each worker's parent session, as its events name it: a helper's is the worker that started it. */
+  /** Each worker's parent session, as its events name it: a nested worker's is the worker that started it. */
   const parents = new Map<string, string>()
   /** @returns the assistant conversation a worker works for, through any worker between them. */
   const rootOf = (sessionId: string): string => {
@@ -508,18 +508,18 @@ export function apply(ctx: Context, config: Config): void {
   host.on('session/event', guarded(warn, 'session event', (session: SessionLike, event: { type: string; data?: unknown }) => {
     const preset = presetOfSession(session)
     if (preset === PRESET_ID) {
-      watchdog.observe(session.id, 'router', session.id, event.type)
+      watchdog.observe(session.id, 'assistant', session.id, event.type)
       follow(session, session.id, event)
     } else if (preset === WORKER_PRESET_ID) {
       const parent = session.header.parentSession
       if (parent === undefined) watchdog.observe(session.id, 'worker', session.id, event.type)
       else {
         parents.set(session.id, parent)
-        const router = rootOf(parent)
-        watchdog.observe(session.id, 'worker', router, event.type, parent === router ? undefined : parent)
-        follow(session, router, event)
+        const assistant = rootOf(parent)
+        watchdog.observe(session.id, 'worker', assistant, event.type, parent === assistant ? undefined : parent)
+        follow(session, assistant, event)
       }
-      // Only a running worker needs its parent; one keeps it while its helpers may still be running.
+      // Only a running worker needs its parent; one keeps it while its nested workers may still be running.
       if (event.type === 'turn/end' && !hasWorkers(session.id)) parents.delete(session.id)
     }
     if (preset === PRESET_ID && event.type === 'session/title' && session.header.parentSession === undefined) {

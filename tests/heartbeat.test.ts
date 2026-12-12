@@ -562,7 +562,7 @@ describe('notes for later heartbeats', () => {
 })
 
 describe('a start of the app', () => {
-  const CUT: StartReport = { lastAlive: at('2026-11-05T11:00'), own: true, workers: [{ id: 'w1', label: '查高铁票', since: at('2026-11-05T10:50'), helpers: [{ id: 'h1', parent: 'w1', label: 'prices', since: at('2026-11-05T10:55') }] }] }
+  const CUT: StartReport = { lastAlive: at('2026-11-05T11:00'), own: true, workers: [{ id: 'w1', label: '查高铁票', since: at('2026-11-05T10:50'), nested: [{ id: 'h1', parent: 'w1', label: 'prices', since: at('2026-11-05T10:55') }] }] }
 
   it('wakes the assistant once, naming what was cut off and how to go on, without counting as a heartbeat', () => {
     const { world, beat, person, until } = setup({ quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 })
@@ -574,7 +574,7 @@ describe('a start of the app', () => {
     expect(note).toMatch(/^\[assistant-system\] Wake-up\. /u)
     expect(note).toContain('This app has just started; it last ran until 11/05 周四 11:00.')
     expect(note).toContain('Your own last turn was cut off')
-    expect(note).toContain('- w1 "查高铁票", at work since 11/05 周四 10:50; its helpers h1 "prices" were cut off too')
+    expect(note).toContain('- w1 "查高铁票", at work since 11/05 周四 10:50; the workers it started, h1 "prices", were cut off too')
     expect(note).toContain('`send_message`')
     expect(note).toContain('reply with exactly [silent]')
     expect(note).not.toContain('Nothing is due')

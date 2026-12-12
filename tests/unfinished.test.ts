@@ -14,9 +14,9 @@ function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'dsa-work-'))
   const running = new Set<string>()
   const warnings: string[] = []
-  const run = (launch: string, routers: readonly string[] = ['r1']) => {
+  const run = (launch: string, assistants: readonly string[] = ['r1']) => {
     const ledger = new WorkLedger({ now: () => Date.now(), running: id => running.has(id), warn: (message) => { warnings.push(message) }, directory, launch })
-    for (const router of routers) ledger.open(router)
+    for (const assistant of assistants) ledger.open(assistant)
     return ledger
   }
   return { directory, running, warnings, run }
@@ -43,14 +43,14 @@ describe('what was running when the app closed', () => {
     expect(second.report('r1')).toEqual({
       lastAlive: START + 60_000,
       own: false,
-      workers: [{ id: 'w1', label: '查高铁票', since: START, helpers: [{ id: 'h1', parent: 'w1', since: START }] }],
+      workers: [{ id: 'w1', label: '查高铁票', since: START, nested: [{ id: 'h1', parent: 'w1', since: START }] }],
     })
     second.told('r1')
     expect(second.report('r1')).toBeUndefined()
     expect(run('three').report('r1')).toMatchObject({ own: false, workers: [] })
   })
 
-  it('includes the conversation\'s own turn, and a worker that was only waiting for its helpers', () => {
+  it('includes the conversation\'s own turn, and a worker that was only waiting for its nested workers', () => {
     const { run } = setup()
     const first = run('one')
     first.started('r1', 'r1')
@@ -60,7 +60,7 @@ describe('what was running when the app closed', () => {
     first.ended('w1', 'r1', COMPLETED)
     const report = run('two').report('r1')
     expect(report?.own).toBe(true)
-    expect(report?.workers).toEqual([{ id: 'w1', helpers: [{ id: 'h1', parent: 'w1', since: START }] }])
+    expect(report?.workers).toEqual([{ id: 'w1', nested: [{ id: 'h1', parent: 'w1', since: START }] }])
   })
 
   it('counts the turns closing the app stops, and not those someone stopped', () => {
@@ -93,7 +93,7 @@ describe('what was running when the app closed', () => {
     first.nameTask('w1', '查高铁票')
     first.started('w1', 'r1', 'r1')
     run('two').dispose()
-    expect(run('three').report('r1')?.workers).toEqual([{ id: 'w1', label: '查高铁票', since: START, helpers: [] }])
+    expect(run('three').report('r1')?.workers).toEqual([{ id: 'w1', label: '查高铁票', since: START, nested: [] }])
   })
 
   it('survives a file nobody can read, and goes with a removed assistant', () => {
@@ -156,9 +156,9 @@ describe('the files', () => {
 })
 
 describe('the note after a start', () => {
-  it('is in English, names a worker waiting for its helpers as such, and ends on the silent reply', () => {
-    const text = startLines({ own: false, workers: [{ id: 'w1', helpers: [{ id: 'h1', since: START }] }] }, 'Asia/Shanghai', '[silent]').join('\n')
-    expect(text).toContain('w1, was waiting for its helpers; its helpers h1 were cut off too, and it must wake them itself')
+  it('is in English, names a worker waiting for the workers it started as such, and ends on the silent reply', () => {
+    const text = startLines({ own: false, workers: [{ id: 'w1', nested: [{ id: 'h1', since: START }] }] }, 'Asia/Shanghai', '[silent]').join('\n')
+    expect(text).toContain('w1, was waiting for the workers it started; the workers it started, h1, were cut off too, and it must wake them itself')
     expect(text).toContain('only when the message cannot reach it, `delegate` the task again')
     expect(text).not.toMatch(/\p{Script=Han}/u)
     expect(text.trim().endsWith('reply with exactly [silent].')).toBe(true)

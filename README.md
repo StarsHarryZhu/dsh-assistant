@@ -2,9 +2,9 @@
 
 English | [中文](README-zh.md)
 
-A general-purpose chat agent for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), built on a **parent agent + worker sub-agent** architecture.
+A general-purpose chat agent for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), built on an **assistant + workers** architecture.
 
-The parent is the conversation: it plans, delegates, and approves. Workers do the work in the background. The design explores a more autonomous agent pattern, where the parent manages worker context, model and reasoning effort, workspace, and permission approval instead of the user operating every tool. Single-window self-management of the parent — its own context, model, and long-running work in one conversation — will be added progressively in later versions.
+The assistant is the conversation: it plans, delegates, and approves. Workers do the work in the background. The design explores a more autonomous agent pattern, where the assistant manages worker context, model and reasoning effort, workspace, and permission approval instead of the user operating every tool. Single-window self-management of the parent — its own context, model, and long-running work in one conversation — will be added progressively in later versions.
 
 ## Requirements
 
@@ -24,19 +24,19 @@ Nothing else is needed: the two sub-plugins it uses are part of it.
 
 Two hidden agent presets, one visible conversation:
 
-- **Parent (router)** — the chat. It talks to you, records simple facts with narrow tools over fixed files, and hands everything else to a worker with `delegate`. It has no general file writes, shell, web, or official subagent tool, so it never blocks on work and can take your next message at any time.
-- **Workers** — background sub-agents on their own preset, with the working toolset. Each gets a `cwd` and may modify only that sub-workspace (plus temporary directories); anything else needs `request_write_access`, which the parent answers.
-- **Parent as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, splits a big one among workers that run side by side, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the parent's own context is compacted automatically at a configurable ratio (50% by default).
-- **Permissions** — workspace write by default, with automatic refusal outside. The parent auto-approves in-workspace work that matches the task; a destructive or ambiguous change gets one plain-language question, never a modal. Each assistant can be set to read-only, workspace write, or full access.
-- **Isolation** — the parent's record tools exist only inside the two hidden presets, and this package's tools never appear in normal sessions. Other plugins' tools do reach the assistant, so a new plugin works there at once (billion-context's context compression, for one), except those the parent's block list holds back: it gets no shell, file writes, web, other agents, widgets, host automation tasks, question tool, shared task board, official subagents, or change of working directory. Workers get every tool and every skill, the host's built-in skills included, so a plugin that opens its tools once its skill is loaded works there too.
+- **Assistant** — the chat. It talks to you, records simple facts with narrow tools over fixed files, and hands everything else to a worker with `delegate`. It has no general file writes, shell, web, or official subagent tool, so it never blocks on work and can take your next message at any time.
+- **Workers** — background agents on their own preset, with the working toolset. Each gets a `cwd` and may modify only that sub-workspace (plus temporary directories); anything else needs `request_write_access`, which the parent answers.
+- **Assistant as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, splits a big one among workers that run side by side, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the parent's own context is compacted automatically at a configurable ratio (50% by default).
+- **Permissions** — workspace write by default, with automatic refusal outside. The assistant auto-approves in-workspace work that matches the task; a destructive or ambiguous change gets one plain-language question, never a modal. Each assistant can be set to read-only, workspace write, or full access.
+- **Isolation** — the assistant's record tools exist only inside the two hidden presets, and this package's tools never appear in normal sessions. Other plugins' tools do reach the assistant, so a new plugin works there at once (billion-context's context compression, for one), except those the parent's block list holds back: it gets no shell, file writes, web, other agents, widgets, host automation tasks, question tool, shared task board, official subagents, or change of working directory. Workers get every tool and every skill, the host's built-in skills included, so a plugin that opens its tools once its skill is loaded works there too.
 
 ## What you get
 
 - A sidebar row that opens the last assistant's conversation; the conversation title switches between assistants or creates one (name, form of address, workspace).
 - One long-running conversation per assistant, with automatic compaction.
 - Model and reasoning effort per conversation, and a multi-select list of worker models.
-- A model notes table for the worker models: when a ticked model has no notes yet (or they are over 90 days old), the parent agent quietly has a worker look it up on the web (official docs, model card, pricing, independent evaluations) and records its strengths, weaknesses, and the effort that suits light, normal, and hard work; from then on it picks each worker's model and effort by that table, in every conversation. The table is kept in `~/.dsh/plugin-data/dsh-assisstant/subagents/model-notes.json`. When no ticked model fits a task, it asks you before trying one anyway.
-- A worker whose model runs out of quota mid-task is not started over: the parent agent moves it to another ticked model, and it carries on with everything it did so far, as when you switch models in a chat. Only when every model has refused does it tell you, once.
+- A model notes table for the worker models: when a ticked model has no notes yet (or they are over 90 days old), the assistant quietly has a worker look it up on the web (official docs, model card, pricing, independent evaluations) and records its strengths, weaknesses, and the effort that suits light, normal, and hard work; from then on it picks each worker's model and effort by that table, in every conversation. The table is kept in `~/.dsh/plugin-data/dsh-assisstant/subagents/model-notes.json`. When no ticked model fits a task, it asks you before trying one anyway.
+- A worker whose model runs out of quota mid-task is not started over: the assistant moves it to another ticked model, and it carries on with everything it did so far, as when you switch models in a chat. Only when every model has refused does it tell you, once.
 - **Errors are not swallowed**: when a worker or the assistant itself fails, the assistant gets the error's own words. One it does not know is looked up on the web by a worker first; then it carries on, switches models, or tells you the real reason instead of a guess. A WeChat message whose answer failed gets the reason on WeChat too.
 - Records as plain files in the workspace: schedule (`ddl.md`), lists, memos, logs, profile, persona, projects. Passwords, card numbers, and ID numbers are never recorded. What is over is **deleted for good**: schedule items once they are older than the first of last month (the calendar shows last month) and things ticked off a week ago by themselves, and once a day the assistant goes over the rest — lists whose occasion has passed, memos no longer true, finished projects, logs of something that has ended. What still holds is never deleted for its age, and files in the workspace are never touched.
 - A schedule with reminders and a `/ddl` week view, a daily brief every morning, and a watchdog.
@@ -70,9 +70,9 @@ It only ever uses its own copies, also while one of them is off. Installing, upd
 
 ## Status and roadmap
 
-Working today: the parent/worker split, per-worker model and reasoning effort, workspace confinement with parent-approved access, automatic compaction, records that are kept tidy, schedule and reminders, heartbeats with the assistant's own plans, work taken up again after a restart, quiet hours, WeChat in and out, off-peak work, and the watchdog.
+Working today: the assistant/worker split, per-worker model and reasoning effort, workspace confinement with assistant-approved access, automatic compaction, records that are kept tidy, schedule and reminders, heartbeats with the assistant's own plans, work taken up again after a restart, quiet hours, WeChat in and out, off-peak work, and the watchdog.
 
-Next: single-window self-management for the parent agent — its own context, model choice, and long-running work handled in the same conversation, with fewer handoffs and less supervision.
+Next: single-window self-management for the assistant — its own context, model choice, and long-running work handled in the same conversation, with fewer handoffs and less supervision.
 
 ## Known limits
 

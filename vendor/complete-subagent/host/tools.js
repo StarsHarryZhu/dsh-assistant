@@ -11,6 +11,7 @@
  * at every step, and the fence applies it to the next capability call.
  * @module complete-subagent/host/tools
  */
+import { SAME_WORDS } from "./terms.js";
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { grantLine, issueGrants, requestedPaths } from "./grants.js";
 import { ANSWER_TOOL, GRANT_TOOL, REQUEST_TOOL, REVOKE_TOOL } from "./types.js";
@@ -125,7 +126,7 @@ export function createRequestTool(deps) {
                 reason: args.reason.trim(),
             });
             try {
-                await deps.subagents.sendMessage(child, binding.parent, [{ type: 'text', text: requestMessage(request, deps.timeoutMs()) }], { signal: exec.signal });
+                await deps.subagents.sendMessage(child, binding.parent, [{ type: 'text', text: (deps.words ?? SAME_WORDS)(requestMessage(request, deps.timeoutMs())) }], { signal: exec.signal });
             }
             catch (error) {
                 deps.broker.close(request.id);

@@ -19,7 +19,7 @@ import { whenText } from '../shared/time.ts'
 
 /** A turn that is running, or was when the app closed. */
 export interface WorkEntry {
-  /** The session: the assistant conversation itself, a worker, or a worker's helper. */
+  /** The session: the assistant conversation itself, a worker, or a worker's nested worker. */
   readonly id: string
   /** Who started it; absent for the conversation itself. */
   readonly parent?: string
@@ -29,13 +29,13 @@ export interface WorkEntry {
   readonly since: number
 }
 
-/** A worker whose work was cut off, its own or its helpers'. */
+/** A worker whose work was cut off, its own or its nested workers'. */
 export interface CutWorker {
   readonly id: string
   readonly label?: string
-  /** When its cut turn started; absent when only helpers it was waiting for were cut off. */
+  /** When its cut turn started; absent when only nested workers it was waiting for were cut off. */
   readonly since?: number
-  readonly helpers: readonly WorkEntry[]
+  readonly nested: readonly WorkEntry[]
 }
 
 /** What an assistant is told at a start. */
@@ -115,19 +115,19 @@ export class WorkLedger {
 
   constructor(private readonly deps: WorkLedgerDeps) {}
 
-  private pathOf(router: string): string {
-    return join(this.deps.directory, `${folderName(router)}.json`)
+  private pathOf(assistant: string): string {
+    return join(this.deps.directory, `${folderName(assistant)}.json`)
   }
 
   /**
    * Read what the last run left for an assistant conversation that existed then.
    * Call it once per conversation at the start, before anything runs.
-   * @param router - the assistant conversation.
+   * @param assistant - the assistant conversation.
    */
-  open(router: string): void {
+  open(assistant: string): void {
     let stored: Record<string, unknown> | undefined
     try {
-      stored = JSON.parse(readFileSync(this.pathOf(router), 'utf8')) as Record<string, unknown>
+      stored = JSON.parse(readFileSync(this.pathOf(assistant), 'utf8')) as Record<string, unknown>
     } catch {
       // No file yet, or one nobody can read: nothing is known to be cut off.
     }
@@ -135,30 +135,30 @@ export class WorkLedger {
     // A turn cut off twice is the same turn: the latest entry stands for it.
     const left = [...new Map([...list(stored?.left), ...list(stored?.work)].map(entry => [entry.id, entry])).values()]
     for (const entry of left) if (entry.label !== undefined) this.remember(entry.id, entry.label)
-    this.books.set(router, {
+    this.books.set(assistant, {
       left,
       work: new Map(),
       lastAlive: typeof stored?.aliveAt === 'number' ? stored.aliveAt : undefined,
       owed: stored?.launch !== this.deps.launch || stored.owed === true || left.length > 0,
     })
-    this.save(router)
+    this.save(assistant)
   }
 
-  private book(router: string): Book {
-    const known = this.books.get(router)
+  private book(assistant: string): Book {
+    const known = this.books.get(assistant)
     if (known !== undefined) return known
     // A conversation created during this run: it is owed nothing.
     const book: Book = { left: [], work: new Map(), lastAlive: undefined, owed: false }
-    this.books.set(router, book)
+    this.books.set(assistant, book)
     return book
   }
 
-  private save(router: string): void {
-    const book = this.books.get(router)
+  private save(assistant: string): void {
+    const book = this.books.get(assistant)
     if (book === undefined) return
     try {
       mkdirSync(this.deps.directory, { recursive: true })
-      const target = this.pathOf(router)
+      const target = this.pathOf(assistant)
       const temporary = `${target}.tmp`
       writeFileSync(temporary, `${JSON.stringify({ launch: this.deps.launch, aliveAt: this.deps.now(), owed: book.owed, left: book.left, work: [...book.work.values()] }, null, 2)}\n`)
       renameSync(temporary, target)
@@ -174,11 +174,11 @@ export class WorkLedger {
    */
   nameTask(id: string, label: string): void {
     this.remember(id, label)
-    for (const [router, book] of this.books) {
+    for (const [assistant, book] of this.books) {
       const entry = book.work.get(id)
       if (entry === undefined) continue
       book.work.set(id, { ...entry, label })
-      this.save(router)
+      this.save(assistant)
     }
   }
 
@@ -195,29 +195,29 @@ export class WorkLedger {
   /**
    * A turn started.
    * @param id - the session.
-   * @param router - the assistant conversation it works for (itself for that conversation).
+   * @param assistant - the assistant conversation it works for (itself for that conversation).
    * @param parent - who started the session; undefined for the conversation itself.
    */
-  started(id: string, router: string, parent?: string): void {
+  started(id: string, assistant: string, parent?: string): void {
     this.keepStopped(id)
-    const book = this.book(router)
+    const book = this.book(assistant)
     const label = this.labels.get(id)
     // Whatever it was cut off in, it is at work again.
     book.left = book.left.filter(entry => entry.id !== id)
     book.work.set(id, { id, since: this.deps.now(), ...parent === undefined ? {} : { parent }, ...label === undefined ? {} : { label } })
-    this.save(router)
+    this.save(assistant)
   }
 
   /**
    * A turn ended.
    * @param id - the session.
-   * @param router - the assistant conversation it works for.
+   * @param assistant - the assistant conversation it works for.
    * @param end - how it ended.
    */
-  ended(id: string, router: string, end: TurnEnd | undefined): void {
+  ended(id: string, assistant: string, end: TurnEnd | undefined): void {
     const drop = (): void => {
       this.stopping.delete(id)
-      if (this.books.get(router)?.work.delete(id) === true) this.save(router)
+      if (this.books.get(assistant)?.work.delete(id) === true) this.save(assistant)
     }
     if (end?.reason?.kind !== 'aborted') {
       drop()
@@ -239,53 +239,53 @@ export class WorkLedger {
 
   /**
    * What an assistant is still to be told about this start.
-   * @param router - the assistant conversation.
+   * @param assistant - the assistant conversation.
    * @returns the report, or undefined when it has been told or is owed none.
    */
-  report(router: string): StartReport | undefined {
-    const book = this.books.get(router)
+  report(assistant: string): StartReport | undefined {
+    const book = this.books.get(assistant)
     if (book === undefined || !book.owed) return undefined
     const cut = book.left.filter(entry => !this.deps.running(entry.id))
-    const workers = new Map<string, { id: string; label?: string; since?: number; helpers: WorkEntry[] }>()
-    const worker = (id: string): { id: string; label?: string; since?: number; helpers: WorkEntry[] } => {
+    const workers = new Map<string, { id: string; label?: string; since?: number; nested: WorkEntry[] }>()
+    const worker = (id: string): { id: string; label?: string; since?: number; nested: WorkEntry[] } => {
       const label = this.labels.get(id)
-      const known = workers.get(id) ?? { id, ...label === undefined ? {} : { label }, helpers: [] }
+      const known = workers.get(id) ?? { id, ...label === undefined ? {} : { label }, nested: [] }
       workers.set(id, known)
       return known
     }
     for (const entry of cut) {
       if (entry.parent === undefined) continue
-      if (entry.parent === router) worker(entry.id).since = entry.since
-      else worker(entry.parent).helpers.push(entry)
+      if (entry.parent === assistant) worker(entry.id).since = entry.since
+      else worker(entry.parent).nested.push(entry)
     }
     return {
       ...book.lastAlive === undefined ? {} : { lastAlive: book.lastAlive },
-      own: cut.some(entry => entry.id === router),
+      own: cut.some(entry => entry.id === assistant),
       workers: [...workers.values()],
     }
   }
 
   /** The assistant has been told: it decides from here on. */
-  told(router: string): void {
-    const book = this.books.get(router)
+  told(assistant: string): void {
+    const book = this.books.get(assistant)
     if (book === undefined) return
     book.owed = false
     book.left = []
-    this.save(router)
+    this.save(assistant)
   }
 
   /** Write down that the app is still running; call it once a minute. */
   alive(): void {
-    for (const router of this.books.keys()) this.save(router)
+    for (const assistant of this.books.keys()) this.save(assistant)
   }
 
   /** Forget a removed assistant. */
-  forget(router: string): void {
-    this.books.delete(router)
+  forget(assistant: string): void {
+    this.books.delete(assistant)
     try {
-      rmSync(this.pathOf(router), { force: true })
+      rmSync(this.pathOf(assistant), { force: true })
     } catch (error) {
-      this.deps.warn(`could not remove what was written down of ${router}: ${String(error)}`)
+      this.deps.warn(`could not remove what was written down of ${assistant}: ${String(error)}`)
     }
   }
 
@@ -317,11 +317,11 @@ export function startLines(report: StartReport, zone: string, silent: string): s
   } else {
     lines.push('- These workers were cut off at their work. Each still has everything it did and read:')
     for (const worker of report.workers) {
-      const when = worker.since === undefined ? 'was waiting for its helpers' : `at work since ${whenText(worker.since, zone)}`
-      const helpers = worker.helpers.length === 0 ? '' : `; its helpers ${worker.helpers.map(named).join(', ')} were cut off too, and it must wake them itself`
-      lines.push(`  - ${named(worker)}, ${when}${helpers}`)
+      const when = worker.since === undefined ? 'was waiting for the workers it started' : `at work since ${whenText(worker.since, zone)}`
+      const nested = worker.nested.length === 0 ? '' : `; the workers it started, ${worker.nested.map(named).join(', ')}, were cut off too, and it must wake them itself`
+      lines.push(`  - ${named(worker)}, ${when}${nested}`)
     }
-    lines.push('  Decide for each whether its task is still wanted: not when its time has passed, or when the user has dropped it or it has been done since. When it is, `send_message` it to look at where it stopped and go on from there (and which helpers to wake); only when the message cannot reach it, `delegate` the task again. Leave the others alone.')
+    lines.push('  Decide for each whether its task is still wanted: not when its time has passed, or when the user has dropped it or it has been done since. When it is, `send_message` it to look at where it stopped and go on from there (and which nested to wake); only when the message cannot reach it, `delegate` the task again. Leave the others alone.')
   }
   if (report.working !== undefined && report.working.length > 0) {
     lines.push(`- Your task board still marks these as working: ${report.working.join('; ')}. Once you have settled each one's worker, set the board right with \`task_set\`.`)

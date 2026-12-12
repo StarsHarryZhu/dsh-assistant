@@ -13,6 +13,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { modelKey } from "../shared/settings.js";
 import { chooseRoute } from "./models.js";
+import { SAME_WORDS } from "./terms.js";
 import { SWITCH_TOOL } from "./types.js";
 /**
  * Record a route for an agent's next step.
@@ -103,7 +104,8 @@ export function createSwitchTool(models, deps) {
             const text = `[model switch] You now run on ${modelKey(route)}${effort}, because ${reason}. Continue your task from where you stopped; `
                 + `everything you did so far is above.${note === undefined || note === '' ? '' : ` Your parent adds: ${note}`}`;
             try {
-                await deps.subagents.sendMessage(parent, child, [{ type: 'text', text }], { signal: exec.signal });
+                const words = deps.words ?? SAME_WORDS;
+                await deps.subagents.sendMessage(parent, child, [{ type: 'text', text: words(text, binding.inherited === true) }], { signal: exec.signal });
             }
             catch (error) {
                 deps.pendingRoutes.delete(child);

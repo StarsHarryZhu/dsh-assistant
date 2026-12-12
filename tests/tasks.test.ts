@@ -20,11 +20,11 @@ const NOW = Date.parse('2026-12-07T15:00:00Z')
 
 const FILE = `# 任务
 
-> 助理维护：交给小帮手的工作。已完成的任务可以在「任务看板」里归档或删除。
+> 助理维护：交给员工的工作。已完成的任务可以在「任务看板」里归档或删除。
 
 ## 工作中
 
-- [#a1b2] 查一月去东京的机票 · 小帮手 session-w1 · 更新 2026-12-07T10:05Z
+- [#a1b2] 查一月去东京的机票 · 员工 session-w1 · 更新 2026-12-07T10:05Z
   比较三家航司 1 月 10 日前后的直飞价格。
   先看全日空。
 
@@ -34,7 +34,7 @@ const FILE = `# 任务
 
 ## 已完成
 
-- [#c7d8] 订酒店 · 小帮手 session-w0 · 完成 2026-12-06T09:00Z
+- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z
   订好了新宿的酒店。
 
 ## 已归档
@@ -59,6 +59,12 @@ describe('tasks.md', () => {
 
   it('writes what it reads back the same', () => {
     expect(writeTasks(parseTasks(FILE))).toBe(FILE)
+  })
+
+  it('reads the 小帮手 that earlier versions wrote for 员工, and writes 员工', () => {
+    const old = FILE.replaceAll(' · 员工 ', ' · 小帮手 ').replace('交给员工的工作', '交给小帮手的工作')
+    expect(parseTasks(old)).toEqual(parseTasks(FILE))
+    expect(writeTasks(parseTasks(old))).toBe(FILE)
   })
 
   it('skips what is not a task, a task outside a section, and a repeated id', () => {
@@ -179,7 +185,7 @@ describe('task_set', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }) })
   afterEach(() => { vi.useRealTimers() })
 
-  const setup = (role: 'router' | 'worker' = 'router') => {
+  const setup = (role: 'assistant' | 'worker' = 'assistant') => {
     const root = mkdtempSync(join(tmpdir(), 'dsa-task-set-'))
     const tools = recordTools(role, {
       target: () => ({ store: new RecordStore(root), zone: 'Asia/Shanghai', assistant: { reminderLeadMinutes: 30, quietStart: '', quietEnd: '' } }),
@@ -200,7 +206,7 @@ describe('task_set', () => {
     expect(added.message).toMatch(/^Added: #[a-z0-9]{4} working "查机票" \(worker session-w1\)\. Open on the board:/u)
     const file = readFileSync(join(root, 'tasks.md'), 'utf8')
     expect(file).toContain('## 工作中\n\n- [#')
-    expect(file).toContain('查机票 · 小帮手 session-w1 · 更新 2026-12-07T15:00Z\n  比较三家')
+    expect(file).toContain('查机票 · 员工 session-w1 · 更新 2026-12-07T15:00Z\n  比较三家')
     const done = await (tool as Tool).execute({ action: 'change', match: '查机票', status: 'done', detail: '最便宜的是全日空。' }, {})
     expect(done.message).toContain('No task on the board is open. 1 done task stays for the user to archive.')
     expect((await (tool as Tool).execute({ action: 'remove', match: '查机票' }, {})).ok).toBe(false)

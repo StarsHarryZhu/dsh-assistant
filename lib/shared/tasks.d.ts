@@ -5,7 +5,7 @@
  * Chinese and titles and details are in the user's own words.
  *
  * Line format, one section per status:
- * `- [#a1b2] 标题 · 小帮手 session-… · 更新 2026-12-07T10:05Z`, a done or
+ * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done or
  * archived task ending `· 完成 <UTC>` instead, then its details as lines
  * indented by two spaces. The id is the host's, four lowercase letters and
  * digits; the board refers to a task by it.

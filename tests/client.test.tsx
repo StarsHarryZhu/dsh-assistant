@@ -796,10 +796,10 @@ describe('the browser half', () => {
     const Settings = find('plugins.bundle.config', '@starsharryzhu/dsh-assistant')
     render(<div><Settings view="page" /></div>)
     await screen.findByText('Flash')
-    expect(screen.getByText('worker模型选择')).toBeTruthy()
+    expect(screen.getByText('员工模型')).toBeTruthy()
     expect(screen.queryByText('与对话相同')).toBeNull()
     expect(screen.queryByText('对话用的模型')).toBeNull()
-    fireEvent.click(screen.getByLabelText('worker模型选择'))
+    fireEvent.click(screen.getByLabelText('员工模型'))
     const flash = screen.getByRole('menuitemcheckbox', { name: 'Flash' }).querySelector('input') as HTMLInputElement
     const pro = screen.getByRole('menuitemcheckbox', { name: 'Pro' }).querySelector('input') as HTMLInputElement
     expect(flash.checked).toBe(true)
@@ -941,7 +941,7 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     expect(screen.getByText('查一月去东京的机票')).toBeTruthy()
     expect(screen.getByText('比较三家航司的直飞价格。')).toBeTruthy()
-    expect(screen.getByText('小帮手 session-w1 · 更新于 12/07 周一 11:05')).toBeTruthy()
+    expect(screen.getByText('员工 session-w1 · 更新于 12/07 周一 11:05')).toBeTruthy()
     expect(screen.queryByText('旧的事')).toBeNull()
     const requests = () => mutations.flatMap(entry => entry.ops).filter(op => op.op === 'set' && op.path[0] === 'boardRequest').map(op => (op as { value: Record<string, unknown> }).value)
     fireEvent.click(screen.getByText('归档'))
@@ -964,7 +964,7 @@ describe('the task board', () => {
   it('reads the files again while it is open', async () => {
     const { files } = await openBoard({ 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
-    expect(screen.getByText('还没有任务。助理把事情交给小帮手时，会记在这里。')).toBeTruthy()
+    expect(screen.getByText('还没有任务。助理把事情交给员工时，会记在这里。')).toBeTruthy()
     files.files['tasks.md'] = TASKS
     await act(async () => { vi.advanceTimersByTime(5000) })
     expect(await screen.findByText('查一月去东京的机票')).toBeTruthy()

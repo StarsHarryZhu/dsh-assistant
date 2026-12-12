@@ -12,16 +12,16 @@
 #    the packages of the same name: installing, switching off, or removing
 #    either plugin in the profile changes nothing here, and an installed one
 #    never serves the assistant, not even while the own one is off.
-# 4. The router preset: the user's own conversation. A strict router
+# 4. The assistant preset: the user's own conversation. A strict assistant
 #    (as dsh-superagent-prototype's main Session): it reads, talks, records
 #    simple information with the policy's record tools over fixed files, and
 #    hands the rest to a worker with `delegate`; it has no general file writes,
 #    no shell, no web, no official subagent tool, and no automation tasks.
 # 5. The worker preset every `delegate` child runs on: the standard preset's
 #    working tools, with a shell whose foreground command moves to a
-#    background job after 5 seconds so a message from the router is taken at
+#    background job after 5 seconds so a message from the assistant is taken at
 #    the next step, and the host's subagent controls (messaging, interrupting,
-#    waiting) for a worker with helpers. The helpers run on this preset too.
+#    waiting) for a worker with nested workers. The nested workers run on this preset too.
 # Neither preset mounts the host's time context, which knows only the browser's
 # and the device's zones: the policy gives the time in the user's own zone.
 - insert:
@@ -74,13 +74,13 @@
           - id: dsh-assisstant-policy
             name: '@starsharryzhu/dsh-assistant/policy'
             config:
-              role: router
+              role: assistant
     - id: preset-dsh-assisstant-worker
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: dsh-assisstant-worker
-        name: 助理执行器
-        description: 助理的后台子代理（隐藏，不供手动选择）。
+        name: 助理员工
+        description: 助理派出的员工（隐藏，不供手动选择）。
         order: 91
         plugins:
           - id: shell

@@ -15,7 +15,7 @@ export declare const PACKAGE_NAME = "@starsharryzhu/dsh-assistant";
  * installs stay where they are after the package was renamed.
  */
 export declare const PLUGIN_ID = "dsh-assisstant";
-/** The hidden router preset: each user's own conversation. */
+/** The hidden assistant preset: each user's own conversation. */
 export declare const PRESET_ID = "dsh-assisstant";
 /** The hidden worker preset every `delegate` child of an assistant conversation runs on. */
 export declare const WORKER_PRESET_ID = "dsh-assisstant-worker";

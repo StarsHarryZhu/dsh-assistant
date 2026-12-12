@@ -1,9 +1,9 @@
 /**
  * dsh-assisstant policy, mounted once in each hidden preset.
  *
- * `role: router` (the `dsh-assisstant` preset, each user's own
+ * `role: assistant` (the `dsh-assisstant` preset, each user's own
  * conversation):
- * - router.md as the whole system prompt;
+ * - assistant.md as the whole system prompt;
  * - contexts: the calendar, the workspace (who it is, profile, persona,
  *   projects), this week's schedule parsed from `ddl.md`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
@@ -22,7 +22,7 @@
  * `role: worker` (the `dsh-assisstant-worker` preset every `delegate` child
  * runs on): worker.md, the clock, the calendar and workspace contexts, the record
  * tools but the profile's and persona's, the same delegation tools, and every
- * global tool, unfiltered; a worker that starts helpers of its own, which run on this preset one level
+ * global tool, unfiltered; a worker that starts nested workers of its own, which run on this preset one level
  * further down, is kept waiting for them.
  * @module dsh-assisstant/policy
  */
@@ -34,16 +34,17 @@ import type { PresentationLike } from './host/types.ts';
 export declare const name = "dsh-assisstant-policy";
 export declare const inject: string[];
 /** Which preset this instance serves. */
-export type Role = 'router' | 'worker';
+export type Role = 'assistant' | 'worker';
 export interface Config {
-    role: Role;
+    /** `router` is the assistant's earlier name, which a profile's root file may still hold. */
+    role: Role | 'router';
 }
 export declare const Config: z<Config>;
 /**
  * The global tools each role never gets; a name ending in `*` covers every tool
  * with that prefix. Every other global tool, from any plugin, gets through, so a
  * newly installed plugin's tools work in the assistant at once (a block list,
- * the user's choice, 2026-11-30). The router talks, records, and delegates, so
+ * the user's choice, 2026-11-30). The assistant talks, records, and delegates, so
  * it has no shell, no general file writes (office documents included), no web,
  * no other agent, and no widgets ("no IUI", 2026-11-01); some of these names
  * are preset tools on hosts that bundle the web app, listed in case a profile
@@ -63,13 +64,13 @@ export declare const CLOCK_REFRESH_MS: number;
  * @returns the presentation with only this role's section.
  */
 export declare function settleSections<T extends PresentationLike>(assembly: T, role: Role): T;
-/** @returns the router's text for the low-balance reminder, or an empty string. */
+/** @returns the assistant's text for the low-balance reminder, or an empty string. */
 export declare function balanceText(service: AssistantService): string;
-/** @returns what the router must know when an assistant's permission is not the default the prompt assumes. */
+/** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */
 export declare function permissionText(mode: SandboxMode): string;
 /** @returns the chat app's rules while one is connected, by where the user last wrote; else an empty string. */
 export declare function channelText(service: AssistantService, sessionId: string): string;
-/** What the router must know while the own complete-subagent's row is off. */
+/** What the assistant must know while the own complete-subagent's row is off. */
 export declare const NO_DELEGATION = "# Background work is off\n\nThe user has switched off \u5B8C\u5168\u5B50\u4EE3\u7406 (Complete Subagent), the part of this app that does background work, so there is no `delegate` and no worker can start. Keep talking and recording as usual. When a request needs a worker, say in one plain sentence that background work is switched off and that they can switch it on in the left sidebar under \u63D2\u4EF6, on the page of \u52A9\u7406; never pretend it is under way.";
 /** @returns the heartbeat and quiet hours as they stand, for the model to answer questions and tell what it may do. */
 export declare function heartbeatContext(service: AssistantService, person: Person, zone: string): string;

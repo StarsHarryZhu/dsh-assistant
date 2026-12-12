@@ -80,15 +80,15 @@ describe('the assistant\'s own complete-subagent', () => {
       const host = fakeHost()
       const directory = temp()
       const own = new OwnSubagents(directory)
-      const [router, worker] = [host.context('dsh-assisstant'), host.context('dsh-assisstant-worker')]
+      const [assistant, worker] = [host.context('dsh-assisstant'), host.context('dsh-assisstant-worker')]
       own.setChildModels([{ provider: 'p', model: 'a' }])
-      if (order.startsWith('the presets')) for (const preset of [router, worker]) own.mount(preset as never)
+      if (order.startsWith('the presets')) for (const preset of [assistant, worker]) own.mount(preset as never)
       own.start(host.context() as never)
-      if (order.startsWith('the copy')) for (const preset of [router, worker]) own.mount(preset as never)
+      if (order.startsWith('the copy')) for (const preset of [assistant, worker]) own.mount(preset as never)
 
       const talking = host.agent('s1', 'dsh-assisstant')
-      expect(host.offered(talking)).toEqual(['answer_write_request', 'delegate', 'grant_write_access', 'model_notes_set', 'revoke_write_access', 'switch_child_model'])
-      // A worker may start helpers (fork included); a helper, two levels down, may not.
+      expect(host.offered(talking)).toEqual(['answer_write_request', 'delegate', 'grant_write_access', 'model_notes_set', 'revoke_write_access', 'switch_worker_model'])
+      // A worker may start nested workers (fork included); a nested worker, two levels down, may not.
       const working = host.agent('w1', 'dsh-assisstant-worker', { parentSession: 's1', origin: 'subagent', delegationDepth: 1 })
       expect(host.offered(working)).toContain('delegate')
       const helping = host.agent('h1', 'dsh-assisstant-worker', { parentSession: 'w1', origin: 'subagent', delegationDepth: 2 })
@@ -109,11 +109,11 @@ describe('the assistant\'s own complete-subagent', () => {
     const own = new OwnSubagents(temp())
     const root = host.context()
     own.start(root as never)
-    const router = host.context('dsh-assisstant')
-    own.mount(router as never)
+    const assistant = host.context('dsh-assisstant')
+    own.mount(assistant as never)
     const talking = host.agent('s1', 'dsh-assisstant')
     expect(host.offered(talking)).toContain('delegate')
-    router.dispose()
+    assistant.dispose()
     expect(host.offered(talking)).toEqual([])
     own.mount(host.context('dsh-assisstant') as never)
     expect(host.offered(talking)).toContain('delegate')
@@ -153,7 +153,7 @@ describe('the assistant\'s own complete-subagent', () => {
     expect(host.registered().filter(tool => !DELEGATION_TOOLS.includes(tool))).toEqual([])
   })
 
-  it('takes over the bindings of the assistant\'s own workers and their helpers, and a copy of the model notes', () => {
+  it('takes over the bindings of the assistant\'s own workers and the workers they started, and a copy of the model notes', () => {
     const shared = temp()
     const own = join(temp(), 'subagents')
     expect(adoptWorkers(shared, own, new Set(['s1']))).toBe(0)

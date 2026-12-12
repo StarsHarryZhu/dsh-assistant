@@ -16,16 +16,26 @@ import type { Context } from '@deepseek-ai/cordis'
 import { embed, inject } from '../../vendor/complete-subagent/index.js'
 import type { EmbeddedSubagents } from '../../vendor/complete-subagent/index.js'
 import { claimPresets } from '../../vendor/complete-subagent/host/scope.js'
+import type { Terms } from '../../vendor/complete-subagent/host/terms.js'
 import { PRESET_ID, WORKER_PRESET_ID } from '../shared/settings.ts'
 import type { WorkerModel } from '../shared/settings.ts'
 
 /** The services the copy needs before it can start. */
 export const SUBAGENT_SERVICES: readonly string[] = inject
 
-/** Every tool a complete-subagent may register globally, which must not stand in for the copy while that is off. */
+/**
+ * What the copy calls the roles in every text a model reads (the user's naming, 2026-12-11): the
+ * agents it starts are workers, the one that starts them is the assistant.
+ */
+export const WORKER_TERMS: Terms = { agent: 'worker', agents: 'workers', lead: 'the assistant', switchTool: 'switch_worker_model' }
+
+/**
+ * Every tool a complete-subagent may register, which must not stand in for the copy while that is off: the
+ * copy's own names, and an installed one's for the model switch.
+ */
 export const DELEGATION_TOOLS: readonly string[] = [
   'delegate', 'delegate_fork', 'request_write_access', 'answer_write_request', 'grant_write_access', 'revoke_write_access',
-  'model_notes_set', 'switch_child_model',
+  'model_notes_set', 'switch_worker_model', 'switch_child_model',
 ]
 
 /**
@@ -58,10 +68,11 @@ export class OwnSubagents {
       dataDirectory: this.directory,
       presets: [PRESET_ID, WORKER_PRESET_ID],
       childPreset: WORKER_PRESET_ID,
-      // A worker may start helpers, which cannot start any of their own, whatever the user's own depth setting.
+      // A worker may start nested workers, which cannot start any of their own, whatever the user's own depth setting.
       maxDepth: 2,
       // A forked worker would carry the whole lifelong conversation.
       withhold: { [PRESET_ID]: ['delegate_fork'] },
+      terms: WORKER_TERMS,
     })
     if (copy === undefined) return
     copy.setChildModels(this.models)
@@ -108,7 +119,7 @@ function readBinding(path: string): { child: string; parent: string } | undefine
 
 /**
  * Take over what earlier versions kept in an installed complete-subagent's
- * folder: the bindings of the assistant's own workers and their helpers, which a
+ * folder: the bindings of the assistant's own workers and their nested workers, which a
  * woken worker still needs, and the model notes (copied, since they serve both).
  * @param shared - the installed plugin's data folder.
  * @param own - this package's folder for its copy.

@@ -34,6 +34,7 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { ChildModel, ChildModelInput } from './shared/settings.ts';
+import type { Terms } from './host/terms.ts';
 export declare const name = "complete-subagent";
 export declare const inject: string[];
 export interface Config {
@@ -70,8 +71,10 @@ export interface EmbedOptions {
     readonly childPreset: string;
     /** How deep delegation may go from a top-level session; 0 uses the host's subagent setting. */
     readonly maxDepth?: number;
-    /** Tools kept from the agents of a preset, by preset id. */
+    /** Tools kept from the agents of a preset, by preset id; either name of a renamed tool counts. */
     readonly withhold?: Readonly<Record<string, readonly string[]>>;
+    /** What the copy calls the agents it starts, in every text a model reads; omitted, the standalone wording. */
+    readonly terms?: Terms;
 }
 /** An embedded copy; its children run only the models set here. */
 export interface EmbeddedSubagents extends CompleteSubagentService {

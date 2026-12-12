@@ -1,7 +1,7 @@
 /**
  * What the assistant conversation knows of DeepSeek's peak hours: when they
  * are in the user's own time, and whether one is on now, so work that can
- * wait waits for the off-peak price (see "Off-peak work" in the router
+ * wait waits for the off-peak price (see "Off-peak work" in the assistant
  * prompt).
  * @module dsh-assisstant/host/off-peak
  */

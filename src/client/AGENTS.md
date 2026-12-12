@@ -36,7 +36,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - `record-row.tsx` — the plain title a record tool's call shows in the conversation.
 - `hidden-sessions.ts` — leaves assistant conversations out of the host's session lists.
 - `silent-turns.ts` — marks the host-note turns that said nothing (only thinking, or the silent reply) and did nothing, retried model requests and context rows such as the clock included, and in those that did something the silent reply's row alone, for the stylesheet to hide.
-- `assistants.ts` — assistant list and WeChat request helpers over the settings form (an assistant's changes are patched over what is stored), and the assistant last shown in this browser.
+- `assistants.ts` — assistant list and WeChat request nested workers over the settings form (an assistant's changes are patched over what is stored), and the assistant last shown in this browser.
 - `settings.tsx` — both settings pages, each saving its changes on its own and offering Restore defaults: the shared one with the workers' models and the off-peak settings, and each assistant's own, which also renames, sets the permission, and deletes it.
 - `qr.tsx` — draws a QR code as SVG.
 - `locales.ts` — copy, Chinese first.
@@ -56,7 +56,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - Done (2026-11-06, user request): the settings tab sets how many days the WeChat inbox keeps files.
 - Fixed (2026-11-06, found on Desktop 0.2.2-rc.1): every heartbeat turn was hidden, reminders included, because 0.2.2 marks no reply as the turn's answer; a turn now stays in view when a step's Markdown body says anything but the silent reply.
 - Fixed (2026-11-09, found on Desktop 0.2.2-rc.1): a heartbeat whose model request the host retried (five 502s, seven minutes) stayed in view with its `[silent]`, because its `model-retry` row counted as saying something; that row is now quiet. The oldest turn on screen, whose trigger row is above the loaded page, is judged by the absence of a person's message instead of by its trigger. The watch also follows text-only changes, so a streamed reply's last piece re-marks its turn.
-- Fixed (2026-11-16, found in the 0.2.2-rc.3 test host): a router turn answering a worker's report with `[silent]` stayed in view when the policy's clock line was drawn in it as a `context` row; that row is now quiet.
+- Fixed (2026-11-16, found in the 0.2.2-rc.3 test host): a assistant turn answering a worker's report with `[silent]` stayed in view when the policy's clock line was drawn in it as a `context` row; that row is now quiet.
 - Done (2026-11-15, user request): the settings tab also picks the permission; the Plugins screen sets DeepSeek's peak hours, corrected when the field is left, and whether work that can wait waits for off-peak hours.
 - Done (2026-12-07, user request): the task board tab between Trajectory and IM, without the composer under it (the user's follow-up the same day).
 - Done (2026-12-08, user request): today's date is highlighted in the calendar: its number in a filled circle and its cell tinted, in the host's own blue for light and dark modes; checked on a 0.2.2-rc.5 test host in both.

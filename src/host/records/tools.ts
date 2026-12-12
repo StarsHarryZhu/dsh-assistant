@@ -48,7 +48,7 @@ export interface RecordToolDeps {
 }
 
 /** Tools only the assistant conversation has: deleting a whole record, what it knows about them, how it talks, and the task board. */
-export const ROUTER_ONLY_TOOLS: readonly string[] = ['record_delete', 'profile_set', 'persona_set', 'task_set']
+export const ASSISTANT_ONLY_TOOLS: readonly string[] = ['record_delete', 'profile_set', 'persona_set', 'task_set']
 
 /** Every tool's result. */
 interface Outcome {
@@ -126,11 +126,11 @@ export function reminderSentence(entry: DdlEntry, target: Pick<RecordTarget, 'zo
 
 /**
  * Build the tools a role has.
- * @param role - `router` has them all; `worker` has all but {@link ROUTER_ONLY_TOOLS}.
+ * @param role - `assistant` has them all; `worker` has all but {@link ASSISTANT_ONLY_TOOLS}.
  * @param deps - the target, settings, and reminder service.
  * @returns tool definitions to register in the preset's scope.
  */
-export function recordTools(role: 'router' | 'worker', deps: RecordToolDeps): unknown[] {
+export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps): unknown[] {
   const run = async (exec: { agent?: unknown }, body: (target: RecordTarget, now: number) => Outcome | Promise<Outcome>): Promise<Outcome> => {
     const target = deps.target(exec.agent as AgentLike | undefined)
     if (target === undefined) return { ok: false, message: 'This user has no workspace, so nothing was recorded.' }

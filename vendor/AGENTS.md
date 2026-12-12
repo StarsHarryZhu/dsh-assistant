@@ -20,5 +20,6 @@ The assistant's own copies of its two sub-plugins, as their repositories built t
 ## 4. Progress
 
 - Done (2026-12-03, user request): complete-subagent 0.2.0 (with `embed`) and im-robot 0.3.1 (an answer stands when its turn then ends silent); neither version is published yet.
+- Done (2026-12-11): complete-subagent 0.3.0 (0.2.2 only, and `terms`, so the copy calls the roles worker and assistant) and im-robot 0.3.2 (0.2.2 only); neither is published yet.
 - Open: nothing.
 - Goal later: nothing planned.

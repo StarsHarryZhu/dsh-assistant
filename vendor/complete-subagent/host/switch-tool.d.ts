@@ -15,6 +15,7 @@ import type { ChildModel } from '../shared/settings.ts';
 import type { Route } from './models.ts';
 import type { ModelOutages } from './outages.ts';
 import type { BindingStore } from './store.ts';
+import type { Words } from './terms.ts';
 import type { AgentLike, AgentsLike, LlmLike, SubagentsLike } from './types.ts';
 /** What the tool reads. */
 export interface SwitchToolDeps {
@@ -27,6 +28,8 @@ export interface SwitchToolDeps {
     readonly agents: () => AgentsLike | undefined;
     /** Routes waiting for children the host has put away, applied when each comes back. */
     readonly pendingRoutes: Map<string, Route>;
+    /** The copy's rewording of the message to the child; omitted, the standalone wording. */
+    readonly words?: Words;
 }
 /**
  * Record a route for an agent's next step.

@@ -8,7 +8,7 @@ import { parsePeakHours } from '../src/shared/peak.ts'
 import { apply as applyCompactor, due } from '../src/compactor.ts'
 import type { SharedSettings } from '../src/host/service.ts'
 import type { Person, SandboxMode } from '../src/shared/settings.ts'
-import { WAIT_TOOL } from '../src/host/helpers.ts'
+import { WAIT_TOOL } from '../src/host/nested-workers.ts'
 import { FakeContext, FakeTools, fakeAgent, fakeService, fakeSession } from './helpers.ts'
 
 /** Global tools seen on the user's Desktop plugin set (2026-11-30), plus host tools a profile could make global. */
@@ -20,7 +20,7 @@ const GLOBALS = [
   'subagent', 'subagent_fork', 'list_subagent_models', 'schedule_create', 'schedule_list', 'ask_user_question', 'run_code', 'brand_new_plugin_tool',
 ]
 
-function mount(role: 'router' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode; people?: Person[]; services?: Record<string, unknown> } = {}) {
+function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode; people?: Person[]; services?: Record<string, unknown> } = {}) {
   const sections: { name: string; text: string }[] = []
   const contexts: { name: string; text: (assembly: unknown) => string }[] = []
   const commands: { name: string; handler: (input: { agent: unknown }) => { kind: string; text: string } }[] = []
@@ -48,10 +48,10 @@ function mount(role: 'router' | 'worker', options: { cwd?: string; settings?: Pa
   return { ctx, sections, contexts, commands, tools, service, agents }
 }
 
-describe('the router policy', () => {
+describe('the assistant policy', () => {
   it('installs the complete prompt, its contexts, its tools, and /ddl', () => {
-    const { sections, contexts, tools, commands } = mount('router')
-    expect(sections.map(section => section.name)).toEqual([SECTION.router])
+    const { sections, contexts, tools, commands } = mount('assistant')
+    expect(sections.map(section => section.name)).toEqual([SECTION.assistant])
     expect(sections[0]?.text).toContain('records yourself, everything else to workers')
     expect(contexts.map(context => context.name)).toEqual([
       'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
@@ -61,7 +61,7 @@ describe('the router policy', () => {
   })
 
   it('gets every global tool except its block list, a new plugin\'s included', () => {
-    const { tools } = mount('router')
+    const { tools } = mount('assistant')
     expect(tools.visibleGlobals()).toEqual([
       'acp_cache', 'acp_read_original_image', 'acp_status', 'answer_write_request', 'brand_new_plugin_tool', 'compress', 'decompress', 'delegate',
       'grant_write_access', 'mnemon_recall', 'mnemon_remember', 'model_notes_set', 'request_write_access', 'revoke_write_access', 'run_code',
@@ -72,7 +72,7 @@ describe('the router policy', () => {
     tools.onChange?.()
     expect(tools.visibleGlobals()).toContain('another_new_tool')
     expect(tools.visibleGlobals()).not.toContain('univer_print_pdf')
-    expect(DENIED_TOOLS.router).toContain('bash')
+    expect(DENIED_TOOLS.assistant).toContain('bash')
   })
 
   it('gets no installed complete-subagent\'s tools while its own is off, for both roles, and tells the conversation why', () => {
@@ -81,22 +81,22 @@ describe('the router policy', () => {
       delegating: () => off.delegating,
       mountDelegation: (_preset: unknown, changed: () => void) => { off.changed.push(changed) },
     })
-    const [router, worker] = (['router', 'worker'] as const).map(role => mount(role, {
+    const [assistant, worker] = (['assistant', 'worker'] as const).map(role => mount(role, {
       services: { dshAssisstant: services(fakeService({}, [{ id: 'mom', name: '阿福', cwd: '/nowhere', sessionId: 'r1' }])) },
     }))
-    const told = () => router?.contexts.find(context => context.name === 'dsh-assisstant:delegation')?.text({ agent: fakeAgent(fakeSession('r1')) })
-    for (const side of [router, worker]) for (const tool of DELEGATION_TOOLS) expect(side?.tools.visibleGlobals(), tool).not.toContain(tool)
+    const told = () => assistant?.contexts.find(context => context.name === 'dsh-assisstant:delegation')?.text({ agent: fakeAgent(fakeSession('r1')) })
+    for (const side of [assistant, worker]) for (const tool of DELEGATION_TOOLS) expect(side?.tools.visibleGlobals(), tool).not.toContain(tool)
     expect(worker?.tools.visibleGlobals()).toContain('bash')
     expect(told()).toBe(NO_DELEGATION)
     off.delegating = true
     for (const changed of off.changed) changed()
-    expect(router?.tools.visibleGlobals()).toContain('delegate')
+    expect(assistant?.tools.visibleGlobals()).toContain('delegate')
     expect(worker?.tools.visibleGlobals()).toContain('request_write_access')
     expect(told()).toBe('')
   })
 
   it('tells the conversation what error ended its last turn, word for word, until a turn goes well', () => {
-    const { ctx, contexts } = mount('router')
+    const { ctx, contexts } = mount('assistant')
     const root = fakeAgent(fakeSession('r1'))
     const told = (agent = root): string => contexts.find(context => context.name === 'dsh-assisstant:failure')?.text({ agent }) ?? 'missing'
     const end = (reason: unknown, session = root.session): void => { ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason } }) }
@@ -122,7 +122,7 @@ describe('the router policy', () => {
   })
 
   it('pins permissions and the model on the assistant conversation only', async () => {
-    const { ctx, agents } = mount('router')
+    const { ctx, agents } = mount('assistant')
     const root = fakeAgent(fakeSession('r1'))
     const child = fakeAgent(fakeSession('w1', { parentSession: 'r1' }))
     agents.set('r1', root)
@@ -154,7 +154,7 @@ describe('the router policy', () => {
   it('shows this week\'s schedule from ddl.md and prints it on /ddl', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-'))
     writeFileSync(join(cwd, 'ddl.md'), `- [ ] ${new Date(Date.now() + 3_600_000).toISOString().slice(0, 16)}Z · 日程 · 测试日程\n`)
-    const { contexts, commands } = mount('router', { cwd })
+    const { contexts, commands } = mount('assistant', { cwd })
     const agent = fakeAgent(fakeSession('r1', { cwd }))
     const schedule = contexts.find(context => context.name === 'dsh-assisstant:schedule')?.text({ agent }) ?? ''
     expect(schedule).toContain('测试日程')
@@ -167,7 +167,7 @@ describe('the router policy', () => {
   it('shows what is open on the task board, and nothing finished', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-tasks-'))
     const agent = fakeAgent(fakeSession('r1', { cwd }))
-    const { contexts } = mount('router', { cwd })
+    const { contexts } = mount('assistant', { cwd })
     const board = (): string => contexts.find(context => context.name === 'dsh-assisstant:tasks')?.text({ agent }) ?? 'missing'
     expect(board()).toContain('No task on the board is open.')
     writeFileSync(join(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
@@ -178,7 +178,7 @@ describe('the router policy', () => {
 
   it('says when nothing is recorded yet', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-empty-'))
-    const { contexts } = mount('router', { cwd })
+    const { contexts } = mount('assistant', { cwd })
     const agent = fakeAgent(fakeSession('r1', { cwd }))
     const schedule = contexts.find(context => context.name === 'dsh-assisstant:schedule')?.text({ agent }) ?? ''
     expect(schedule).toContain('No ddl.md yet')
@@ -186,11 +186,11 @@ describe('the router policy', () => {
 
   it('writes a record into the user\'s folder, for the conversation and for a worker in a subfolder', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-records-'))
-    const router = mount('router', { cwd })
+    const assistant = mount('assistant', { cwd })
     const session = fakeSession('r1', { cwd: '/elsewhere' })
     const call = (tools: FakeTools, name: string, args: unknown, agent: unknown) =>
       (tools.scoped.find(tool => tool.name === name) as unknown as { execute(args: unknown, exec: unknown): Promise<{ ok: boolean }> }).execute(args, { agent })
-    expect((await call(router.tools, 'memo_set', { key: '钥匙', value: '鞋柜' }, fakeAgent(session))).ok).toBe(true)
+    expect((await call(assistant.tools, 'memo_set', { key: '钥匙', value: '鞋柜' }, fakeAgent(session))).ok).toBe(true)
     expect(readFileSync(join(cwd, 'memo.md'), 'utf8')).toContain('钥匙：鞋柜')
     const workers = mount('worker', { cwd })
     workers.agents.set('r1', fakeAgent(session))
@@ -201,8 +201,8 @@ describe('the router policy', () => {
     expect((await call(workers.tools, 'memo_set', { key: 'x', value: 'y' }, lost)).ok).toBe(false)
   })
 
-  it('pins the permission the assistant chose and tells the router when it is not the default', async () => {
-    const { ctx, contexts } = mount('router', { sandboxMode: 'danger-full-access' })
+  it('pins the permission the assistant chose and tells the assistant when it is not the default', async () => {
+    const { ctx, contexts } = mount('assistant', { sandboxMode: 'danger-full-access' })
     const root = fakeAgent(fakeSession('r1'))
     ctx.emit('agent/created', { agent: root })
     expect(root.session.appended[0]).toEqual({ type: 'sandbox/mode', data: { mode: 'danger-full-access' } })
@@ -220,7 +220,7 @@ describe('the router policy', () => {
   })
 
   it('keeps a failing pin inside the plugin on every path, including the deferred ones', async () => {
-    const { ctx } = mount('router')
+    const { ctx } = mount('assistant')
     const session = fakeSession('r1')
     session.append = () => { throw new Error('pin broke') }
     const failing = fakeAgent(session)
@@ -239,7 +239,7 @@ describe('the router policy', () => {
   })
 
   it('tells the conversation DeepSeek\'s peak hours only while work waits for off-peak hours', () => {
-    const { contexts, service } = mount('router')
+    const { contexts, service } = mount('assistant')
     const context = contexts.find(entry => entry.name === 'dsh-assisstant:off-peak')
     const agent = fakeAgent(fakeSession('r1'))
     expect(context?.text({ agent })).toBe('')
@@ -249,7 +249,7 @@ describe('the router policy', () => {
   })
 
   it('registers the record tools in the preset\'s scope, never as global tools', () => {
-    const { tools } = mount('router')
+    const { tools } = mount('assistant')
     expect([...tools.globals]).not.toContain('calendar_add')
     expect(tools.scoped.map(tool => tool.name)).toContain('calendar_add')
   })
@@ -293,7 +293,7 @@ describe('the router policy', () => {
   })
 
   it('tells the time in the user\'s zone every ten minutes, whatever other hooks decide', async () => {
-    const { ctx, agents, service } = mount('router')
+    const { ctx, agents, service } = mount('assistant')
     const agent = fakeAgent(fakeSession('r1'))
     agents.set('r1', agent)
     const [hook] = ctx.listeners.get('agent/pre-step') as unknown as ((input: unknown, next: () => Promise<{ kind: string; messages?: unknown[] }>) => Promise<{ kind: string; messages?: { source: { kind: string; form: string }; content: { text: string }[] }[] }>)[]
@@ -309,7 +309,7 @@ describe('the router policy', () => {
   })
 
   it('keeps only its own prompt section', () => {
-    expect(settleSections({ sections: [{ name: 'persona' }, { name: SECTION.router }] }, 'router').sections).toEqual([{ name: SECTION.router }])
+    expect(settleSections({ sections: [{ name: 'persona' }, { name: SECTION.assistant }] }, 'assistant').sections).toEqual([{ name: SECTION.assistant }])
   })
 })
 
@@ -338,8 +338,8 @@ describe('the worker policy', () => {
   })
 })
 
-describe('a worker with helpers of its own', () => {
-  /** A live worker of the conversation r1, or a helper of a worker, whose steering the spec can read. */
+describe('a worker with workers of its own', () => {
+  /** A live worker of the conversation r1, or a nested worker of a worker, whose steering the spec can read. */
   function worker(mounted: ReturnType<typeof mount>, id: string, parent: string) {
     const steers: { content: { text: string }[] }[] = []
     const restricted: unknown[] = []
@@ -356,7 +356,7 @@ describe('a worker with helpers of its own', () => {
     return agent
   }
 
-  it('is never filtered, and neither are its helpers', () => {
+  it('is never filtered, and neither are its nested workers', () => {
     const mounted = mount('worker')
     const w = worker(mounted, 'w1', 'r1')
     const h = worker(mounted, 'h1', 'w1')
@@ -364,31 +364,31 @@ describe('a worker with helpers of its own', () => {
     expect(h.restricted).toEqual([])
   })
 
-  it('is kept in a turn that would close while its helpers work, to wait, where the host has wait_agent, a few times at most', () => {
+  it('is kept in a turn that would close while the workers it started work, to wait, where the host has wait_agent, a few times at most', () => {
     const mounted = mount('worker')
     const w = worker(mounted, 'w1', 'r1')
     const stopping = () => mounted.ctx.emit('agent/turn-stopping', { agent: w, turn: 1 })
     stopping()
     expect(w.steers).toEqual([])
-    const helper = worker(mounted, 'h1', 'w1')
+    const nested = worker(mounted, 'h1', 'w1')
     stopping()
     expect(w.steers).toHaveLength(1)
-    expect(w.steers[0]?.content[0]?.text).toContain('Your helpers h1 are still working')
+    expect(w.steers[0]?.content[0]?.text).toContain('The workers you started, h1, are still working')
     expect(w.steers[0]?.content[0]?.text).toContain(WAIT_TOOL)
     for (let step = 0; step < 5; step++) stopping()
     expect(w.steers).toHaveLength(3)
-    // A helper that finishes gives the worker fresh nudges; with none left working, its turn closes.
+    // A nested worker that finishes gives the worker fresh nudges; with none left working, its turn closes.
     const other = worker(mounted, 'h2', 'w1')
-    mounted.ctx.emit('session/event', helper.session, { type: 'turn/end' })
+    mounted.ctx.emit('session/event', nested.session, { type: 'turn/end' })
     stopping()
     expect(w.steers).toHaveLength(4)
-    expect(w.steers[3]?.content[0]?.text).toContain('Your helpers h2 are still working')
+    expect(w.steers[3]?.content[0]?.text).toContain('The workers you started, h2, are still working')
     mounted.ctx.emit('session/event', other.session, { type: 'turn/end' })
     stopping()
     expect(w.steers).toHaveLength(4)
   })
 
-  it('ends its turn on a host without wait_agent, where its helpers\' reports start new turns', () => {
+  it('ends its turn on a host without wait_agent, where the reports of the workers it started start new turns', () => {
     const mounted = mount('worker')
     mounted.tools.presetRows.delete(WAIT_TOOL)
     const w = worker(mounted, 'w1', 'r1')

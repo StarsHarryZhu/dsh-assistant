@@ -36,17 +36,17 @@ describe('the bundle patch', () => {
     expect(patch).not.toContain('loader.entries()')
   })
 
-  it('gives the router no writes, no shell, no web, no skills, and no official subagent tool', () => {
-    const router = row('preset-dsh-assisstant')
-    expect(router).toContain('id: dsh-assisstant\n')
+  it('gives the assistant no writes, no shell, no web, no skills, and no official subagent tool', () => {
+    const assistant = row('preset-dsh-assisstant')
+    expect(assistant).toContain('id: dsh-assisstant\n')
     for (const absent of ['dsh-tool-bash', 'dsh-tool-web', 'dsh-skill-filesystem', 'dsh-tool-skill', 'dsh-tool-subagent\'', 'dsh-tool-ask-user', 'dsh-persona']) {
-      expect(router).not.toContain(absent)
+      expect(assistant).not.toContain(absent)
     }
-    expect(router).toMatch(/dsh-tool-fs'\n {12}config:\n {14}write: false\n {14}edit: false/u)
+    expect(assistant).toMatch(/dsh-tool-fs'\n {12}config:\n {14}write: false\n {14}edit: false/u)
     // The heartbeat replaces the host's automation tasks, and the policy its clock of browser and device zones.
-    for (const absent of ['dsh-tool-schedule', 'dsh-time-context']) expect(router).not.toContain(absent)
-    expect(router).toContain("name: '@starsharryzhu/dsh-assistant/compactor'")
-    expect(router).toContain('role: router')
+    for (const absent of ['dsh-tool-schedule', 'dsh-time-context']) expect(assistant).not.toContain(absent)
+    expect(assistant).toContain("name: '@starsharryzhu/dsh-assistant/compactor'")
+    expect(assistant).toContain('role: assistant')
   })
 
   it('gives the worker the working tools with a 5-second shell, skills, and the subagent controls for a lead', () => {
@@ -60,7 +60,7 @@ describe('the bundle patch', () => {
     expect(worker).toContain("name: '@deepseek-ai/dsh-tool-skill'")
     expect(worker).toContain('customSkillDirs: !!js |-')
     expect(worker).toContain("'@deepseek-ai/dsh-agent-preset/package.json'")
-    // No official subagent tool: a lead starts helpers through the assistant's own complete-subagent; the controls message, interrupt, and wait.
+    // No official subagent tool: a lead starts nested workers through the assistant's own complete-subagent; the controls message, interrupt, and wait.
     expect(worker).not.toMatch(/dsh-tool-subagent'/u)
     expect(worker).toContain("name: '@deepseek-ai/dsh-tool-subagent-control'")
     expect(worker).not.toContain('dsh-time-context')

@@ -20,7 +20,7 @@ export const PACKAGE_NAME = '@starsharryzhu/dsh-assistant'
  */
 export const PLUGIN_ID = 'dsh-assisstant'
 
-/** The hidden router preset: each user's own conversation. */
+/** The hidden assistant preset: each user's own conversation. */
 export const PRESET_ID = 'dsh-assisstant'
 
 /** The hidden worker preset every `delegate` child of an assistant conversation runs on. */
