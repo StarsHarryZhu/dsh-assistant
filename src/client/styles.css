@@ -171,6 +171,7 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-badge { font-size: 12px; border-radius: 6px; padding: 2px 8px; }
 .dsa-badge-ok { color: #2ea44f; background: rgba(46, 164, 79, 0.15); }
 .dsa-badge-warn { color: #d4880f; background: rgba(212, 136, 15, 0.15); }
+.dsa-badge-error { color: var(--dsw-alias-state-error-primary, #c0392b); background: rgba(192, 57, 43, 0.15); }
 .dsa-badge-idle { color: var(--dsw-alias-label-secondary, #666); background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); }
 .dsa-im-bind { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .dsa-diagnosis { border: 1px solid var(--dsw-alias-border-l2, #ddd); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
@@ -219,4 +220,5 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-task-title { font-size: 14px; }
 .dsa-task-detail { margin: 0; font-size: 13px; white-space: pre-wrap; }
 .dsa-task-archived { opacity: 0.7; }
+.dsa-task-error { border-color: var(--dsw-alias-state-error-primary, #c0392b); }
 .dsa-fold { align-self: flex-start; }

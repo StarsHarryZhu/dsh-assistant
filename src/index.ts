@@ -44,6 +44,7 @@ import { parseTasks } from './shared/tasks.ts'
 import { taskLine } from './host/records/tasks.ts'
 import { RecordStore } from './host/records/store.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
+import { TaskTracker, watchSettlements } from './host/task-status.ts'
 import { OwnSubagents, adoptWorkers, claimOwnPresets } from './host/own-subagents.ts'
 import { adoptAccounts, startWechat } from './host/own-wechat.ts'
 import { SettingsWriter, guarded, noteAgent, outsideTransactions, sendHostNote } from './host/service.ts'
@@ -266,6 +267,7 @@ export function apply(ctx: Context, config: Config): void {
       return held ? { status: 'held', until: quiet.end } : { status: 'routed' }
     },
     turnFromUser: sessionId => userTurns.has(sessionId),
+    workState: worker => taskTracker.stateOf(worker),
     peakWindows: () => {
       const { offPeakWork, peakHours } = settings()
       const windows = offPeakWork ? parsePeakHours(peakHours) : undefined
@@ -329,6 +331,25 @@ export function apply(ctx: Context, config: Config): void {
   host.on('agent/created', guarded(warn, 'title', ({ agent }: { agent: AgentLike }) => {
     if (assistantRoot(agent.session)) queueMicrotask(() => { titles.apply(agent.session) })
   }) as never)
+
+  // ---- the task board follows each task's worker ----
+  const taskTracker = new TaskTracker({ now: Date.now, warn, folderOf: sessionId => service.personForSession(sessionId)?.cwd })
+  /** The assistants' agents whose messages the tracker sees, each with what puts their methods back. */
+  const watched = new Map<AgentLike, () => void>()
+  const watchAgent = (agent: AgentLike): void => {
+    if (!assistantRoot(agent.session) || watched.has(agent)) return
+    watched.set(agent, watchSettlements(agent, (message) => { taskTracker.observe(agent.session.id, message) }))
+  }
+  for (const agent of host.get('agents').list()) watchAgent(agent)
+  host.on('agent/created', guarded(warn, 'task board', ({ agent }: { agent: AgentLike }) => { watchAgent(agent) }) as never)
+  host.on('agent/disposed', guarded(warn, 'task board', ({ agent }: { agent: AgentLike }) => {
+    watched.get(agent)?.()
+    watched.delete(agent)
+  }) as never)
+  ctx.effect(() => () => {
+    for (const stop of watched.values()) stop()
+    watched.clear()
+  })
 
   // ---- the assistant list ----
   const creating = new Set<string>()
@@ -518,6 +539,7 @@ export function apply(ctx: Context, config: Config): void {
         const assistant = rootOf(parent)
         watchdog.observe(session.id, 'worker', assistant, event.type, parent === assistant ? undefined : parent)
         follow(session, assistant, event)
+        if (event.type === 'turn/start' && parent === assistant) taskTracker.started(assistant, session.id)
       }
       // Only a running worker needs its parent; one keeps it while its nested workers may still be running.
       if (event.type === 'turn/end' && !hasWorkers(session.id)) parents.delete(session.id)

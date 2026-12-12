@@ -1,20 +1,22 @@
 /**
- * The task board's file, `tasks.md`: the work the assistant conversation hands
- * to workers, kept by that conversation alone (the user's choice, 2026-12-07),
- * and read by the task board. The user reads it, so the format words are
+ * The task board's file, `tasks.md`: the work the assistant hands to workers,
+ * and read by the task board. The assistant adds its tasks and names the worker
+ * of each; whether a task is working, done, or failed the host follows from
+ * that worker (the user's choice, 2026-12-11). The user reads it, so the format words are
  * Chinese and titles and details are in the user's own words.
  *
  * Line format, one section per status:
- * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done or
- * archived task ending `· 完成 <UTC>` instead, then its details as lines
+ * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done task
+ * ending `· 完成 <UTC>` instead and a failed one `· 报错 <UTC>`, which an
+ * archived task keeps so that restoring it puts it back, then its details as lines
  * indented by two spaces. The id is the host's, four lowercase letters and
  * digits; the board refers to a task by it.
  * @module dsh-assisstant/shared/tasks
  */
-/** Where a task stands. Only the user archives, and only what is done. */
-export type TaskStatus = 'todo' | 'working' | 'done' | 'archived';
-/** The statuses the assistant conversation may set. */
-export declare const MODEL_TASK_STATUSES: readonly ["todo", "working", "done"];
+/** Where a task stands. Only the user archives, and only what is done or failed. */
+export type TaskStatus = 'todo' | 'working' | 'error' | 'done' | 'archived';
+/** The statuses the assistant may set; the others follow the task's worker. */
+export declare const MODEL_TASK_STATUSES: readonly ["todo"];
 /** One task. */
 export interface Task {
     readonly id: string;
@@ -24,8 +26,10 @@ export interface Task {
     readonly worker?: string;
     /** What it is and how it stands, in the user's words; may span lines; empty when none. */
     readonly detail: string;
-    /** When it last changed, or for a done or archived task when it was done; epoch ms. */
+    /** When it last changed, or for a done, failed, or archived task when it ended; epoch ms. */
     readonly at: number;
+    /** For an archived task: it had failed, so restoring it puts it back among the failed. */
+    readonly failed?: true;
 }
 /** The longest detail a task keeps, in characters. */
 export declare const MAX_TASK_DETAIL = 600;

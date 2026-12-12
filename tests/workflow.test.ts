@@ -121,26 +121,28 @@ describe('the assistant\'s records', () => {
 describe('the task board', () => {
   const section = assistant.slice(assistant.indexOf('## The task board'), assistant.indexOf('## When something goes wrong'))
 
-  it('is kept by the conversation alone, in the same turn, quietly', () => {
-    expect(section).toContain('You alone keep it, with `task_set`, in the same turn')
+  it('gets its tasks from the assistant, in the same turn, quietly', () => {
+    expect(section).toContain('You add its tasks with `task_set`, in the same turn')
     expect(section).toContain('never mention the board, its updates, or task ids to the user')
     expect(section).toContain('is never a reason to speak')
     expect(section).toContain('still ends with exactly `[silent]`, after its `task_set`')
   })
 
-  it('gets a working task with its worker for each delegation, and a todo for planned work', () => {
-    expect(section).toContain('`status` working, `worker` the session id `delegate` returned')
+  it('has a task with its worker for each delegation, and one without for planned work', () => {
+    expect(section).toContain('`worker` the session id `delegate` returned')
     expect(section).toContain('Each part of a big request gets its own task.')
-    expect(section).toContain('a task with `todo`')
+    expect(section).toContain('a task without a worker')
   })
 
-  it('follows every report status', () => {
-    for (const status of ['done →', 'nothing to do →', 'blocked →', 'failed and given up →']) expect(section).toContain(status)
+  it('leaves where a task stands to the host, as the worker goes', () => {
+    expect(section).toContain('**Where a task stands is the host\'s**')
+    for (const words of ['working while its worker works', 'done when the worker reports done or nothing to do', 'still working while it is blocked on the user', 'failed (with the reason as the detail\'s last line)']) expect(section).toContain(words)
+    expect(section).toContain('You never set those.')
   })
 
-  it('leaves finished and archived tasks to the user, and model research off the board', () => {
-    expect(section).toContain('Finished tasks are the user\'s.')
-    expect(section).toContain('Never remove one')
+  it('leaves done and failed tasks to the user, a failed one to retry or report, and model research off the board', () => {
+    expect(section).toContain('**A failed task** is yours to decide on')
+    expect(section).toContain('Done and failed tasks are the user\'s.')
     expect(section).toContain('leave archived ones alone')
     expect(section).toContain('`model_notes_set`')
   })

@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { AssistantSettings, Person, WorkerModel } from '../shared/settings.ts';
 import type { BalanceState } from './balance.ts';
 import type { BeatNote, WakeRequest } from './heartbeat.ts';
+import type { WorkState } from './records/tasks.ts';
 import type { PeakWindow } from '../shared/peak.ts';
 import type { AgentLike, HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts';
 /** The settings every assistant shares, as plain values. Each assistant's own are on its assistant list entry. */
@@ -106,6 +107,8 @@ export interface AssistantService {
     routeChat(person: Person, sessionId: string, send: boolean, files?: readonly string[]): RouteOutcome;
     /** Whether the session's running turn holds a message from the user, on any channel. */
     turnFromUser(sessionId: string): boolean;
+    /** Where a worker stands, when the host has seen it lately: what a task given that worker shows. */
+    workState(worker: string): WorkState | undefined;
     /** The wake-ups an assistant has waiting, soonest first. */
     wakes(person: Person): readonly WakeRequest[];
     addWake(person: Person, wake: Omit<WakeRequest, 'id'>): WakeRequest | undefined;

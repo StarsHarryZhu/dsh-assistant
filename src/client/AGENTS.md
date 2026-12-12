@@ -32,7 +32,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - `switcher.tsx` — the assistant's name in the conversation header, as the menu that switches assistants or creates one.
 - `menu.tsx` — the dropdown both menus use.
 - `im.tsx` — the IM tab: QR binding, then the account, the conversation's model and effort, the assistant's permission (also used by the settings tab), send mode, commands, the fixed settings disabled, diagnosis, reconnect, removal.
-- `board.tsx` — the task board tab: the month calendar of the schedule with the chosen day and the undated items, and the tasks by status with archive, restore, and delete.
+- `board.tsx` — the task board tab: the month calendar of the schedule with the chosen day and the undated items, and the tasks by status, failed ones in red, with archive, restore, and delete.
 - `record-row.tsx` — the plain title a record tool's call shows in the conversation.
 - `hidden-sessions.ts` — leaves assistant conversations out of the host's session lists.
 - `silent-turns.ts` — marks the host-note turns that said nothing (only thinking, or the silent reply) and did nothing, retried model requests and context rows such as the clock included, and in those that did something the silent reply's row alone, for the stylesheet to hide.

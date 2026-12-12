@@ -1,27 +1,57 @@
 /**
- * Edits of `tasks.md`, the task board: the assistant conversation's (`task_set`)
- * and the user's from the board (archive, restore, delete). Pure: text in, text
- * out. The format is `shared/tasks.ts`'s.
+ * Edits of `tasks.md`, the task board: the assistant's (`task_set`), the
+ * host's as a task's worker works and ends (`host/task-status.ts`), and the
+ * user's from the board (archive, restore, delete). Pure: text in, text out.
+ * The format is `shared/tasks.ts`'s.
  *
- * A finished task is the user's (the user's choice, 2026-12-07): the
- * conversation may reopen it, but only the user archives or deletes it, and an
- * archived one is left alone.
+ * A finished or failed task is the user's (the user's choice, 2026-12-07): only
+ * the user archives or deletes it, and an archived one is left alone. Whether a
+ * task with a worker is working, done, or failed follows that worker (the
+ * user's choice, 2026-12-11); the assistant sets only `todo`.
  * @module dsh-assisstant/host/records/tasks
  */
 
 import { MAX_TASK_DETAIL, newTaskId, parseTasks, taskDetail, taskIdOf, taskTitle, writeTasks } from '../../shared/tasks.ts'
 import type { Task } from '../../shared/tasks.ts'
 
-/** What the conversation asks of the board. */
+/** What the assistant asks of the board. */
 export interface TaskEdit {
   readonly action: 'add' | 'change' | 'remove'
   /** The task, by its id ("#a1b2") or title; for change and remove. */
   readonly match?: string | undefined
   readonly title?: string | undefined
   readonly detail?: string | undefined
-  readonly status?: 'todo' | 'working' | 'done' | undefined
+  /** Back to not started; the other statuses follow the worker. */
+  readonly status?: 'todo' | undefined
   /** The worker's session id; an empty string clears it. */
   readonly worker?: string | undefined
+}
+
+/** Where a worker stands, as the host follows it. */
+export interface WorkState {
+  readonly status: 'working' | 'done' | 'error'
+  /** For a failed worker: why, in the user's language, shown at the end of the task's detail. */
+  readonly note?: string
+}
+
+/** How the line the host adds to a failed task's detail starts. */
+export const ERROR_LINE = '错误：'
+
+/**
+ * A task as its worker's state leaves it: working, done, or failed with the
+ * reason as the last line of its detail; an earlier reason goes.
+ * @param task - a task that is not archived.
+ * @param state - its worker's state.
+ * @param now - the current instant.
+ * @returns the task.
+ */
+export function followWorker(task: Task, state: WorkState, now: number): Task {
+  const { failed: _failed, ...rest } = task
+  const kept = task.detail.split('\n').filter(line => !line.startsWith(ERROR_LINE)).join('\n')
+  const reason = state.status === 'error' && state.note !== undefined && state.note !== '' ? taskDetail(`${ERROR_LINE}${state.note}`) : ''
+  const room = MAX_TASK_DETAIL - [...reason].length - 1
+  const detail = reason === '' ? kept : [[...kept].slice(0, Math.max(0, room)).join(''), reason].filter(part => part !== '').join('\n')
+  return { ...rest, status: state.status, detail, at: now }
 }
 
 /** What the user asks of the board. */
@@ -55,14 +85,16 @@ function find(tasks: readonly Task[], match: string | undefined): Task | string 
 }
 
 /**
- * Apply the conversation's edit.
+ * Apply the assistant's edit. A task given a worker follows that worker at once:
+ * working, or done or failed when the host has already seen it end.
  * @param text - the file, undefined when absent.
  * @param edit - the edit.
  * @param now - the current instant.
  * @param random - a source of numbers in [0, 1), for a new id.
+ * @param stateOf - where a worker stands, when the host has seen it.
  * @returns the outcome.
  */
-export function editTasks(text: string | undefined, edit: TaskEdit, now: number, random?: () => number): TaskResult {
+export function editTasks(text: string | undefined, edit: TaskEdit, now: number, random?: () => number, stateOf: (worker: string) => WorkState | undefined = () => undefined): TaskResult {
   const tasks = parseTasks(text)
   const detail = edit.detail === undefined ? undefined : taskDetail(edit.detail)
   const cut = edit.detail !== undefined && [...edit.detail.trim()].length > MAX_TASK_DETAIL
@@ -70,42 +102,48 @@ export function editTasks(text: string | undefined, edit: TaskEdit, now: number,
   if (edit.action === 'add') {
     const title = taskTitle(edit.title ?? '')
     if (title === '') return { ok: false, message: 'A new task needs a title.' }
-    const task: Task = {
+    const planned: Task = {
       id: newTaskId(new Set(tasks.map(entry => entry.id)), random),
       title,
-      status: edit.status ?? (worker === undefined || worker === '' ? 'todo' : 'working'),
+      status: 'todo',
       ...(worker === undefined || worker === '' ? {} : { worker }),
       detail: detail ?? '',
       at: now,
     }
+    const task = planned.worker === undefined ? planned : followWorker(planned, stateOf(planned.worker) ?? { status: 'working' }, now)
     return { ok: true, text: writeTasks([...tasks, task]), task, cut }
   }
   const found = find(tasks, edit.match)
   if (typeof found === 'string') return { ok: false, message: found }
   if (found.status === 'archived') return { ok: false, message: `#${found.id} "${found.title}" was archived by the user; leave it as it is.` }
   if (edit.action === 'remove') {
-    if (found.status === 'done') return { ok: false, message: `#${found.id} "${found.title}" is done, and finished tasks are the user's to archive or delete on the task board; leave it.` }
+    if (found.status === 'done' || found.status === 'error') {
+      return { ok: false, message: `#${found.id} "${found.title}" ${found.status === 'done' ? 'is done' : 'failed'}, and such tasks are the user's to archive or delete on the task board; leave it.` }
+    }
     return { ok: true, text: writeTasks(tasks.filter(task => task.id !== found.id)), task: found, cut: false }
   }
   const title = edit.title === undefined ? found.title : taskTitle(edit.title)
   if (title === '') return { ok: false, message: 'The title cannot be empty.' }
   const { worker: _old, ...rest } = found
   const kept = worker === undefined ? found.worker : worker === '' ? undefined : worker
-  const changed: Task = {
+  const base: Task = {
     ...rest,
     title,
-    status: edit.status ?? found.status,
+    // A task that loses its worker is not worked on any more.
+    status: edit.status ?? (kept === undefined && found.status === 'working' ? 'todo' : found.status),
     ...(kept === undefined ? {} : { worker: kept }),
     detail: detail ?? found.detail,
     at: now,
   }
+  const handed = kept !== undefined && kept !== found.worker && edit.status === undefined
+  const changed = handed ? followWorker(base, stateOf(kept) ?? { status: 'working' }, now) : base
   return { ok: true, text: writeTasks(tasks.map(task => (task.id === found.id ? changed : task))), task: changed, cut }
 }
 
 /**
  * Apply the user's action from the board.
  * @param text - the file, undefined when absent.
- * @param action - archive (a done task), unarchive (an archived one), or delete (any).
+ * @param action - archive (a done or failed task), unarchive (an archived one, back where it was), or delete (any).
  * @param id - the task's id.
  * @returns the new text, or undefined when there is nothing to do.
  */
@@ -114,9 +152,14 @@ export function boardAction(text: string | undefined, action: BoardAction, id: s
   const task = tasks.find(entry => entry.id === id)
   if (task === undefined) return undefined
   if (action === 'delete') return writeTasks(tasks.filter(entry => entry.id !== id))
-  const from = action === 'archive' ? 'done' : 'archived'
-  if (task.status !== from) return undefined
-  return writeTasks(tasks.map(entry => (entry.id === id ? { ...entry, status: action === 'archive' ? 'archived' : 'done' } : entry)))
+  if (action === 'archive') {
+    if (task.status !== 'done' && task.status !== 'error') return undefined
+    const archived: Task = { ...task, status: 'archived', ...(task.status === 'error' ? { failed: true as const } : {}) }
+    return writeTasks(tasks.map(entry => (entry.id === id ? archived : entry)))
+  }
+  if (task.status !== 'archived') return undefined
+  const { failed, ...rest } = task
+  return writeTasks(tasks.map(entry => (entry.id === id ? { ...rest, status: failed === true ? 'error' : 'done' } : entry)))
 }
 
 /** @returns one task as the model reads it: `#a1b2 working "查机票" (worker session-…)`. */
@@ -132,9 +175,20 @@ export function taskLine(task: Task): string {
 export function openTasksText(text: string | undefined): string {
   const tasks = parseTasks(text)
   const open = tasks.filter(task => task.status === 'working' || task.status === 'todo')
+  const failed = tasks.filter(task => task.status === 'error')
   const done = tasks.filter(task => task.status === 'done').length
-  const doneText = done === 0 ? '' : ` ${done} done task${done === 1 ? '' : 's'} stay${done === 1 ? 's' : ''} for the user to archive.`
-  if (open.length === 0) return `No task on the board is open.${doneText}`
-  const more = open.length - MAX_LISTED
-  return `Open on the board:\n${open.slice(0, MAX_LISTED).map(task => `- ${taskLine(task)}`).join('\n')}${more > 0 ? `\n- and ${more} more` : ''}${doneText === '' ? '' : `\n${doneText.trim()}`}`
+  const list = (some: readonly Task[], line: (task: Task) => string): string => {
+    const more = some.length - MAX_LISTED
+    return `${some.slice(0, MAX_LISTED).map(task => `- ${line(task)}`).join('\n')}${more > 0 ? `\n- and ${more} more` : ''}`
+  }
+  const reason = (task: Task): string => {
+    const line = task.detail.split('\n').find(entry => entry.startsWith(ERROR_LINE))
+    return line === undefined ? '' : `: ${line.slice(ERROR_LINE.length)}`
+  }
+  const parts = [
+    open.length === 0 ? 'No task on the board is open.' : `Open on the board:\n${list(open, taskLine)}`,
+    failed.length === 0 ? '' : `Failed (retry with a new worker, or tell the user; the user archives them):\n${list(failed, task => `${taskLine(task)}${reason(task)}`)}`,
+    done === 0 ? '' : `${done} done task${done === 1 ? '' : 's'} stay${done === 1 ? 's' : ''} for the user to archive.`,
+  ]
+  return parts.filter(part => part !== '').join('\n')
 }

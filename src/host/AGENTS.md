@@ -47,6 +47,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `own-subagents.ts` — runs the assistant's own complete-subagent while its row is on, tells each preset when it comes and goes, claims the presets, names the tools an installed one must not bring in, puts its tools into each preset, and takes over its workers' bindings and the model notes from an installed one's folder.
 - `own-wechat.ts` — runs the assistant's own im-robot while its row is on and takes over its assistants' accounts from an installed one's folder.
 - `wechat-link.ts` — runs the page's WeChat requests against the own im-robot (bind, unbind, cancel, reconnect, diagnose, options) and mirrors its status reports, and its absence, into the stored state.
+- `task-status.ts` — the task board following each task's worker: its turns and the host's settlement notice, read from the messages handed to the assistant.
 - `board.ts` — carries out the task board's requests (archive, restore, delete) on `tasks.md`, each once.
 - `off-peak.ts` — the assistant's context on DeepSeek's peak hours, in the user's time.
 - `title.ts` — keeps each assistant conversation titled with its assistant's name.

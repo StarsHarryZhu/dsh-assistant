@@ -35,7 +35,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - `persona.ts` — `persona.md`: the adjustable lines and their change log.
 - `recall.ts` — looks up all of the above by kind, name, dates, or keywords.
 - `tidy.ts` — deletes what its date says is over, and shows the model the rest to tidy.
-- `tasks.ts` — edits of `tasks.md`: the conversation's add, change, and remove, which leave finished and archived tasks to the user, the user's archive, restore, and delete, and the open tasks as the model reads them.
+- `tasks.ts` — edits of `tasks.md`: the assistant's add, change, and remove, which leave done, failed, and archived tasks to the user, a task following its worker's state, the user's archive, restore, and delete, and the open and failed tasks as the model reads them.
 
 ## 4. Progress
 

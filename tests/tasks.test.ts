@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BoardRequests } from '../src/host/board.ts'
-import { boardAction, editTasks, openTasksText } from '../src/host/records/tasks.ts'
+import { boardAction, editTasks, followWorker, openTasksText } from '../src/host/records/tasks.ts'
+import type { WorkState } from '../src/host/records/tasks.ts'
 import { RecordStore } from '../src/host/records/store.ts'
 import { recordTools } from '../src/host/records/tools.ts'
 import { startLines } from '../src/host/unfinished.ts'
@@ -31,6 +32,8 @@ const FILE = `# 任务
 ## 未开始
 
 - [#k3f9] 整理十二月账单 · 更新 2026-12-07T10:00Z
+
+## 报错
 
 ## 已完成
 
@@ -94,7 +97,7 @@ describe('tasks.md', () => {
   })
 })
 
-describe('the conversation\'s edits', () => {
+describe('the assistant\'s edits', () => {
   it('adds a planned task, and a working one when it names its worker', () => {
     const planned = editTasks(undefined, { action: 'add', title: '整理账单' }, NOW, () => 0)
     expect(planned.ok && planned.task).toMatchObject({ id: '0000', status: 'todo', title: '整理账单', at: NOW })
@@ -105,27 +108,44 @@ describe('the conversation\'s edits', () => {
   })
 
   it('changes a task found by its id or title, keeping what is not given', () => {
-    const byId = editTasks(FILE, { action: 'change', match: '#K3F9', status: 'working', worker: 'session-w2' }, NOW)
+    const byId = editTasks(FILE, { action: 'change', match: '#K3F9', worker: 'session-w2' }, NOW)
     expect(byId.ok && byId.task).toMatchObject({ id: 'k3f9', title: '整理十二月账单', status: 'working', worker: 'session-w2', at: NOW })
-    const byTitle = editTasks(FILE, { action: 'change', match: '东京', status: 'done', detail: '最便宜的是 1 月 9 日的全日空。' }, NOW)
-    expect(byTitle.ok && byTitle.task).toMatchObject({ id: 'a1b2', status: 'done', worker: 'session-w1', detail: '最便宜的是 1 月 9 日的全日空。' })
+    const byTitle = editTasks(FILE, { action: 'change', match: '东京', detail: '最便宜的是 1 月 9 日的全日空。' }, NOW)
+    expect(byTitle.ok && byTitle.task).toMatchObject({ id: 'a1b2', status: 'working', worker: 'session-w1', detail: '最便宜的是 1 月 9 日的全日空。' })
+    // Without its worker a working task is not worked on any more.
     const cleared = editTasks(FILE, { action: 'change', match: 'a1b2', worker: '' }, NOW)
+    expect(cleared.ok && cleared.task).toMatchObject({ status: 'todo' })
     expect(cleared.ok && cleared.task.worker).toBeUndefined()
   })
 
+  it('gives a task the state its worker is already in, and lets the assistant set only todo', () => {
+    const states: Record<string, WorkState> = { 'session-done': { status: 'done' }, 'session-bad': { status: 'error', note: '员工出错了，没有做完。' } }
+    const stateOf = (worker: string) => states[worker]
+    const late = editTasks(FILE, { action: 'add', title: '订酒店', worker: 'session-done' }, NOW, () => 0.9, stateOf)
+    expect(late.ok && late.task.status).toBe('done')
+    const failed = editTasks(FILE, { action: 'change', match: 'k3f9', worker: 'session-bad', detail: '整理账单' }, NOW, undefined, stateOf)
+    expect(failed.ok && failed.task).toMatchObject({ status: 'error', detail: '整理账单\n错误：员工出错了，没有做完。' })
+    expect(failed.ok && failed.text).toContain('## 报错\n\n- [#k3f9] 整理十二月账单 · 员工 session-bad · 报错 2026-12-07T15:00Z')
+    const back = editTasks(failed.ok ? failed.text : '', { action: 'change', match: 'k3f9', status: 'todo' }, NOW)
+    expect(back.ok && back.task.status).toBe('todo')
+  })
+
   it('says which tasks a match could mean, and when none', () => {
-    const several = editTasks(FILE, { action: 'change', match: '的', status: 'done' }, NOW)
+    const several = editTasks(FILE, { action: 'change', match: '的', detail: 'x' }, NOW)
     expect(several.ok).toBe(false)
     expect(!several.ok && several.message).toContain('Several tasks match')
     const none = editTasks(FILE, { action: 'remove', match: '不存在' }, NOW)
     expect(!none.ok && none.message).toContain('No task matches "不存在". There are: #a1b2')
   })
 
-  it('leaves finished tasks for the user to archive or delete, and archived ones alone', () => {
+  it('leaves done and failed tasks for the user to archive or delete, and archived ones alone', () => {
     expect(editTasks(FILE, { action: 'remove', match: 'c7d8' }, NOW)).toMatchObject({ ok: false })
-    expect(editTasks(FILE, { action: 'change', match: 'z9y8', status: 'working' }, NOW)).toMatchObject({ ok: false })
+    const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const } : task)))
+    expect(editTasks(withError, { action: 'remove', match: 'c7d8' }, NOW)).toMatchObject({ ok: false })
+    expect(editTasks(FILE, { action: 'change', match: 'z9y8', status: 'todo' }, NOW)).toMatchObject({ ok: false })
     expect(editTasks(FILE, { action: 'remove', match: 'z9y8' }, NOW)).toMatchObject({ ok: false })
-    const reopened = editTasks(FILE, { action: 'change', match: 'c7d8', status: 'working' }, NOW)
+    // Handing a done task to a worker again opens it again.
+    const reopened = editTasks(FILE, { action: 'change', match: 'c7d8', worker: 'session-w9' }, NOW)
     expect(reopened.ok && reopened.task.status).toBe('working')
     const dropped = editTasks(FILE, { action: 'remove', match: 'k3f9' }, NOW)
     expect(dropped.ok && parseTasks(dropped.text).map(task => task.id)).toEqual(['a1b2', 'c7d8', 'z9y8'])
@@ -138,10 +158,29 @@ describe('the conversation\'s edits', () => {
     expect(text).toContain('- #k3f9 todo "整理十二月账单"')
     expect(text).not.toContain('订酒店')
     expect(text).toContain('1 done task stays for the user to archive.')
+    const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const, detail: '订新宿的酒店\n错误：员工被中途停下了，没有做完。' } : task)))
+    expect(openTasksText(withError)).toContain('Failed (retry with a new worker, or tell the user; the user archives them):\n- #c7d8 error "订酒店" (worker session-w0): 员工被中途停下了，没有做完。')
+  })
+
+  it('moves a task with its worker, keeping one reason at the end of its detail', () => {
+    const task: Task = { id: 'a1b2', title: '查机票', status: 'working', worker: 'w1', detail: '比较价格\n错误：旧的原因', at: 0 }
+    expect(followWorker(task, { status: 'error', note: '新的原因' }, NOW)).toEqual({ ...task, status: 'error', detail: '比较价格\n错误：新的原因', at: NOW })
+    expect(followWorker(task, { status: 'done' }, NOW)).toEqual({ ...task, status: 'done', detail: '比较价格', at: NOW })
+    const long = followWorker({ ...task, detail: '字'.repeat(MAX_TASK_DETAIL) }, { status: 'error', note: '原因' }, NOW)
+    expect([...long.detail]).toHaveLength(MAX_TASK_DETAIL)
+    expect(long.detail.endsWith('\n错误：原因')).toBe(true)
   })
 })
 
 describe('the user\'s requests from the board', () => {
+  it('archives a failed task and restores it among the failed', () => {
+    const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const } : task)))
+    const archived = boardAction(withError, 'archive', 'c7d8')
+    expect(archived).toContain('- [#c7d8] 订酒店 · 员工 session-w0 · 报错 2026-12-06T09:00Z')
+    expect(parseTasks(archived).find(task => task.id === 'c7d8')).toMatchObject({ status: 'archived', failed: true })
+    expect(parseTasks(boardAction(archived, 'unarchive', 'c7d8')).find(task => task.id === 'c7d8')?.status).toBe('error')
+  })
+
   it('archives only what is done, restores only what is archived, and deletes anything', () => {
     const archived = boardAction(FILE, 'archive', 'c7d8')
     expect(parseTasks(archived).find(task => task.id === 'c7d8')?.status).toBe('archived')
@@ -190,6 +229,7 @@ describe('task_set', () => {
     const tools = recordTools(role, {
       target: () => ({ store: new RecordStore(root), zone: 'Asia/Shanghai', assistant: { reminderLeadMinutes: 30, quietStart: '', quietEnd: '' } }),
       settings: () => DEFAULTS as never,
+      workState: worker => (worker === 'session-done' ? { status: 'done' } : undefined),
     }) as Tool[]
     return { root, tools, tool: tools.find(tool => tool.name === 'task_set') }
   }
@@ -207,9 +247,12 @@ describe('task_set', () => {
     const file = readFileSync(join(root, 'tasks.md'), 'utf8')
     expect(file).toContain('## 工作中\n\n- [#')
     expect(file).toContain('查机票 · 员工 session-w1 · 更新 2026-12-07T15:00Z\n  比较三家')
-    const done = await (tool as Tool).execute({ action: 'change', match: '查机票', status: 'done', detail: '最便宜的是全日空。' }, {})
-    expect(done.message).toContain('No task on the board is open. 1 done task stays for the user to archive.')
-    expect((await (tool as Tool).execute({ action: 'remove', match: '查机票' }, {})).ok).toBe(false)
+    // A worker the host has already seen finish leaves its task done at once.
+    const late = await (tool as Tool).execute({ action: 'add', title: '订酒店', worker: 'session-done' }, {})
+    expect(late.message).toMatch(/^Added: #[a-z0-9]{4} done "订酒店"/u)
+    expect(late.message).toContain('1 done task stays for the user to archive.')
+    expect((await (tool as Tool).execute({ action: 'remove', match: '订酒店' }, {})).ok).toBe(false)
+    expect((await (tool as Tool).execute({ action: 'remove', match: '查机票' }, {})).ok).toBe(true)
   })
 
   it('titles its card with the task', () => {
@@ -221,7 +264,7 @@ describe('task_set', () => {
 describe('the note after a start of the app', () => {
   it('names the tasks the board still marks as working', () => {
     const text = startLines({ own: false, workers: [], working: ['#a1b2 working "查机票" (worker session-w1)'] }, 'Asia/Shanghai', '[silent]').join('\n')
-    expect(text).toContain('Your task board still marks these as working: #a1b2 working "查机票" (worker session-w1).')
+    expect(text).toContain('Your task board still marks these as working: #a1b2 working "查机票" (worker session-w1). A worker you wake moves its task by itself')
     expect(text).toContain('`task_set`')
     expect(startLines({ own: false, workers: [] }, 'Asia/Shanghai', '[silent]').join('\n')).not.toContain('task board')
   })

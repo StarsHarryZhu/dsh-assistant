@@ -1,22 +1,24 @@
 /**
- * The task board's file, `tasks.md`: the work the assistant conversation hands
- * to workers, kept by that conversation alone (the user's choice, 2026-12-07),
- * and read by the task board. The user reads it, so the format words are
+ * The task board's file, `tasks.md`: the work the assistant hands to workers,
+ * and read by the task board. The assistant adds its tasks and names the worker
+ * of each; whether a task is working, done, or failed the host follows from
+ * that worker (the user's choice, 2026-12-11). The user reads it, so the format words are
  * Chinese and titles and details are in the user's own words.
  *
  * Line format, one section per status:
- * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done or
- * archived task ending `· 完成 <UTC>` instead, then its details as lines
+ * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done task
+ * ending `· 完成 <UTC>` instead and a failed one `· 报错 <UTC>`, which an
+ * archived task keeps so that restoring it puts it back, then its details as lines
  * indented by two spaces. The id is the host's, four lowercase letters and
  * digits; the board refers to a task by it.
  * @module dsh-assisstant/shared/tasks
  */
 
-/** Where a task stands. Only the user archives, and only what is done. */
-export type TaskStatus = 'todo' | 'working' | 'done' | 'archived'
+/** Where a task stands. Only the user archives, and only what is done or failed. */
+export type TaskStatus = 'todo' | 'working' | 'error' | 'done' | 'archived'
 
-/** The statuses the assistant conversation may set. */
-export const MODEL_TASK_STATUSES = ['todo', 'working', 'done'] as const
+/** The statuses the assistant may set; the others follow the task's worker. */
+export const MODEL_TASK_STATUSES = ['todo'] as const
 
 /** One task. */
 export interface Task {
@@ -27,8 +29,10 @@ export interface Task {
   readonly worker?: string
   /** What it is and how it stands, in the user's words; may span lines; empty when none. */
   readonly detail: string
-  /** When it last changed, or for a done or archived task when it was done; epoch ms. */
+  /** When it last changed, or for a done, failed, or archived task when it ended; epoch ms. */
   readonly at: number
+  /** For an archived task: it had failed, so restoring it puts it back among the failed. */
+  readonly failed?: true
 }
 
 /** The longest detail a task keeps, in characters. */
@@ -38,13 +42,14 @@ export const MAX_TASK_DETAIL = 600
 export const TASK_SECTIONS: readonly (readonly [TaskStatus, string])[] = [
   ['working', '工作中'],
   ['todo', '未开始'],
+  ['error', '报错'],
   ['done', '已完成'],
   ['archived', '已归档'],
 ]
 
 const HEADER = '# 任务\n\n> 助理维护：交给员工的工作。已完成的任务可以在「任务看板」里归档或删除。\n'
 /** A task's line; `小帮手` is what earlier versions wrote for 员工. */
-const TASK_LINE = /^- \[#([a-z0-9]{4})\] (.+?)(?: · (?:员工|小帮手) (\S+))? · (更新|完成) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/u
+const TASK_LINE = /^- \[#([a-z0-9]{4})\] (.+?)(?: · (?:员工|小帮手) (\S+))? · (更新|完成|报错) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/u
 const ID = /^[a-z0-9]{4}$/u
 
 /** @returns "YYYY-MM-DDTHH:MMZ". */
@@ -70,7 +75,7 @@ export function taskDetail(text: string): string {
  * @returns every well-formed task, in file order; other lines are skipped.
  */
 export function parseTasks(text: string | undefined): Task[] {
-  const tasks: { id: string; title: string; status: TaskStatus; worker?: string; detail: string[]; at: number }[] = []
+  const tasks: { id: string; title: string; status: TaskStatus; worker?: string; detail: string[]; at: number; failed?: true }[] = []
   let status: TaskStatus | undefined
   let current: (typeof tasks)[number] | undefined
   const seen = new Set<string>()
@@ -83,14 +88,14 @@ export function parseTasks(text: string | undefined): Task[] {
     }
     const match = TASK_LINE.exec(raw.trimEnd())
     if (match !== null && status !== undefined) {
-      const [, id, title, worker, , time] = match as unknown as [string, string, string, string | undefined, string, string]
+      const [, id, title, worker, word, time] = match as unknown as [string, string, string, string | undefined, string, string]
       const at = Date.parse(`${time}:00Z`)
       if (seen.has(id) || Number.isNaN(at) || title.trim() === '') {
         current = undefined
         continue
       }
       seen.add(id)
-      current = { id, title: title.trim(), status, ...(worker === undefined ? {} : { worker }), detail: [], at }
+      current = { id, title: title.trim(), status, ...(worker === undefined ? {} : { worker }), detail: [], at, ...(status === 'archived' && word === '报错' ? { failed: true as const } : {}) }
       tasks.push(current)
       continue
     }
@@ -115,7 +120,8 @@ export function writeTasks(tasks: readonly Task[]): string {
       .sort((a, b) => b.at - a.at)
       .flatMap((task) => {
         const worker = task.worker === undefined ? '' : ` · 员工 ${task.worker}`
-        const when = task.status === 'done' || task.status === 'archived' ? '完成' : '更新'
+        const when = task.status === 'error' || (task.status === 'archived' && task.failed === true) ? '报错'
+          : task.status === 'done' || task.status === 'archived' ? '完成' : '更新'
         const detail = task.detail === '' ? [] : task.detail.split('\n').map(line => `  ${line}`)
         return [`- [#${task.id}] ${task.title}${worker} · ${when} ${utc(task.at)}`, ...detail]
       })

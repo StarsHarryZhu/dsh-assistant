@@ -144,6 +144,7 @@ export function fakeService(overrides: Partial<SharedSettings> = {}, people: Per
     chatConnected: () => false,
     routeChat: () => ({ status: 'unavailable' }),
     turnFromUser: () => false,
+    workState: () => undefined,
     wakes: () => [],
     addWake: () => undefined,
     beatNotes: () => [],

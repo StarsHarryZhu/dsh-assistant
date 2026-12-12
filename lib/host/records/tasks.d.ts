@@ -1,25 +1,45 @@
 /**
- * Edits of `tasks.md`, the task board: the assistant conversation's (`task_set`)
- * and the user's from the board (archive, restore, delete). Pure: text in, text
- * out. The format is `shared/tasks.ts`'s.
+ * Edits of `tasks.md`, the task board: the assistant's (`task_set`), the
+ * host's as a task's worker works and ends (`host/task-status.ts`), and the
+ * user's from the board (archive, restore, delete). Pure: text in, text out.
+ * The format is `shared/tasks.ts`'s.
  *
- * A finished task is the user's (the user's choice, 2026-12-07): the
- * conversation may reopen it, but only the user archives or deletes it, and an
- * archived one is left alone.
+ * A finished or failed task is the user's (the user's choice, 2026-12-07): only
+ * the user archives or deletes it, and an archived one is left alone. Whether a
+ * task with a worker is working, done, or failed follows that worker (the
+ * user's choice, 2026-12-11); the assistant sets only `todo`.
  * @module dsh-assisstant/host/records/tasks
  */
 import type { Task } from '../../shared/tasks.ts';
-/** What the conversation asks of the board. */
+/** What the assistant asks of the board. */
 export interface TaskEdit {
     readonly action: 'add' | 'change' | 'remove';
     /** The task, by its id ("#a1b2") or title; for change and remove. */
     readonly match?: string | undefined;
     readonly title?: string | undefined;
     readonly detail?: string | undefined;
-    readonly status?: 'todo' | 'working' | 'done' | undefined;
+    /** Back to not started; the other statuses follow the worker. */
+    readonly status?: 'todo' | undefined;
     /** The worker's session id; an empty string clears it. */
     readonly worker?: string | undefined;
 }
+/** Where a worker stands, as the host follows it. */
+export interface WorkState {
+    readonly status: 'working' | 'done' | 'error';
+    /** For a failed worker: why, in the user's language, shown at the end of the task's detail. */
+    readonly note?: string;
+}
+/** How the line the host adds to a failed task's detail starts. */
+export declare const ERROR_LINE = "\u9519\u8BEF\uFF1A";
+/**
+ * A task as its worker's state leaves it: working, done, or failed with the
+ * reason as the last line of its detail; an earlier reason goes.
+ * @param task - a task that is not archived.
+ * @param state - its worker's state.
+ * @param now - the current instant.
+ * @returns the task.
+ */
+export declare function followWorker(task: Task, state: WorkState, now: number): Task;
 /** What the user asks of the board. */
 export type BoardAction = 'archive' | 'unarchive' | 'delete';
 /** The outcome: the new text and the task touched, or why not. */
@@ -33,18 +53,20 @@ export type TaskResult = {
     readonly message: string;
 };
 /**
- * Apply the conversation's edit.
+ * Apply the assistant's edit. A task given a worker follows that worker at once:
+ * working, or done or failed when the host has already seen it end.
  * @param text - the file, undefined when absent.
  * @param edit - the edit.
  * @param now - the current instant.
  * @param random - a source of numbers in [0, 1), for a new id.
+ * @param stateOf - where a worker stands, when the host has seen it.
  * @returns the outcome.
  */
-export declare function editTasks(text: string | undefined, edit: TaskEdit, now: number, random?: () => number): TaskResult;
+export declare function editTasks(text: string | undefined, edit: TaskEdit, now: number, random?: () => number, stateOf?: (worker: string) => WorkState | undefined): TaskResult;
 /**
  * Apply the user's action from the board.
  * @param text - the file, undefined when absent.
- * @param action - archive (a done task), unarchive (an archived one), or delete (any).
+ * @param action - archive (a done or failed task), unarchive (an archived one, back where it was), or delete (any).
  * @param id - the task's id.
  * @returns the new text, or undefined when there is nothing to do.
  */

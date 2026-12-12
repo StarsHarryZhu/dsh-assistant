@@ -31,6 +31,7 @@ import { RECALL_KINDS, recall } from './recall.ts'
 import type { RecallKind } from './recall.ts'
 import type { RecordStore } from './store.ts'
 import { editTasks, openTasksText, taskLine } from './tasks.ts'
+import type { WorkState } from './tasks.ts'
 import { namedFile } from './store.ts'
 
 /** Which user a call acts for. */
@@ -45,6 +46,8 @@ export interface RecordTarget {
 export interface RecordToolDeps {
   target(agent: AgentLike | undefined): RecordTarget | undefined
   settings(): SharedSettings
+  /** Where a worker stands, when the host has seen it lately; a task given that worker takes it. */
+  workState?(worker: string): WorkState | undefined
 }
 
 /** Tools only the assistant conversation has: deleting a whole record, what it knows about them, how it talks, and the task board. */
@@ -435,15 +438,16 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
     }),
     defineTool({
       name: 'task_set',
-      description: 'Keep the task board the user reads: the work you hand to workers, what each is doing, and where it stands. '
-        + 'Add a task when you plan or hand out work, change it as it moves, and remove one only when it is dropped before it is done. '
-        + 'Finished tasks stay until the user archives or deletes them on the board.',
+      description: 'Keep the task board the user reads: the work you hand to workers and what each is doing. '
+        + 'Add a task when you plan or hand out work, and give it the worker that has it: from then on the host keeps its status, '
+        + 'working while the worker works, done or failed when it ends. Change its title or detail as it moves, and remove one only when it is dropped before it is done. '
+        + 'Done and failed tasks stay until the user archives or deletes them on the board.',
       parameters: {
         action: { type: 'string', required: true, enum: ['add', 'change', 'remove'], description: 'add: a new task. change: new status, detail, title, or worker, given below. remove: dropped before it was done.' },
         match: { type: 'string', description: 'For change and remove: the task\'s id, such as #a1b2, or its title.' },
         title: { type: 'string', description: 'Short, in the user\'s language and words.' },
         detail: { type: 'string', description: `What it is, what the worker is doing, and how it stands, in plain words in the user's language; it replaces the old detail. At most ${MAX_TASK_DETAIL} characters.` },
-        status: { type: 'string', enum: MODEL_TASK_STATUSES, description: 'todo: planned, not handed out yet. working: a worker has it. done: finished, or given up (the detail says which). A new task with a worker is working.' },
+        status: { type: 'string', enum: MODEL_TASK_STATUSES, description: 'todo: back to not started, such as a failed task you will hand out again later. Working, done, and failed follow the worker by themselves.' },
         worker: { type: 'string', description: 'The session id of the worker that has it, from delegate\'s result; an empty string clears it.' },
       },
       output: OUTPUT,
@@ -455,9 +459,9 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
           match: args.match,
           title: args.title,
           detail: args.detail,
-          status: args.status as 'todo' | 'working' | 'done' | undefined,
+          status: args.status === 'todo' ? 'todo' : undefined,
           worker: args.worker,
-        }, now)
+        }, now, undefined, worker => deps.workState?.(worker))
         if (!result.ok) return { ok: false, message: result.message }
         target.store.write(TASKS_FILE, result.text)
         const verb = { add: 'Added', change: 'Changed', remove: 'Removed' }[action]

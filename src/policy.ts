@@ -407,6 +407,7 @@ export function apply(ctx: Context, config: Config): void {
         : { store: new RecordStore(root), zone: service.zoneFor(session), assistant: assistantSettings(person) }
     },
     settings: () => service.settings(),
+    workState: worker => service.workState(worker),
   })) ctx.effect(() => host.tools.register(tool))
 
   if (role === 'worker') {

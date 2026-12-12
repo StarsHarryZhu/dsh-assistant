@@ -243,7 +243,7 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
 }
 
 /** The statuses shown, in order; archived ones fold away below. */
-const GROUPS: readonly Exclude<TaskStatus, 'archived'>[] = ['working', 'todo', 'done']
+const GROUPS: readonly Exclude<TaskStatus, 'archived'>[] = ['working', 'todo', 'error', 'done']
 
 /** @returns an instant as "12/07 周一 10:05" in the user's zone. */
 function when(ms: number, zone: string): string {
@@ -286,17 +286,19 @@ function Tasks(props: { text: string | undefined; zone: string; person: Person; 
 function TaskCard(props: { task: Task; zone: string; act: (task: Task, action: 'archive' | 'unarchive' | 'delete') => void; t: Translate }): ReactNode {
   const { task, zone, act, t } = props
   const [confirming, setConfirming] = useState(false)
-  const finished = task.status === 'done' || task.status === 'archived'
+  const finished = task.status === 'done' || task.status === 'error' || task.status === 'archived'
+  const failed = task.status === 'error' || task.failed === true
+  const badge = task.status === 'working' ? 'dsa-badge-ok' : task.status === 'error' ? 'dsa-badge-error' : 'dsa-badge-idle'
   return (
     <article className={`dsa-task dsa-task-${task.status}`}>
       <div className="dsa-row">
         <strong className="dsa-task-title">{task.title}</strong>
-        <span className={`dsa-badge ${task.status === 'working' ? 'dsa-badge-ok' : 'dsa-badge-idle'}`}>{t(`board.status.${task.status}`)}</span>
+        <span className={`dsa-badge ${badge}`}>{t(`board.status.${task.status}`)}</span>
       </div>
       {task.detail !== '' && <p className="dsa-task-detail">{task.detail}</p>}
       <p className="dsa-note">
         {[task.worker === undefined ? '' : t('board.tasks.worker', { id: task.worker.length > 14 ? `${task.worker.slice(0, 14)}…` : task.worker }),
-          t(finished ? 'board.tasks.finished' : 'board.tasks.updated', { when: when(task.at, zone) })].filter(Boolean).join(' · ')}
+          t(failed ? 'board.tasks.failed' : finished ? 'board.tasks.finished' : 'board.tasks.updated', { when: when(task.at, zone) })].filter(Boolean).join(' · ')}
       </p>
       {finished && (confirming
         ? (
@@ -308,7 +310,7 @@ function TaskCard(props: { task: Task; zone: string; act: (task: Task, action: '
         )
         : (
           <div className="dsa-row">
-            {task.status === 'done'
+            {task.status !== 'archived'
               ? <button type="button" className="dsa-button" onClick={() => { act(task, 'archive') }}>{t('board.archive')}</button>
               : <button type="button" className="dsa-button" onClick={() => { act(task, 'unarchive') }}>{t('board.unarchive')}</button>}
             <button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('board.delete')}</button>
