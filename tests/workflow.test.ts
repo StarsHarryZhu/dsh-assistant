@@ -140,11 +140,11 @@ describe('the task board', () => {
     expect(section).toContain('You never set those.')
   })
 
-  it('leaves done and failed tasks to the user, a failed one to retry or report, and model research off the board', () => {
+  it('leaves done and failed tasks to the user, a failed one to retry or report, and the host\'s model research alone', () => {
     expect(section).toContain('**A failed task** is yours to decide on')
     expect(section).toContain('Done and failed tasks are the user\'s.')
     expect(section).toContain('leave archived ones alone')
-    expect(section).toContain('`model_notes_set`')
+    expect(section).toContain('The host files its own look-ups of worker models there (「更新模型信息：…」); leave those tasks alone.')
   })
 })
 
@@ -286,14 +286,13 @@ describe('other plugins\' tools', () => {
 })
 
 describe('the assistant\'s choice of a worker\'s model', () => {
-  it('picks by the model notes, has missing or old ones researched at once and recorded, and keeps it from the user', () => {
+  it('picks by the model notes, leaves their research to the host, and keeps it from the user', () => {
     expect(assistant).toContain('## Choosing a worker\'s model')
     expect(assistant).toContain('**Pick by the notes** for every task')
-    expect(assistant).toContain('start one more worker with no `cwd`, whose task is to search the web for those models')
-    expect(assistant).toContain('more than 90 days old')
-    expect(assistant).toContain('It never waits for off-peak hours.')
-    expect(assistant).toContain('record each model with `model_notes_set`; when the report is all the turn holds, reply exactly `[silent]`.')
-    expect(assistant).toContain('Never tell the user about models, notes, or this research.')
+    expect(assistant).toContain('**The host keeps the notes current itself**')
+    expect(assistant).toContain('Never start such research yourself, and never tell the user about models or their notes.')
+    expect(assistant).not.toContain('more than 90 days old')
+    expect(assistant).toContain('add that to its model\'s notes with `model_notes_set`')
   })
 
   it('asks before forcing a task onto a model that does not fit it, and continues a worker stopped by its model instead of starting over', () => {

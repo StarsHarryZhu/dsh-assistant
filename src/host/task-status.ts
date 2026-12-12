@@ -163,12 +163,13 @@ const METHODS = ['followup', 'steer'] as const
 const WATCHED = Symbol.for('dsh-assisstant.settlements')
 
 /**
- * Show every message the host hands an assistant's agent to `seen` first; each passes on unchanged.
+ * Show every message the host hands an assistant's agent to `seen` first; each passes on unchanged, unless
+ * `seen` keeps it from the assistant (the host's own model research, whose report is for no one).
  * @param agent - an assistant conversation's agent.
- * @param seen - called with each message; whatever it throws stays inside.
+ * @param seen - called with each message, true to keep it from the agent; whatever it throws stays inside, and the message goes on.
  * @returns puts the agent's own methods back.
  */
-export function watchSettlements(agent: AgentLike, seen: (message: unknown) => void): () => void {
+export function watchSettlements(agent: AgentLike, seen: (message: unknown) => boolean | void): () => void {
   const target = agent as unknown as Record<string | symbol, unknown>
   if (target[WATCHED] === true) return () => {}
   const restores: (() => void)[] = []
@@ -177,11 +178,13 @@ export function watchSettlements(agent: AgentLike, seen: (message: unknown) => v
     if (typeof original !== 'function') continue
     const own = Object.prototype.hasOwnProperty.call(target, name)
     target[name] = (message: unknown, ...rest: unknown[]): unknown => {
+      let kept = false
       try {
-        seen(message)
+        kept = seen(message) === true
       } catch {
         // The message is delivered whatever happens here.
       }
+      if (kept) return undefined
       return (original as (message: unknown, ...rest: unknown[]) => unknown).call(agent, message, ...rest)
     }
     restores.push(own ? () => { target[name] = original } : () => { delete target[name] })

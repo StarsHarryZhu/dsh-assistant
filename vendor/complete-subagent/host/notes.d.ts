@@ -62,6 +62,8 @@ export declare class ModelNotes {
      * @returns the stored note, if any.
      */
     get(model: string): ModelNote | undefined;
+    /** @returns every stored note. */
+    all(): ModelNote[];
     /**
      * Store a note, replacing any earlier one on the same model. The cache is
      * updated first, so a failed write still shows the note for the life of

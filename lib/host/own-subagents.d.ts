@@ -10,8 +10,11 @@
  * @module dsh-assisstant/host/own-subagents
  */
 import type { Context } from '@deepseek-ai/cordis';
+import type { WorkerRequest } from '../../vendor/complete-subagent/index.js';
+import type { ModelNote } from '../../vendor/complete-subagent/host/notes.js';
 import type { Terms } from '../../vendor/complete-subagent/host/terms.js';
 import type { WorkerModel } from '../shared/settings.ts';
+import type { AgentLike } from './types.ts';
 /** The services the copy needs before it can start. */
 export declare const SUBAGENT_SERVICES: readonly string[];
 /**
@@ -51,6 +54,16 @@ export declare class OwnSubagents {
      * @param changed - called whenever the copy has started, before its tools arrive, or stopped.
      */
     mount(preset: Context, changed?: () => void): void;
+    /**
+     * Start a worker of an assistant as `delegate` would, with no folder.
+     * @param parent - the assistant's live agent.
+     * @param request - the task, and the model when not the first ticked one.
+     * @returns the worker's id.
+     * @throws while the copy is off, or when the host refuses the start.
+     */
+    startWorker(parent: AgentLike, request: WorkerRequest): Promise<string>;
+    /** @returns the model notes table, or undefined while the copy is off. */
+    notes(): readonly ModelNote[] | undefined;
     /** @param models - the models workers may run, in order. */
     setChildModels(models: readonly WorkerModel[]): void;
 }

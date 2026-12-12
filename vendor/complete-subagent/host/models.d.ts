@@ -74,10 +74,16 @@ export declare function chooseRoute(options: {
  */
 export declare function noteLine(note: ModelNote): string;
 /**
+ * Who has models without notes, or with old ones, looked up: the parent, told so in the description,
+ * or the package that carries the copy, which then starts the research itself.
+ */
+export type NotesResearch = 'parent' | 'host';
+/**
  * The model-selection paragraph of a delegation tool's description.
  * @param models - the settings list.
  * @param ownModel - false keeps the child off the parent's own model when models are listed.
  * @param noteOf - the stored note on a model, shown under its entry.
+ * @param research - who has missing and old notes looked up.
  * @returns the text the parent reads.
  */
-export declare function describeModels(models: readonly ChildModel[], ownModel?: boolean, noteOf?: (model: string) => ModelNote | undefined): string;
+export declare function describeModels(models: readonly ChildModel[], ownModel?: boolean, noteOf?: (model: string) => ModelNote | undefined, research?: NotesResearch): string;

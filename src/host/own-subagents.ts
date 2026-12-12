@@ -14,11 +14,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { embed, inject } from '../../vendor/complete-subagent/index.js'
-import type { EmbeddedSubagents } from '../../vendor/complete-subagent/index.js'
+import type { EmbeddedSubagents, WorkerRequest } from '../../vendor/complete-subagent/index.js'
+import type { ModelNote } from '../../vendor/complete-subagent/host/notes.js'
 import { claimPresets } from '../../vendor/complete-subagent/host/scope.js'
 import type { Terms } from '../../vendor/complete-subagent/host/terms.js'
 import { PRESET_ID, WORKER_PRESET_ID } from '../shared/settings.ts'
 import type { WorkerModel } from '../shared/settings.ts'
+import type { AgentLike } from './types.ts'
 
 /** The services the copy needs before it can start. */
 export const SUBAGENT_SERVICES: readonly string[] = inject
@@ -73,6 +75,8 @@ export class OwnSubagents {
       // A forked worker would carry the whole lifelong conversation.
       withhold: { [PRESET_ID]: ['delegate_fork'] },
       terms: WORKER_TERMS,
+      // The settings row has the models looked up itself (`model-research.ts`), so the assistant is never asked to.
+      notesResearch: 'host',
     })
     if (copy === undefined) return
     copy.setChildModels(this.models)
@@ -98,6 +102,23 @@ export class OwnSubagents {
     this.presets.set(preset, changed)
     preset.effect(() => () => { this.presets.delete(preset) })
     this.copy?.mount(preset)
+  }
+
+  /**
+   * Start a worker of an assistant as `delegate` would, with no folder.
+   * @param parent - the assistant's live agent.
+   * @param request - the task, and the model when not the first ticked one.
+   * @returns the worker's id.
+   * @throws while the copy is off, or when the host refuses the start.
+   */
+  async startWorker(parent: AgentLike, request: WorkerRequest): Promise<string> {
+    if (this.copy === undefined) throw new Error('the assistant\'s complete-subagent is off')
+    return this.copy.startWorker(parent as never, request)
+  }
+
+  /** @returns the model notes table, or undefined while the copy is off. */
+  notes(): readonly ModelNote[] | undefined {
+    return this.copy?.notes()
   }
 
   /** @param models - the models workers may run, in order. */

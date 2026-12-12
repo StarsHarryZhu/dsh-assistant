@@ -86,6 +86,11 @@ export class ModelNotes {
         this.cache ??= this.load();
         return this.cache.get(model);
     }
+    /** @returns every stored note. */
+    all() {
+        this.cache ??= this.load();
+        return [...this.cache.values()];
+    }
     /**
      * Store a note, replacing any earlier one on the same model. The cache is
      * updated first, so a failed write still shows the note for the life of

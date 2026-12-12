@@ -64,9 +64,10 @@ export declare class TaskTracker {
     private prune;
 }
 /**
- * Show every message the host hands an assistant's agent to `seen` first; each passes on unchanged.
+ * Show every message the host hands an assistant's agent to `seen` first; each passes on unchanged, unless
+ * `seen` keeps it from the assistant (the host's own model research, whose report is for no one).
  * @param agent - an assistant conversation's agent.
- * @param seen - called with each message; whatever it throws stays inside.
+ * @param seen - called with each message, true to keep it from the agent; whatever it throws stays inside, and the message goes on.
  * @returns puts the agent's own methods back.
  */
-export declare function watchSettlements(agent: AgentLike, seen: (message: unknown) => void): () => void;
+export declare function watchSettlements(agent: AgentLike, seen: (message: unknown) => boolean | void): () => void;

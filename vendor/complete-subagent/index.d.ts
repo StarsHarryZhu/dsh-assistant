@@ -34,7 +34,10 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { ChildModel, ChildModelInput } from './shared/settings.ts';
+import type { NotesResearch } from './host/models.ts';
+import type { ModelNote } from './host/notes.ts';
 import type { Terms } from './host/terms.ts';
+import type { AgentLike } from './host/types.ts';
 export declare const name = "complete-subagent";
 export declare const inject: string[];
 export interface Config {
@@ -75,6 +78,21 @@ export interface EmbedOptions {
     readonly withhold?: Readonly<Record<string, readonly string[]>>;
     /** What the copy calls the agents it starts, in every text a model reads; omitted, the standalone wording. */
     readonly terms?: Terms;
+    /**
+     * 'host' when the package starts the research on models without notes itself (with {@link EmbeddedSubagents.startWorker}):
+     * the `delegate` description then only says they are being looked up. Omitted, the parent is told to start it.
+     */
+    readonly notesResearch?: NotesResearch;
+}
+/** A child a package starts itself. */
+export interface WorkerRequest {
+    /** A short label, for display. */
+    readonly description: string;
+    /** The complete task. */
+    readonly prompt: string;
+    /** One of the listed models, `provider/model`; omitted, the first. */
+    readonly model?: string;
+    readonly reasoningEffort?: string;
 }
 /** An embedded copy; its children run only the models set here. */
 export interface EmbeddedSubagents extends CompleteSubagentService {
@@ -85,6 +103,17 @@ export interface EmbeddedSubagents extends CompleteSubagentService {
      * @returns takes them out again.
      */
     mount(ctx: Context): () => void;
+    /**
+     * Start a child of a parent as `delegate` would, with no folder, on the preset
+     * and the models set here; it reports to the parent like any other.
+     * @param parent - the parent's live agent.
+     * @param request - the task and the model.
+     * @returns the child's id.
+     * @throws when the copy has stopped, the model is not listed, or the host refuses the start.
+     */
+    startWorker(parent: AgentLike, request: WorkerRequest): Promise<string>;
+    /** @returns the model notes table, as the tools read it. */
+    notes(): readonly ModelNote[];
 }
 export declare const Config: z<Config>;
 /**

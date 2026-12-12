@@ -148,10 +148,19 @@ export function noteLine(note) {
  * choose from them.
  * @param models - the settings list, not empty.
  * @param noteOf - the stored note on a model.
+ * @param researcher - who has missing and old notes looked up.
  * @returns the paragraph.
  */
-function notesParagraph(models, noteOf) {
+function notesParagraph(models, noteOf, researcher) {
     const missing = models.map(modelKey).filter(key => noteOf(key) === undefined);
+    if (researcher === 'host') {
+        return [
+            ...missing.length === 0 ? [] : [`No notes yet on ${missing.join(', ')}: they are being looked up for you. Until a model has a note, choose by its name.`],
+            `Choose each child's model and effort from these notes. When no listed model's notes fit a task, do not force the task onto one anyway: `
+                + 'ask your user first, and try a model only with their permission. '
+                + `Record what you learn later, such as a model doing poorly at some kind of work, with \`${NOTES_TOOL}\`.`,
+        ].join('\n');
+    }
     const research = 'start one research child that can search the web, beside the real work, and ask it to look up each of these models '
         + 'in its provider\'s documentation, model card, and pricing and in independent evaluations, and to report its strengths, weaknesses, '
         + 'speed, and price, and which reasoning effort suits light, normal, and hard work';
@@ -171,9 +180,10 @@ function notesParagraph(models, noteOf) {
  * @param models - the settings list.
  * @param ownModel - false keeps the child off the parent's own model when models are listed.
  * @param noteOf - the stored note on a model, shown under its entry.
+ * @param research - who has missing and old notes looked up.
  * @returns the text the parent reads.
  */
-export function describeModels(models, ownModel = true, noteOf = () => undefined) {
+export function describeModels(models, ownModel = true, noteOf = () => undefined, research = 'parent') {
     const efforts = (entry) => entry.reasoningEfforts.length === 0
         ? 'any effort it supports'
         : `efforts ${entry.reasoningEfforts.join(', ')}`;
@@ -189,7 +199,7 @@ export function describeModels(models, ownModel = true, noteOf = () => undefined
             'Model: the child runs one of these models, never your own. Omit `model` to use the first; `reasoning_effort` applies to the model the child runs.',
             ...entries,
             'An omitted effort uses the model\'s default, or its first listed effort when the default is not listed.',
-            notesParagraph(models, noteOf),
+            notesParagraph(models, noteOf, research),
         ].join('\n');
     }
     return [
@@ -198,6 +208,6 @@ export function describeModels(models, ownModel = true, noteOf = () => undefined
         'Other models you may choose with `model`:',
         ...entries,
         'On another model, an omitted effort uses that model\'s default, or its first listed effort when the default is not listed.',
-        notesParagraph(models, noteOf),
+        notesParagraph(models, noteOf, research),
     ].join('\n');
 }

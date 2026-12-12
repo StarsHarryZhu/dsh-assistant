@@ -12,6 +12,7 @@ import type { AssistantService } from '../src/host/service.ts'
 import type { ImLoginState } from '../src/host/types.ts'
 import type { OwnWechatOptions } from '../src/host/own-wechat.ts'
 import { FakeContext, fakeAgent, fakeSession } from './helpers.ts'
+import { parseTasks } from '../src/shared/tasks.ts'
 
 const own = vi.hoisted(() => ({
   subagents: undefined as unknown as object,
@@ -37,7 +38,7 @@ class Registry {
 const mounted: FakeContext[] = []
 afterEach(() => { for (const ctx of mounted.splice(0)) ctx.dispose() })
 
-function setup(initial: Record<string, unknown> = {}, host: { registry?: Registry; services?: Record<string, unknown>; rows?: boolean } = {}) {
+function setup(initial: Record<string, unknown> = {}, host: { registry?: Registry; services?: Record<string, unknown>; rows?: boolean; subagents?: Record<string, unknown> } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsa-plugin-'))
   const store: Record<string, unknown> = { ...initial }
   const config = new Proxy({}, { get: (_target, key: string) => ({ get: () => store[key] }) })
@@ -55,7 +56,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   const wechat: { options?: OwnWechatOptions } = {}
   // The own copies are replaced by recorders here; their modules have specs with the real vendored code.
   const starts: unknown[] = []
-  own.subagents = { start: (row: unknown) => { starts.push(row) }, running: false, mount: () => undefined, setChildModels: (models: unknown) => { childModels.push(models) } }
+  own.subagents = { start: (row: unknown) => { starts.push(row) }, running: false, mount: () => undefined, setChildModels: (models: unknown) => { childModels.push(models) }, notes: () => undefined, startWorker: async () => 'w', ...host.subagents }
   own.startWechat = (_scope: unknown, options: OwnWechatOptions) => {
     wechat.options = options
     return {
@@ -151,6 +152,48 @@ describe('a due reminder', () => {
     const chunks: unknown[] = []
     for await (const chunk of stream({ sessionId: 's-mom', messages }, next) as AsyncIterable<unknown>) chunks.push(chunk)
     expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: '该吃药了。' })
+  })
+})
+
+describe('the worker models', () => {
+  it('are looked up by a worker the settings row starts under the assistant, filed on its board, whose report wakes no one', async () => {
+    vi.useFakeTimers()
+    try {
+      const folder = mkdtempSync(join(tmpdir(), 'dsa-research-'))
+      const started: { request: { description: string; prompt: string } }[] = []
+      const { ctx, registry } = setup({ people: [{ id: 'mom', name: '阿福', cwd: folder, sessionId: 's-mom' }] }, {
+        subagents: {
+          running: true,
+          notes: () => [],
+          startWorker: async (_parent: unknown, request: { description: string; prompt: string }) => {
+            started.push({ request })
+            return 'research-1'
+          },
+        },
+      })
+      await vi.advanceTimersByTimeAsync(61_000)
+      expect(started).toHaveLength(1)
+      expect(started[0]?.request.prompt).toContain('- deepseek-account/deepseek-flash')
+      const tasks = parseTasks(readFileSync(join(folder, 'tasks.md'), 'utf8'))
+      expect(tasks).toMatchObject([{ title: '更新模型信息：deepseek-flash', worker: 'research-1', status: 'working' }])
+      // Its report goes to no one; any other worker's still reaches the assistant.
+      registry.presets.set('s-mom', 'dsh-assisstant')
+      const delivered: unknown[] = []
+      const agent = { ...fakeAgent(fakeSession('s-mom')), followup: (message: unknown) => { delivered.push(message) } }
+      ctx.emit('agent/created', { agent })
+      const settled = (worker: string) => ({
+        role: 'user',
+        content: [{ type: 'text', text: `Background subagent ${worker} finished and will do no further work unless you send it more.` }, { type: 'text', text: 'Its closing message:' }, { type: 'text', text: 'Status: done' }],
+        source: { kind: 'subagent-settled', senderSessionId: worker },
+      })
+      agent.followup(settled('research-1'))
+      agent.followup(settled('w-real'))
+      expect(delivered).toEqual([settled('w-real')])
+      expect(parseTasks(readFileSync(join(folder, 'tasks.md'), 'utf8'))[0]?.status).toBe('done')
+      expect(ctx.warnings).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

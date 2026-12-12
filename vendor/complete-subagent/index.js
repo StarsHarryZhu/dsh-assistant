@@ -35,7 +35,7 @@ import { join } from 'node:path';
 import z from '@deepseek-ai/schemastery';
 import { DEFAULT_TIMEOUT_SECONDS, MIN_TIMEOUT_SECONDS, PLUGIN_ID, modelKey, readChildPreset, readMaxDepth, readModels, readOwnModel, readPresets, readTimeout } from "./shared/settings.js";
 import { withinCall } from "./host/call-scope.js";
-import { canStart, createDelegateTool } from "./host/delegate.js";
+import { canStart, createDelegateTool, startChild } from "./host/delegate.js";
 import { routeOf } from "./host/models.js";
 import { createNotesTool } from "./host/notes-tool.js";
 import { ModelNotes, defaultNotesFile } from "./host/notes.js";
@@ -254,6 +254,7 @@ function start(ctx, config, own) {
         notes,
         maxDepth,
         words,
+        ...own?.notesResearch === undefined ? {} : { notesResearch: own.notesResearch },
     };
     const sites = new Set();
     let disposed = false;
@@ -343,6 +344,19 @@ function start(ctx, config, own) {
         })];
     return {
         mount,
+        async startWorker(parent, request) {
+            if (disposed)
+                throw new Error(`${PLUGIN_ID} has stopped`);
+            const args = {
+                description: request.description,
+                prompt: request.prompt,
+                ...request.model === undefined ? {} : { model: request.model },
+                ...request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort },
+            };
+            // Nothing cancels a start the package makes on its own; the host still bounds it.
+            return startChild(deps, { tool: 'delegate', parent, models: models(), ownModel: false, args, signal: new AbortController().signal });
+        },
+        notes: () => notes.all(),
         setChildModels(list) {
             if (childPreset === undefined || disposed)
                 return;

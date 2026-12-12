@@ -46,10 +46,11 @@ import { itemsFromDdl, markSent } from './host/records/calendar.ts'
 import type { DueReminder } from './host/records/calendar.ts'
 import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
-import { taskLine } from './host/records/tasks.ts'
+import { editTasks, taskLine } from './host/records/tasks.ts'
 import { RecordStore } from './host/records/store.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
-import { TaskTracker, watchSettlements } from './host/task-status.ts'
+import { TaskTracker, settledState, watchSettlements } from './host/task-status.ts'
+import { ModelResearch, fingerprintOf } from './host/model-research.ts'
 import { OwnSubagents, adoptWorkers, claimOwnPresets } from './host/own-subagents.ts'
 import { adoptAccounts, startWechat } from './host/own-wechat.ts'
 import { SettingsWriter, guarded, noteAgent, outsideTransactions, sendHostNote } from './host/service.ts'
@@ -141,6 +142,7 @@ interface HostContext {
   get(name: 'schedule'): ScheduleLike | undefined
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
+  get(name: 'llm'): { resolveModelInfo?(provider: string, model: string): Promise<Parameters<typeof fingerprintOf>[0]> } | undefined
   on(name: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): () => void
 }
 
@@ -343,7 +345,12 @@ export function apply(ctx: Context, config: Config): void {
   const watched = new Map<AgentLike, () => void>()
   const watchAgent = (agent: AgentLike): void => {
     if (!assistantRoot(agent.session) || watched.has(agent)) return
-    watched.set(agent, watchSettlements(agent, (message) => { taskTracker.observe(agent.session.id, message) }))
+    watched.set(agent, watchSettlements(agent, (message) => {
+      taskTracker.observe(agent.session.id, message)
+      // The host's own model research reports to no one.
+      const settled = settledState(message)
+      return settled !== undefined && research.settled(settled.worker, settled.state)
+    }))
   }
   for (const agent of host.get('agents').list()) watchAgent(agent)
   host.on('agent/created', guarded(warn, 'task board', ({ agent }: { agent: AgentLike }) => { watchAgent(agent) }) as never)
@@ -592,7 +599,11 @@ export function apply(ctx: Context, config: Config): void {
     if (preset === PRESET_ID && event.type === 'user/message') {
       const source = (event as { data?: { source?: { kind?: unknown; clientTimeZone?: unknown } } }).data?.source
       if (typeof source?.clientTimeZone === 'string') service.markInput(session.id, 'web')
-      if (source?.kind === 'user') userTurns.add(session.id)
+      if (source?.kind === 'user') {
+        userTurns.add(session.id)
+        const person = service.personForSession(session.id)
+        if (person !== undefined) research.used(person.id)
+      }
     }
     if (preset === PRESET_ID && event.type === 'turn/start') userTurns.delete(session.id)
     if (preset === PRESET_ID && event.type === 'turn/end') {
@@ -653,6 +664,57 @@ export function apply(ctx: Context, config: Config): void {
       warn(`could not move the schedule of ${person.name}: ${String(error)}`)
     }
   }
+  // ---- worker models looked up by the host ----
+  const research = new ModelResearch({
+    file: join(dataDirectory(), 'model-research.json'),
+    now: Date.now,
+    warn,
+    models: () => settings().workerModels,
+    notes: () => subagents.notes(),
+    fingerprint: async (model) => {
+      try {
+        const llm = host.get('llm')
+        return llm?.resolveModelInfo === undefined ? undefined : fingerprintOf(await llm.resolveModelInfo(model.provider, model.model))
+      } catch {
+        // A provider that is signed out or gone cannot describe its model now; nothing changes then.
+        return undefined
+      }
+    },
+    offPeak: (at) => {
+      const windows = service.peakWindows()
+      return windows === undefined || peakSpanAt(windows, at) === undefined
+    },
+    start: async (preferred, run, models) => {
+      const ready = (person: Person): boolean => person.sessionId !== undefined && person.cwd !== undefined
+      const person = people.find(entry => entry.id === preferred && ready(entry)) ?? people.find(ready)
+      if (person === undefined || !subagents.running) return undefined
+      const resolved = await host.get('sessionController')?.resolveAgent(person.sessionId as string)
+      if (resolved === undefined || !('agent' in resolved)) return undefined
+      const worker = await subagents.startWorker(resolved.agent, run)
+      // The worker runs now: nothing after this may lose it.
+      try {
+        const store = new RecordStore(person.cwd as string)
+        const title = `更新模型信息：${models.map(model => model.slice(model.indexOf('/') + 1)).join('、')}`
+        const added = editTasks(store.read(TASKS_FILE), { action: 'add', title, detail: '查这些模型擅长和不擅长什么、各档推理强度适合什么活，记进员工模型的说明里。', worker }, Date.now(), undefined, id => taskTracker.stateOf(id))
+        if (added.ok) store.write(TASKS_FILE, added.text)
+      } catch (error) {
+        warn(`model research: could not file worker ${worker} on the task board of ${person.name}: ${String(error)}`)
+      }
+      return worker
+    },
+  })
+  const researchSoon = (): void => { background('model research', () => research.check()) }
+  let researchedModels = JSON.stringify(settings().workerModels)
+  const firstResearch = setTimeout(researchSoon, 60_000)
+  firstResearch.unref?.()
+  const hourly = setInterval(researchSoon, 3_600_000)
+  hourly.unref?.()
+  ctx.effect(() => () => {
+    clearTimeout(firstResearch)
+    clearInterval(hourly)
+  })
+  host.on('llm/adapters-updated', guarded(warn, 'model research', researchSoon) as never)
+
   const minute = setInterval(guarded(warn, 'minute timer', () => {
     watchdog.tick()
     ledger.alive()
@@ -706,6 +768,11 @@ export function apply(ctx: Context, config: Config): void {
       session?.append('sandbox/mode', { mode: assistantSettings(person).sandboxMode })
     }
     pushWorkerModels()
+    const ticked = JSON.stringify(settings().workerModels)
+    if (ticked !== researchedModels) {
+      researchedModels = ticked
+      researchSoon()
+    }
     retitle()
     background('assistant list', reconcile)
     background('WeChat request', () => link.handle(readWechatRequest(live(config?.wechatRequest))))

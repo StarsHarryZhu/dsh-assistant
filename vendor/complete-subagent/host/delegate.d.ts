@@ -13,6 +13,7 @@
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { ChildModel } from '../shared/settings.ts';
 import type { AccessDeps } from './access.ts';
+import type { NotesResearch } from './models.ts';
 import type { ModelNotes } from './notes.ts';
 import type { AgentLike, DelegateTool, LlmLike, SubagentsLike } from './types.ts';
 /** What the delegation tools read. */
@@ -30,6 +31,17 @@ export interface DelegateDeps extends AccessDeps {
     readonly notes?: ModelNotes;
     /** Depth limit of this copy; undefined uses the host's setting. */
     readonly maxDepth?: number;
+    /** Who has missing and old model notes looked up; the parent unless set. */
+    readonly notesResearch?: NotesResearch;
+}
+/** The arguments of one delegation call. */
+export interface DelegateArgs {
+    readonly description: string;
+    readonly prompt: string;
+    readonly cwd?: string;
+    readonly writable_paths?: string[];
+    readonly model?: string;
+    readonly reasoning_effort?: string;
 }
 /**
  * Build one delegation tool for the current settings. The model list is fixed
@@ -42,6 +54,22 @@ export interface DelegateDeps extends AccessDeps {
  * @returns a registry-ready definition.
  */
 export declare function createDelegateTool(tool: DelegateTool, models: readonly ChildModel[], deps: DelegateDeps): ToolDefinition;
+/**
+ * Start one child: decide its access and model, bind it to its parent, and
+ * hand it to the host. A delegation call does this, and so does a package that
+ * carries its own copy and starts a worker itself.
+ * @param deps - shared state and services.
+ * @param request - the backend, the parent, the model list and rule, the call's fields, and its cancellation.
+ * @returns the child's id.
+ */
+export declare function startChild(deps: DelegateDeps, request: {
+    readonly tool: DelegateTool;
+    readonly parent: AgentLike;
+    readonly models: readonly ChildModel[];
+    readonly ownModel: boolean;
+    readonly args: DelegateArgs;
+    readonly signal: AbortSignal;
+}): Promise<string>;
 /**
  * Whether an agent may delegate on a backend now: the backend is registered
  * and the agent is below the depth limit, this copy's own or else the user's.

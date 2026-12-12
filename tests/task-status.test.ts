@@ -108,4 +108,13 @@ describe('watching the messages an assistant is handed', () => {
     expect(seen).toEqual(['a', 'b'])
     expect(delivered.at(-1)).toEqual(['followup', 'c'])
   })
+
+  it('keeps a message from the assistant when asked to', () => {
+    const delivered: unknown[] = []
+    const agent = { followup: (message: unknown) => { delivered.push(message); return 'sent' }, steer: (message: unknown) => { delivered.push(message) } }
+    watchSettlements(agent as never, message => message === 'research report')
+    expect(agent.followup('research report')).toBeUndefined()
+    expect(agent.followup('a report for the user')).toBe('sent')
+    expect(delivered).toEqual(['a report for the user'])
+  })
 })

@@ -31,7 +31,7 @@ export function createDelegateTool(tool, models, deps) {
     const provider = DELEGATE_TOOLS[tool];
     // A fork continues the parent's conversation, so its own model stays the default there.
     const ownModel = provider === 'spawn' ? deps.ownModel !== false : true;
-    const describe = () => delegateDescription(tool, describeModels(models, ownModel, model => deps.notes?.get(model)));
+    const describe = () => delegateDescription(tool, describeModels(models, ownModel, model => deps.notes?.get(model), deps.notesResearch));
     const definition = defineTool({
         name: tool,
         description: describe(),
@@ -62,57 +62,70 @@ export function createDelegateTool(tool, models, deps) {
         },
         isConcurrencySafe: () => true,
         async execute(raw, exec) {
-            const args = raw;
             const parent = exec.agent;
             if (parent === undefined)
                 throw new Error(`${tool} requires a calling agent`);
-            const access = await decideAccess(deps, { parent, cwd: args.cwd, writablePaths: args.writable_paths, signal: exec.signal });
-            const route = await chooseRoute({
-                parent,
-                models,
-                request: { model: args.model, reasoning_effort: args.reasoning_effort },
-                llm: deps.llm(),
-                signal: exec.signal,
-                ownModel,
-            });
-            exec.signal.throwIfAborted();
-            const maxDepth = deps.maxDepth ?? deps.subagents.resolveMaxDepth();
-            // The fork backend inherits the parent's context, so only spawn may select a preset.
-            const agentPreset = provider === 'spawn' ? deps.childPreset : undefined;
-            const childId = deps.newId?.() ?? randomUUID();
-            deps.store.set({ version: 1, child: childId, parent: parent.session.id, workspace: access.workspace, grants: access.grants });
-            const task = {
-                ...access.cwd === undefined ? {} : { cwd: access.cwd },
-                prompt: [{ type: 'text', text: args.prompt }],
-                parent,
-                ...agentPreset === undefined ? {} : { agentPreset },
-                ...route === undefined ? {} : { agentOptions: route },
-                ...maxDepth === undefined ? {} : { maxDepth },
-            };
-            try {
-                // The task goes both ways: hosts from 0.2.2-rc.2 read it at the top level and those before under
-                // `request`, and neither reads the other's fields, so one call starts the child on every host.
-                const started = await deps.subagents.startActivation({
-                    provider,
-                    label: args.description,
-                    childId,
-                    ...task,
-                    request: task,
-                    signal: exec.signal,
-                    delivery: 'parent',
-                });
-                return { kind: 'activation', subagentId: started.childId };
-            }
-            catch (error) {
-                deps.store.delete(childId);
-                throw error;
-            }
+            const childId = await startChild(deps, { tool, parent, models, ownModel, args: raw, signal: exec.signal });
+            return { kind: 'activation', subagentId: childId };
         },
     });
     // A note changes while the tool stays registered: the host's step admits a tool only while its registered
     // definition is unchanged, so swapping the definition would fail a call still running on the old one.
     Object.defineProperty(definition, 'description', { enumerable: true, configurable: true, get: describe });
     return definition;
+}
+/**
+ * Start one child: decide its access and model, bind it to its parent, and
+ * hand it to the host. A delegation call does this, and so does a package that
+ * carries its own copy and starts a worker itself.
+ * @param deps - shared state and services.
+ * @param request - the backend, the parent, the model list and rule, the call's fields, and its cancellation.
+ * @returns the child's id.
+ */
+export async function startChild(deps, request) {
+    const { tool, parent, models, ownModel, args, signal } = request;
+    const provider = DELEGATE_TOOLS[tool];
+    const access = await decideAccess(deps, { parent, cwd: args.cwd, writablePaths: args.writable_paths, signal });
+    const route = await chooseRoute({
+        parent,
+        models,
+        request: { model: args.model, reasoning_effort: args.reasoning_effort },
+        llm: deps.llm(),
+        signal,
+        ownModel,
+    });
+    signal.throwIfAborted();
+    const maxDepth = deps.maxDepth ?? deps.subagents.resolveMaxDepth();
+    // The fork backend inherits the parent's context, so only spawn may select a preset.
+    const agentPreset = provider === 'spawn' ? deps.childPreset : undefined;
+    const childId = deps.newId?.() ?? randomUUID();
+    deps.store.set({ version: 1, child: childId, parent: parent.session.id, workspace: access.workspace, grants: access.grants });
+    const task = {
+        ...access.cwd === undefined ? {} : { cwd: access.cwd },
+        prompt: [{ type: 'text', text: args.prompt }],
+        parent,
+        ...agentPreset === undefined ? {} : { agentPreset },
+        ...route === undefined ? {} : { agentOptions: route },
+        ...maxDepth === undefined ? {} : { maxDepth },
+    };
+    try {
+        // The task goes both ways: hosts from 0.2.2-rc.2 read it at the top level and those before under
+        // `request`, and neither reads the other's fields, so one call starts the child on every host.
+        const started = await deps.subagents.startActivation({
+            provider,
+            label: args.description,
+            childId,
+            ...task,
+            request: task,
+            signal,
+            delivery: 'parent',
+        });
+        return started.childId;
+    }
+    catch (error) {
+        deps.store.delete(childId);
+        throw error;
+    }
 }
 /**
  * Whether an agent may delegate on a backend now: the backend is registered
