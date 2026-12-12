@@ -22,12 +22,13 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `unfinished.test.ts` — the ledger of running work: what closing the app cuts off, what it does not, a start told from a reload, and the note.
 - `heartbeat.test.ts` — the daily brief, reminders, wake-ups (those for off-peak hours held through the peak), heartbeats, quiet hours, notes for later heartbeats, a start of the app, the daily tidying and clean-up, the ask to keep WeChat open, restarts, with a clock moved by hand.
 - `quiet.test.ts` — daily and temporary quiet hours, and where a reminder goes.
+- `answer-guard.test.ts` — which turns are sent back to answer, once, and which are let be.
 - `assistant-tools.test.ts` — `im_route` with and without files, the outbound file checks, `wake_after` (with `off_peak` too), `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, the inbox clean-up, and the tool titles.
 - `hidden-sessions.test.ts` — assistant conversations left out of the session lists.
 - `silent-turns.test.tsx` — which turns are marked to be hidden, retried requests, context rows, the oldest turn on screen, and text-only updates included, and the silent reply alone in a turn that did something.
 - `wechat-link.test.ts` — the WeChat link (binding, reconnect, diagnosis, options, status sync) a notice taken back once the robot is up, and a bound account shown as not connected while it is off.
 - `peak.test.ts` — DeepSeek's peak hours: reading the setting, weekdays and weekends in Beijing time, the next off-peak moment, the coming stretches, and the assistant's context in the user's time.
-- `policy.test.ts` — the policy for both roles (the assistant's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with nested workers of its own, the off-peak context, and the compactor.
+- `policy.test.ts` — a turn holding the user's message sent back to answer; the policy for both roles (the assistant's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with nested workers of its own, the off-peak context, and the compactor.
 - `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.

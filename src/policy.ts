@@ -12,6 +12,8 @@
  * - the permission pin (the sandbox mode the assistant's IM tab chose, never
  *   ask); the model and effort are whatever the composer chose for this
  *   conversation;
+ * - a turn holding the user's message sent back once when it would end
+ *   without an answer (`host/answer-guard.ts`);
  * - every global tool but its block list (`DENIED_TOOLS`);
  * - the delegation tools of the assistant's own complete-subagent;
  * - the record tools, its own tools (routing a reply to the chat app, wake-ups
@@ -34,6 +36,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { guarded, hostNote } from './host/service.ts'
+import { ANSWER_NOTE, AnswerGuard } from './host/answer-guard.ts'
 import type { AssistantService } from './host/service.ts'
 import { formatYuan, reminderFor } from './host/balance.ts'
 import { assistantTools } from './host/assistant-tools.ts'
@@ -427,6 +430,14 @@ export function apply(ctx: Context, config: Config): void {
   const failures = new OwnFailures()
   host.on('session/event', guarded(warn, 'own failure', (session: SessionLike, event: { type: string; data?: unknown }) => {
     if (event.type === 'turn/end' && governed(session)) failures.ended(session.id, event.data, Date.now())
+  }) as never)
+  // A turn holding the user's message ends with an answer, never with only the silent reply.
+  const answers = new AnswerGuard()
+  host.on('session/event', guarded(warn, 'answer guard', (session: SessionLike, event: { type: string; data?: unknown }) => {
+    if (governed(session)) answers.follow(session.id, event)
+  }) as never)
+  host.on('agent/turn-stopping', guarded(warn, 'answer guard', ({ agent }: { agent: AgentLike }) => {
+    if (governed(agent.session) && answers.sendBack(agent.session.id, service.turnFromUser(agent.session.id))) agent.steer?.(hostNote(ANSWER_NOTE))
   }) as never)
   context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${TASKS_FILE})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
   context('failure', 115, agent => (agent === undefined ? '' : ownFailureText(failures.get(agent.session.id), zoneOf(agent))))

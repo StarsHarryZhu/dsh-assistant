@@ -56,6 +56,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `unfinished.ts` — the ledger of running turns, what a start of the app finds cut off, and the lines that tell the assistant.
 - `heartbeat.ts` — wakes each assistant for its daily brief, reminders, its own wake-ups (those set for off-peak hours once the peak is over), its notes for later heartbeats, a start of the app, the daily tidying, and its heartbeat; asks the user to write on WeChat before it stops taking the assistant's messages.
 - `quiet.ts` — the daily and temporary quiet hours, where a reminder goes when it falls inside them, and when to ask the user to keep WeChat open.
+- `answer-guard.ts` — a turn holding the user's message sent back once when it would end without an answer.
 - `assistant-tools.ts` — the assistant's own tools: `im_route`, `wake_after`, `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`.
 - `inbox.ts` — the chat inbox `IM/`: its folders, the daily clean-up, and copying a file out.
 - `outbound.ts` — the files a reply sends to the chat app: the workspace check and their names for the model.

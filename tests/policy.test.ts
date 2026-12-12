@@ -338,6 +338,43 @@ describe('the worker policy', () => {
   })
 })
 
+describe('a turn holding the user\'s message', () => {
+  /** The assistant conversation r1, live, whose steering the spec can read. */
+  function conversation(fromUser: boolean) {
+    const mounted = mount('assistant')
+    Object.assign(mounted.service, { turnFromUser: () => fromUser })
+    const steers: { source: { kind: string }; content: { text: string }[] }[] = []
+    const agent = { ...fakeAgent(fakeSession('r1')), steer: (message: (typeof steers)[number]) => { steers.push(message) } }
+    const event = (type: string, text?: string) => mounted.ctx.emit('session/event', agent.session, { type, data: text === undefined ? {} : { message: { content: [{ type: 'text', text }] } } })
+    const stopping = () => mounted.ctx.emit('agent/turn-stopping', { agent, turn: 1 })
+    return { steers, event, stopping }
+  }
+
+  it('is sent back once to answer when it would end on the silent reply', () => {
+    const { steers, event, stopping } = conversation(true)
+    event('turn/start')
+    event('assistant/message', '[silent]')
+    stopping()
+    stopping()
+    expect(steers).toHaveLength(1)
+    expect(steers[0]?.source.kind).toBe('host-note')
+    expect(steers[0]?.content[0]?.text).toContain('This turn holds a message from the user, and you have not answered it')
+  })
+
+  it('is let be once it answered, and so is a turn without the user\'s message', () => {
+    const answered = conversation(true)
+    answered.event('turn/start')
+    answered.event('assistant/message', '好的，记下了。')
+    answered.stopping()
+    expect(answered.steers).toEqual([])
+    const heartbeat = conversation(false)
+    heartbeat.event('turn/start')
+    heartbeat.event('assistant/message', '[silent]')
+    heartbeat.stopping()
+    expect(heartbeat.steers).toEqual([])
+  })
+})
+
 describe('a worker with workers of its own', () => {
   /** A live worker of the conversation r1, or a nested worker of a worker, whose steering the spec can read. */
   function worker(mounted: ReturnType<typeof mount>, id: string, parent: string) {
