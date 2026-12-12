@@ -182,6 +182,16 @@ nav:has(+ * .dsa-switcher) { display: none; }
 
 /* ---- the task board ---- */
 .dsa-board { display: flex; flex-direction: column; gap: 14px; }
+/* Background skins (a shader behind the app) clear the host's surfaces and
+   leave its panels see-through, so the board's parts sit on a dark (or, in the
+   light theme, white) panel of their own, blurred, never straight on the picture
+   behind. The host sets `color-scheme` on the root, which `light-dark` follows. */
+.dsa-calendar, .dsa-tasks, .dsa-board > .dsa-segments {
+  background: var(--dsw-alias-bg-layer-1, rgba(127, 127, 127, 0.06));
+  background: light-dark(rgba(255, 255, 255, 0.9), rgba(21, 21, 23, 0.88));
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+.dsa-calendar, .dsa-tasks { padding: 12px; border-radius: 12px; }
 .dsa-segments { display: inline-flex; align-self: flex-start; border: 1px solid var(--dsw-alias-border-l2, #ccc); border-radius: 8px; overflow: hidden; }
 .dsa-segment { border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 5px 16px; cursor: pointer; }
 .dsa-segment + .dsa-segment { border-left: 1px solid var(--dsw-alias-border-l2, #ccc); }
@@ -226,7 +236,7 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-week-axis span:first-child { transform: none; }
 .dsa-week-column {
   position: relative; border-radius: 4px;
-  background-image: linear-gradient(to bottom, var(--dsw-alias-border-l2, #e5e5e5) 1px, transparent 1px);
+  background-image: linear-gradient(to bottom, var(--dsw-alias-border-l3, #d5d5d5) 1px, transparent 1px);
 }
 .dsa-week-column-today { background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 8%, transparent); }
 .dsa-week-block {
@@ -236,10 +246,13 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-week-line { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsa-week-title { font-weight: 600; }
 .dsa-week-time { opacity: 0.8; font-weight: 400; }
-.dsa-week-deadline { border-left: 3px solid currentColor; }
-.dsa-kind-event { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 18%, transparent); color: var(--dsw-alias-state-business-primary, #4d6bfe); }
-.dsa-kind-deadline { background: color-mix(in srgb, #e8730c 18%, transparent); color: #d0650a; }
-.dsa-kind-project { background: color-mix(in srgb, #1f9d55 18%, transparent); color: #1b8a4a; }
+.dsa-week-deadline { border-left: 3px solid var(--dsa-kind); }
+/* A kind tints its block; the text is the host's main text colour, as in the
+   month view (white in the dark theme). */
+.dsa-kind-event { --dsa-kind: var(--dsw-alias-state-business-primary, #4d6bfe); }
+.dsa-kind-deadline { --dsa-kind: #e8730c; }
+.dsa-kind-project { --dsa-kind: #1f9d55; }
+.dsa-kind-event, .dsa-kind-deadline, .dsa-kind-project { background: color-mix(in srgb, var(--dsa-kind) 32%, transparent); color: var(--dsw-alias-label-primary, inherit); }
 .dsa-image-row { display: flex; flex-direction: column; gap: 6px; }
 .dsa-image-button { align-self: flex-start; padding: 0; border: 1px solid var(--dsw-alias-border-l2, #ddd); border-radius: 8px; overflow: hidden; background: #fff; cursor: zoom-in; }
 .dsa-image { display: block; width: 320px; max-width: 100%; height: auto; }
