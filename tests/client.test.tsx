@@ -943,12 +943,19 @@ describe('the task board', () => {
     expect(screen.getByText('19:00 钢琴课（每周三）')).toBeTruthy()
   })
 
-  it('has no composer under it: its view carries the class the stylesheet hides the composer\'s seat by', async () => {
-    await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE })
-    await screen.findByText('2026年12月')
-    expect(document.querySelector('.dsa-view.dsa-board-view .dsa-board')).not.toBeNull()
+  it('has no composer under the task board, IM, or settings tab: each view carries the class the stylesheet hides the composer\'s seat by', () => {
+    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const fake = fakeSessions()
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: fakeFiles({}).workspaceFiles }, 'remote.workspaceFiles': {} })
+    fake.show('s-mom')
+    for (const id of ['dsh-assisstant-board', 'dsh-assisstant-im', 'dsh-assisstant-settings']) {
+      const View = find('conversation.view', id)
+      const { container, unmount } = render(<View sessionId="s-mom" />)
+      expect(container.firstElementChild?.classList.contains('dsa-view')).toBe(true)
+      unmount()
+    }
     const css = readFileSync(join(import.meta.dirname, '..', 'src', 'client', 'styles.css'), 'utf8')
-    expect(css).toContain(":root[data-dsh-assisstant-session] [data-slot='conversation.session']:has(.dsa-board-view) ~ :has(> [data-slot='conversation.composer']) {\n  display: none;\n}")
+    expect(css).toContain(":root[data-dsh-assisstant-session] [data-slot='conversation.session']:has(.dsa-view) ~ :has(> [data-slot='conversation.composer']) {\n  display: none;\n}")
   })
 
   it('highlights today, whichever day is chosen, and only in its own month', async () => {
