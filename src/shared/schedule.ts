@@ -5,9 +5,9 @@
  * @module dsh-assisstant/shared/schedule
  */
 
-import { isAllDay, repeatsOn, ruleText } from './ddl.ts'
+import { isAllDay, occurrenceEnd, occursOn, repeatText } from './ddl.ts'
 import type { DdlEntry } from './ddl.ts'
-import { addDays, local, zonedToUtc } from './time.ts'
+import { addDays, local } from './time.ts'
 
 /** One item on one day. */
 export interface DayItem {
@@ -16,9 +16,11 @@ export interface DayItem {
   readonly title: string
   /** Its local `HH:MM` on this day; undefined when it takes the whole day, or goes on from an earlier one. */
   readonly time?: string
+  /** Its local `HH:MM` end, when it starts on this day and ends later the same day. */
+  readonly end?: string
   /** "MM/DD HH:MM" of its end, on its first day, when it ends on another day. */
   readonly until?: string
-  /** Its rule ("每周三"), for a repeating item. */
+  /** Its rule and when it stops ("每周三，12/20 止"), for a repeating item. */
   readonly repeat?: string
   readonly done: boolean
   /** Whether it is over: it ended, or on this day fell, before now. */
@@ -77,16 +79,19 @@ export function monthGrid(entries: readonly DdlEntry[], month: string, window: {
 
   for (const entry of entries) {
     if (entry.repeat !== undefined) {
-      const { rule, time } = entry.repeat
+      const { time, endTime } = entry.repeat
+      // An end before the start is on the next day, so only its start is shown.
+      const sameDay = time !== undefined && endTime !== undefined && endTime > time
       for (const [iso] of days) {
-        if (!repeatsOn(rule, iso)) continue
+        if (!occursOn(entry.repeat, iso)) continue
         shown(iso)?.push({
           kind: entry.kind,
           title: entry.title,
           ...(time === undefined ? {} : { time }),
-          repeat: ruleText(rule),
+          ...(sameDay ? { end: endTime } : {}),
+          repeat: repeatText(entry.repeat),
           done: false,
-          past: zonedToUtc(iso, time ?? '23:59', zone) < now,
+          past: occurrenceEnd(entry.repeat, iso, zone) < now,
           continued: false,
         })
       }
@@ -103,6 +108,7 @@ export function monthGrid(entries: readonly DdlEntry[], month: string, window: {
         kind: entry.kind,
         title: entry.title,
         ...(allDay || continued ? {} : { time: from.time }),
+        ...(!allDay && !continued && entry.end !== undefined && to.iso === from.iso && to.time > from.time ? { end: to.time } : {}),
         ...(!continued && to.iso !== from.iso ? { until: allDay ? to.short : `${to.short} ${to.time}` } : {}),
         done: entry.done === true,
         past,

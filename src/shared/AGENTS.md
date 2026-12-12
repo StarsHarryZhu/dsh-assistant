@@ -18,7 +18,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.
 - `files.ts` — the names of the workspace files both halves read.
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
-- `ddl.ts` — the schedule's item shape and repeat rules, the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
+- `ddl.ts` — the schedule's item shape and repeats (rule, each time's start and end, first and last date), the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
 - `schedule-store.ts` — `schedule.json`: items with their reminders, read tolerantly and written in order.
 - `tasks.ts` — `tasks.md`, the task board: its sections (failed ones included), line format, reading and writing, and task ids.
 - `week-layout.ts` — one week of the schedule on a time grid in the user's zone, for the board's week view and the schedule picture.
@@ -34,6 +34,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - Removed (2026-11-16, user request): the mailbox shapes, the mail check interval, the hidden `mail` switch, and the mail tools' titles.
 - Removed (2026-11-17): the unused `INTERNAL_FIELDS`.
 - Done (2026-12-07, user request for the task board): the zone primitives (`time.ts`, formerly the host's `calendar.ts`) and the schedule parser (`ddl.ts`, formerly the host's) moved here whole, both being pure, so the browser half can read the schedule; the workspace file names have one home, `files.ts`; `calendarWindow` gives the calendar's twelve months from the first of last month.
+- Done (2026-12-12, user request): a repeat takes each time's end (`endTime`, an earlier one on the next day) and the dates it repeats between (`from`, `until`), which the week view, the board's month and week, and the schedule file all keep to.
 - Open: nothing.
 - Removed (2026-12-03): each assistant's planner settings; the readers drop those an older version stored.
 - Goal later: nothing planned.

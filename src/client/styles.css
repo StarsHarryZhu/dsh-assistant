@@ -188,7 +188,9 @@ nav:has(+ * .dsa-switcher) { display: none; }
 .dsa-segment-on { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12)); font-weight: 600; }
 .dsa-calendar { display: flex; flex-direction: column; gap: 10px; }
 .dsa-calendar-head { gap: 8px; }
-.dsa-calendar-title { min-width: 96px; text-align: center; font-size: 15px; }
+/* One fixed width for every week's dates and every month, wide enough for the
+   longest ("12月14日 – 12月20日"), so the buttons beside it never move. */
+.dsa-calendar-title { flex: none; width: 12em; text-align: center; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dsa-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .dsa-calendar-weekday { font-size: 12px; text-align: center; color: var(--dsw-alias-label-secondary, #666); padding: 2px 0; }
 .dsa-calendar-day {

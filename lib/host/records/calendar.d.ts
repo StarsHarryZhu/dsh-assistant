@@ -132,8 +132,9 @@ export declare function editReminder(text: string | undefined, edit: ReminderEdi
  */
 export declare function markSent(text: string | undefined, ids: readonly string[], at: number): string | undefined;
 /**
- * Remove dated items that ended before the first of last month, which the task
- * board's calendar no longer shows; their reminders go with them.
+ * Remove dated items that ended before the first of last month, and repeating
+ * ones that stopped before it, which the task board's calendar no longer shows;
+ * their reminders go with them.
  * @param text - the file.
  * @param now - the current instant.
  * @param zone - the user's IANA zone.

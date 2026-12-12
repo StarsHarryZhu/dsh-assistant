@@ -5,7 +5,7 @@
  */
 
 import { addDays, local } from '../../shared/time.ts'
-import { repeatsOn } from '../../shared/ddl.ts'
+import { occursOn } from '../../shared/ddl.ts'
 import type { DdlEntry } from '../../shared/ddl.ts'
 import { CALENDAR_FILE } from '../../shared/files.ts'
 import { parseSchedule } from '../../shared/schedule-store.ts'
@@ -55,7 +55,7 @@ function repeatsWithin(entry: DdlEntry, from: string, to: string): boolean {
   for (let day = 0; day < MAX_RANGE_DAYS; day += 1) {
     const iso = addDays(from, day)
     if (iso > to) return false
-    if (entry.repeat !== undefined && repeatsOn(entry.repeat.rule, iso)) return true
+    if (entry.repeat !== undefined && occursOn(entry.repeat, iso)) return true
   }
   return true
 }

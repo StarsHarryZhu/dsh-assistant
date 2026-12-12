@@ -176,9 +176,9 @@ function mark(kind: string): string {
   return '📝'
 }
 
-/** @returns how an item reads in a list: "09:00 组会（至 12/09 10:00）". */
+/** @returns how an item reads in a list: "09:00 组会（至 12/09 10:00）", "14:00–15:30 钢琴课（每周二，12/20 止）". */
 function itemText(item: DayItem, t: Translate): string {
-  const when = item.time ?? (item.continued ? t('board.continued') : t('board.allDay'))
+  const when = item.time === undefined ? (item.continued ? t('board.continued') : t('board.allDay')) : item.end === undefined ? item.time : `${item.time}–${item.end}`
   const until = item.until === undefined ? '' : t('board.until', { until: item.until })
   const repeat = item.repeat === undefined ? '' : `（${item.repeat}）`
   return `${when} ${item.title}${until}${repeat}`

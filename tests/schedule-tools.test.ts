@@ -72,7 +72,18 @@ describe('add_schedule', () => {
     const result = await call('add_schedule', { title: '钢琴课', kind: '日程', repeat: 'weekly', weekdays: [1, 3], time: '19:00', reminders: [{ minutes_before: 30, text: '钢琴课半小时后开始。' }] })
     expect(result.message).toContain('It will be sent 30 minutes before each time, in the app only; next at 11/02 周一 18:30. One that falls in quiet hours comes before or after them.')
     await call('add_schedule', { title: '交房租', kind: 'DDL', repeat: 'monthly', date: '2026-11-05' })
-    expect(items().map(item => item.repeat)).toEqual([{ rule: { kind: 'weekly', weekdays: [1, 3] }, time: '19:00' }, { rule: { kind: 'monthly', day: 5 } }])
+    expect(items().map(item => item.repeat)).toEqual([{ rule: { kind: 'weekly', weekdays: [1, 3] }, time: '19:00' }, { rule: { kind: 'monthly', day: 5 }, from: '2026-11-05' }])
+  })
+
+  it('gives a repeat each time\'s end and the days it repeats between', async () => {
+    const { call, items } = setup()
+    const result = await call('add_schedule', { title: '钢琴课', kind: '日程', repeat: 'weekly', date: '2026-11-03', end_date: '2026-12-15', time: '14:00', end_time: '15:30' })
+    expect(result.message).toMatch(/^Recorded: #[a-z0-9]{4} 每周二 14:00–15:30，2026-11-03 至 2026-12-15 · 日程 · 钢琴课\./u)
+    await call('add_schedule', { title: '夜班', kind: '日程', repeat: 'weekly', weekdays: [5], time: '22:00', end_time: '06:00', end_date: '2026-11-30' })
+    expect(items().map(item => item.repeat)).toEqual([
+      { rule: { kind: 'weekly', weekdays: [2] }, time: '14:00', endTime: '15:30', from: '2026-11-03', until: '2026-12-15' },
+      { rule: { kind: 'weekly', weekdays: [5] }, time: '22:00', endTime: '06:00', until: '2026-11-30' },
+    ])
   })
 
   it('refuses what is wrong without writing anything', async () => {
@@ -89,6 +100,10 @@ describe('add_schedule', () => {
     expect(await refused({ date: '2026-11-02', time: '07:20', reminders: [{ minutes_before: 30, text: 'x' }] })).toContain('has already passed, so no reminder was set')
     expect(await refused({ reminders: [{ minutes_before: 30, text: 'x' }] })).toContain('has no date, so a reminder cannot come before it')
     expect(await refused({ repeat: 'daily', time: '09:00', reminders: [{ date: '2026-11-04', time: '10:00', text: 'x' }] })).toContain('use minutes_before')
+    expect(await refused({ repeat: 'daily', end_time: '10:00' })).toContain('needs the time it starts')
+    expect(await refused({ repeat: 'daily', time: '10:00', end_time: '10:00' })).toContain('It ends when it starts')
+    expect(await refused({ repeat: 'weekly', date: '2026-11-10', end_date: '2026-11-09' })).toContain('end date is before its first date')
+    expect(await refused({ repeat: 'daily', end_date: '2026-11-01' })).toContain('stopped repeating on 2026-11-01')
     expect(() => readFileSync(join(root, 'schedule.json'))).toThrow()
   })
 
@@ -164,6 +179,13 @@ describe('reminders due', () => {
     expect(keys([birthday], evening - 60_000, evening)).toEqual([`r2|${evening}`])
   })
 
+  it('come only for the times between a repeat\'s first and last date', () => {
+    const weekly = item({ repeat: { rule: { kind: 'weekly', weekdays: [3] }, time: '19:00', from: '2026-11-11', until: '2026-11-18' }, reminders: [{ id: 'r1', minutesBefore: 30, text: 'a', wechat: false }] })
+    const wednesday = Date.parse('2026-11-04T23:30Z')
+    const week = 7 * 86_400_000
+    expect([0, 1, 2, 3].map(weeks => keys([weekly], wednesday + weeks * week - 60_000, wednesday + weeks * week).length)).toEqual([0, 1, 1, 0])
+  })
+
   it('move out of quiet hours, unless they go through them', () => {
     const quiet = { quietStart: '22:00', quietEnd: '08:00' }
     const start = Date.parse('2026-11-05T13:15Z')
@@ -205,6 +227,11 @@ describe('the schedule file', () => {
     ])
     expect(parseSchedule(pruneSchedule(text, NOW, ZONE)).map(entry => entry.title)).toEqual(['上个月的'])
     expect(pruneSchedule(pruneSchedule(text, NOW, ZONE), NOW, ZONE)).toBeUndefined()
+    const repeats = writeSchedule([
+      { id: 'c', title: '上学期的课', kind: '日程', repeat: { rule: { kind: 'daily' }, until: '2026-09-30' }, reminders: [] },
+      { id: 'd', title: '上个月停的课', kind: '日程', repeat: { rule: { kind: 'daily' }, until: '2026-10-01' }, reminders: [] },
+    ])
+    expect(parseSchedule(pruneSchedule(repeats, NOW, ZONE)).map(entry => entry.title)).toEqual(['上个月停的课'])
   })
 
   it('is shown to the assistant with every item\'s id and reminders', () => {
@@ -219,6 +246,9 @@ describe('the schedule file', () => {
     expect(view).toContain('To do, with no date:\n- #g7h8 未定日期 · DDL · 买新眼镜\n  Reminders:\n  - #r3c4 11/03 周二 18:00 · app only · sent 11/02 周一 07:00: "配眼镜"')
     expect(view).toContain('1 past item stays for the task board\'s calendar')
     expect(view).not.toContain('体检')
+    const ended = scheduleView([{ id: 'i9j0', title: '游泳课', kind: '日程', repeat: { rule: { kind: 'daily' }, time: '18:00', until: '2026-11-01' }, reminders: [] }], NOW, ZONE)
+    expect(ended).not.toContain('游泳课')
+    expect(ended).toContain('1 past item stays')
     expect(scheduleView([], NOW, ZONE)).toContain('Nothing is recorded yet.')
   })
 

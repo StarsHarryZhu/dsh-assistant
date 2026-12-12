@@ -1012,7 +1012,7 @@ describe('the task board', () => {
     expect(screen.getByText('买新眼镜')).toBeTruthy()
     fireEvent.click(heads[3] as HTMLElement)
     expect(screen.getByText('12月10日 周四')).toBeTruthy()
-    expect(screen.getByText('09:30 看牙医')).toBeTruthy()
+    expect(screen.getByText('09:30–10:30 看牙医')).toBeTruthy()
     fireEvent.click(screen.getByLabelText('上一周'))
     expect(screen.getByText('11月30日 – 12月6日')).toBeTruthy()
     // Last month's first is the window's first day: no week before the one holding it.

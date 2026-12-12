@@ -46,6 +46,7 @@ export interface ScheduleItem {
 
 const RULES = new Set<RepeatRule['kind']>(['daily', 'weekly', 'monthly', 'yearly'])
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/u
+const DATE = /^\d{4}-\d{2}-\d{2}$/u
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
@@ -53,16 +54,28 @@ const isText = (value: unknown): value is string => typeof value === 'string' &&
 /** @returns the repeat, or undefined when malformed. */
 function readRepeat(value: unknown): Repeat | undefined {
   if (value === null || typeof value !== 'object') return undefined
-  const { rule, time } = value as { rule?: Record<string, unknown>; time?: unknown }
+  const { rule, time, endTime, from, until } = value as { rule?: Record<string, unknown>; time?: unknown; endTime?: unknown; from?: unknown; until?: unknown }
   if (rule === undefined || rule === null || !RULES.has(rule.kind as RepeatRule['kind'])) return undefined
-  if (time !== undefined && !(typeof time === 'string' && CLOCK.test(time))) return undefined
+  const clock = (field: unknown): boolean => field === undefined || (typeof field === 'string' && CLOCK.test(field))
+  const date = (field: unknown): boolean => field === undefined || (typeof field === 'string' && DATE.test(field))
+  if (!clock(time) || !clock(endTime) || !date(from) || !date(until)) return undefined
+  // Each time ends after it starts (on the next day when the end is earlier), and the dates are in order.
+  if (endTime !== undefined && (time === undefined || endTime === time)) return undefined
+  if (from !== undefined && until !== undefined && (until as string) < (from as string)) return undefined
   const day = (field: unknown, max: number) => Number.isInteger(field) && (field as number) >= 1 && (field as number) <= max
   let read: RepeatRule | undefined
   if (rule.kind === 'daily') read = { kind: 'daily' }
   else if (rule.kind === 'weekly' && Array.isArray(rule.weekdays) && rule.weekdays.length > 0 && rule.weekdays.every(weekday => day(weekday, 7))) read = { kind: 'weekly', weekdays: [...new Set(rule.weekdays as number[])].sort((a, b) => a - b) }
   else if (rule.kind === 'monthly' && day(rule.day, 31)) read = { kind: 'monthly', day: rule.day as number }
   else if (rule.kind === 'yearly' && day(rule.month, 12) && day(rule.day, 31)) read = { kind: 'yearly', month: rule.month as number, day: rule.day as number }
-  return read === undefined ? undefined : { rule: read, ...(time === undefined ? {} : { time: time as string }) }
+  if (read === undefined) return undefined
+  return {
+    rule: read,
+    ...(time === undefined ? {} : { time: time as string }),
+    ...(endTime === undefined ? {} : { endTime: endTime as string }),
+    ...(from === undefined ? {} : { from: from as string }),
+    ...(until === undefined ? {} : { until: until as string }),
+  }
 }
 
 /** @returns the reminder, or undefined when malformed. */

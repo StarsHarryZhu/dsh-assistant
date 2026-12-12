@@ -28,10 +28,19 @@ export type RepeatRule = {
     readonly month: number;
     readonly day: number;
 };
-/** A repeating item's rule and its optional local `HH:MM`. */
+/**
+ * A repeating item: its rule, each time's optional local start and end
+ * (`HH:MM`; an end before the start is on the next day), and the local dates
+ * it repeats between, both included, when it does not go on for good.
+ */
 export interface Repeat {
     readonly rule: RepeatRule;
     readonly time?: string;
+    readonly endTime?: string;
+    /** The first date it may fall on, "YYYY-MM-DD". */
+    readonly from?: string;
+    /** The last date it may fall on, "YYYY-MM-DD". */
+    readonly until?: string;
 }
 /** One schedule item: an item of `schedule.json`, or a parsed line of `ddl.md`. */
 export interface DdlEntry {
@@ -55,6 +64,24 @@ export declare function ruleText(rule: RepeatRule): string;
  * @returns whether the rule falls on that date. A day the month does not have is skipped.
  */
 export declare function repeatsOn(rule: RepeatRule, iso: string): boolean;
+/**
+ * @param repeat - a repeating item's repeat.
+ * @param iso - a local date, "YYYY-MM-DD".
+ * @returns whether it happens on that date: its rule falls on it, between its first and last date.
+ */
+export declare function occursOn(repeat: Repeat, iso: string): boolean;
+/**
+ * @param repeat - a repeating item's repeat.
+ * @param iso - a local date it occurs on.
+ * @param zone - the user's IANA zone.
+ * @returns when that time is over, UTC ms: its end (the next day's, for an end
+ * before the start), else its start, else that day's 23:59.
+ */
+export declare function occurrenceEnd(repeat: Repeat, iso: string, zone: string): number;
+/** @returns each time's local hours: "19:00–20:30", "19:00", or "" with no time. */
+export declare function repeatHours(repeat: Repeat): string;
+/** @returns its rule and when it stops, as the user reads them beside a day's item: "每周三，12/20 止". */
+export declare function repeatText(repeat: Repeat): string;
 /**
  * Parse `ddl.md`.
  * @param text - the file.

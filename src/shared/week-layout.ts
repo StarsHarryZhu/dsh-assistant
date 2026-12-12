@@ -7,9 +7,9 @@
  * @module dsh-assisstant/shared/week-layout
  */
 
-import { isAllDay, repeatsOn } from './ddl.ts'
+import { isAllDay, occurrenceEnd, occursOn } from './ddl.ts'
 import type { DdlEntry } from './ddl.ts'
-import { addDays, local, weekdayOf, zonedToUtc } from './time.ts'
+import { addDays, local, weekdayOf } from './time.ts'
 
 /** Days in a week. */
 export const WEEK_DAYS = 7
@@ -137,15 +137,18 @@ export function weekLayout(entries: readonly DdlEntry[], first: string, now: num
   for (const entry of entries) {
     const { kind, title } = entry
     if (entry.repeat !== undefined) {
-      const { rule, time } = entry.repeat
+      const { time, endTime } = entry.repeat
       for (const [index, day] of days.entries()) {
-        if (!repeatsOn(rule, day.iso)) continue
+        if (!occursOn(entry.repeat, day.iso)) continue
+        const past = occurrenceEnd(entry.repeat, day.iso, zone) < now
         if (time === undefined) {
-          bars.push({ from: index, to: index, kind, title, label: '', past: zonedToUtc(day.iso, '23:59', zone) < now })
+          bars.push({ from: index, to: index, kind, title, label: '', past })
           continue
         }
         const start = minutesOf(time)
-        placed.push({ day: index, kind, title, label: time, start, end: Math.min(start + DEFAULT_MINUTES, 1440), deadline: false, past: zonedToUtc(day.iso, time, zone) < now })
+        // An end before the start is on the next day: drawn up to midnight.
+        const end = endTime === undefined ? Math.min(start + DEFAULT_MINUTES, 1440) : endTime > time ? Math.max(minutesOf(endTime), start + 15) : 1440
+        placed.push({ day: index, kind, title, label: endTime === undefined ? time : `${time}–${endTime}`, start, end, deadline: false, past })
       }
       continue
     }

@@ -15,7 +15,7 @@
  * @module dsh-assisstant/shared/ddl
  */
 
-import { local, localDays, weekdayOf, zonedToUtc } from './time.ts'
+import { addDays, local, localDays, weekdayOf, zonedToUtc } from './time.ts'
 import type { LocalDay } from './time.ts'
 
 /** How an item repeats. Weekdays are ISO: Monday 1 through Sunday 7. */
@@ -25,10 +25,19 @@ export type RepeatRule =
   | { readonly kind: 'monthly'; readonly day: number }
   | { readonly kind: 'yearly'; readonly month: number; readonly day: number }
 
-/** A repeating item's rule and its optional local `HH:MM`. */
+/**
+ * A repeating item: its rule, each time's optional local start and end
+ * (`HH:MM`; an end before the start is on the next day), and the local dates
+ * it repeats between, both included, when it does not go on for good.
+ */
 export interface Repeat {
   readonly rule: RepeatRule
   readonly time?: string
+  readonly endTime?: string
+  /** The first date it may fall on, "YYYY-MM-DD". */
+  readonly from?: string
+  /** The last date it may fall on, "YYYY-MM-DD". */
+  readonly until?: string
 }
 
 /** One schedule item: an item of `schedule.json`, or a parsed line of `ddl.md`. */
@@ -93,6 +102,48 @@ export function repeatsOn(rule: RepeatRule, iso: string): boolean {
     case 'monthly': return rule.day === day
     case 'yearly': return rule.month === month && rule.day === day
   }
+}
+
+/**
+ * @param repeat - a repeating item's repeat.
+ * @param iso - a local date, "YYYY-MM-DD".
+ * @returns whether it happens on that date: its rule falls on it, between its first and last date.
+ */
+export function occursOn(repeat: Repeat, iso: string): boolean {
+  return (repeat.from === undefined || iso >= repeat.from) && (repeat.until === undefined || iso <= repeat.until) && repeatsOn(repeat.rule, iso)
+}
+
+/**
+ * @param repeat - a repeating item's repeat.
+ * @param iso - a local date it occurs on.
+ * @param zone - the user's IANA zone.
+ * @returns when that time is over, UTC ms: its end (the next day's, for an end
+ * before the start), else its start, else that day's 23:59.
+ */
+export function occurrenceEnd(repeat: Repeat, iso: string, zone: string): number {
+  const { time, endTime } = repeat
+  if (time === undefined) return zonedToUtc(iso, '23:59', zone)
+  if (endTime === undefined) return zonedToUtc(iso, time, zone)
+  return zonedToUtc(endTime > time ? iso : addDays(iso, 1), endTime, zone)
+}
+
+/** @returns each time's local hours: "19:00–20:30", "19:00", or "" with no time. */
+export function repeatHours(repeat: Repeat): string {
+  if (repeat.time === undefined) return ''
+  return repeat.endTime === undefined ? repeat.time : `${repeat.time}–${repeat.endTime}`
+}
+
+/** @returns the dates it repeats between, as the model reads them: "，2026-09-01 至 2026-12-20", "，2026-09-01 起", "，2026-12-20 止", or "". */
+function repeatRange(repeat: Repeat): string {
+  if (repeat.from !== undefined && repeat.until !== undefined) return `，${repeat.from} 至 ${repeat.until}`
+  if (repeat.from !== undefined) return `，${repeat.from} 起`
+  if (repeat.until !== undefined) return `，${repeat.until} 止`
+  return ''
+}
+
+/** @returns its rule and when it stops, as the user reads them beside a day's item: "每周三，12/20 止". */
+export function repeatText(repeat: Repeat): string {
+  return `${ruleText(repeat.rule)}${repeat.until === undefined ? '' : `，${repeat.until.slice(5, 7)}/${repeat.until.slice(8, 10)} 止`}`
 }
 
 /** @returns the UTC instant, or undefined when the text is not `YYYY-MM-DDTHH:MMZ`. */
@@ -170,14 +221,14 @@ function placeLabel(entry: DdlEntry, zone: string, day: string): { label: string
   return { label: `${symbol(entry.kind)} ${time} ${entry.title}${until}`, allDay: allDay || startedEarlier }
 }
 
-/** @returns a repeating entry placed on one day: "📅 19:00 钢琴课（每周三）". */
+/** @returns a repeating entry placed on one day: "📅 19:00–20:30 钢琴课（每周三，12/20 止）". */
 function placeRepeat(entry: DdlEntry, day: string, zone: string): Placed {
   const repeat = entry.repeat as Repeat
-  const time = repeat.time ?? '全天'
+  const time = repeatHours(repeat) || '全天'
   return {
     entry,
     day,
-    label: `${symbol(entry.kind)} ${time} ${entry.title}（${ruleText(repeat.rule)}）`,
+    label: `${symbol(entry.kind)} ${time} ${entry.title}（${repeatText(repeat)}）`,
     allDay: repeat.time === undefined,
     at: zonedToUtc(day, repeat.time ?? '00:00', zone),
   }
@@ -200,7 +251,7 @@ function week(entries: readonly DdlEntry[], now: Date, zone: string): Week {
   let later = 0
   for (const entry of entries) {
     if (entry.repeat !== undefined) {
-      for (const { iso } of days) if (repeatsOn(entry.repeat.rule, iso)) placed.push(placeRepeat(entry, iso, zone))
+      for (const { iso } of days) if (occursOn(entry.repeat, iso)) placed.push(placeRepeat(entry, iso, zone))
       continue
     }
     if (entry.done || entry.start === undefined) continue
@@ -290,7 +341,10 @@ export function isAllDay(entry: DdlEntry, zone: string): boolean {
  */
 export function describeEntry(entry: DdlEntry, zone: string): string {
   const tail = `${entry.kind} · ${entry.title}`
-  if (entry.repeat !== undefined) return `${ruleText(entry.repeat.rule)}${entry.repeat.time === undefined ? '' : ` ${entry.repeat.time}`} · ${tail}`
+  if (entry.repeat !== undefined) {
+    const hours = repeatHours(entry.repeat)
+    return `${ruleText(entry.repeat.rule)}${hours === '' ? '' : ` ${hours}`}${repeatRange(entry.repeat)} · ${tail}`
+  }
   if (entry.start === undefined) return `未定日期 · ${tail}`
   const start = local(entry.start, zone)
   const allDay = isAllDay(entry, zone)

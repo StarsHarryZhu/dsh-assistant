@@ -82,6 +82,19 @@ describe('the week layout', () => {
     expect(layout.bars.some(bar => bar.title === '买新眼镜')).toBe(false)
   })
 
+  it('draws each time of a repeat to its end, and only between its first and last date', () => {
+    const layout = weekLayout([
+      item({ title: '钢琴课', repeat: { rule: { kind: 'daily' }, time: '14:00', endTime: '15:30', from: '2026-12-08', until: '2026-12-10' } }),
+      item({ title: '夜班', repeat: { rule: { kind: 'weekly', weekdays: [5] }, time: '22:00', endTime: '06:00' } }),
+    ], '2026-12-07', NOW, ZONE)
+    expect(layout.blocks.map(block => `${block.title} ${block.day} ${block.label} ${block.start}-${block.end} ${block.past}`)).toEqual([
+      '钢琴课 1 14:00–15:30 840-930 true',
+      '钢琴课 2 14:00–15:30 840-930 false',
+      '钢琴课 3 14:00–15:30 840-930 false',
+      '夜班 4 22:00–06:00 1320-1440 false',
+    ])
+  })
+
   it('starts from any day for the picture: today and the six after it', () => {
     const layout = weekLayout([item({ title: '看牙医', start: at('2026-12-15T09:30') })], '2026-12-09', NOW, ZONE)
     expect(layout.days.map(day => day.label)).toEqual(['12/9', '12/10', '12/11', '12/12', '12/13', '12/14', '12/15'])

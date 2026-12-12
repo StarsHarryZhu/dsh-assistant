@@ -7,7 +7,7 @@
  */
 
 import { CLOCK_TIME, addDays, calendarWindow, local, whenText, zonedToUtc } from '../../shared/time.ts'
-import { describeEntry, isAllDay, parseDdl, repeatsOn } from '../../shared/ddl.ts'
+import { describeEntry, isAllDay, occurrenceEnd, occursOn, parseDdl } from '../../shared/ddl.ts'
 import type { DdlEntry, Repeat, RepeatRule } from '../../shared/ddl.ts'
 import { parseSchedule, scheduleIds, writeSchedule } from '../../shared/schedule-store.ts'
 import type { Reminder, ScheduleItem } from '../../shared/schedule-store.ts'
@@ -111,9 +111,22 @@ function timesOf(item: CalendarItem, zone: string): { start?: number; end?: numb
   return { start }
 }
 
-/** @returns the repeat of an item, or why it has none it can use. */
-function repeatOf(item: CalendarItem): Repeat | string {
-  const time = item.time === undefined ? {} : { time: item.time }
+/**
+ * The repeat of an item, or why it has none it can use. Its date is the first
+ * day it may fall on and its end date the last; its time and end time are each
+ * time's, an end before the start being on the next day.
+ */
+function repeatOf(item: CalendarItem, today: string): Repeat | string {
+  if (item.endTime !== undefined && item.time === undefined) return 'An end time needs the time it starts too.'
+  if (item.endTime !== undefined && item.endTime === item.time) return 'It ends when it starts: give an end time after the start (an earlier one is on the next day).'
+  if (item.endDate !== undefined && item.date !== undefined && item.endDate < item.date) return 'Its end date is before its first date.'
+  if (item.endDate !== undefined && item.endDate < today) return `It stopped repeating on ${item.endDate}, before today, so nothing was recorded. Check the date and the year.`
+  const time = {
+    ...(item.time === undefined ? {} : { time: item.time }),
+    ...(item.endTime === undefined ? {} : { endTime: item.endTime }),
+    ...(item.date === undefined ? {} : { from: item.date }),
+    ...(item.endDate === undefined ? {} : { until: item.endDate }),
+  }
   if (item.repeat === 'daily') return { rule: { kind: 'daily' }, ...time }
   if (item.repeat === 'weekly' && item.weekdays !== undefined && item.weekdays.length > 0) {
     if (item.weekdays.some(day => !Number.isInteger(day) || day < 1 || day > 7)) return 'weekdays take 1 (Monday) to 7 (Sunday).'
@@ -144,13 +157,13 @@ function momentOf(reminder: Reminder, event: number): number {
 /** @returns the instants a reminder could be due for, near now: its item's occurrences (or its own instant). */
 function eventsOf(item: ScheduleItem, reminder: Reminder, now: number, zone: string): number[] {
   if (item.repeat === undefined) return [item.start ?? reminder.at as number]
-  const { rule, time } = item.repeat
+  const { repeat } = item
   const today = local(now, zone).iso
   const days = REPEAT_HORIZON_DAYS + Math.ceil((reminder.minutesBefore ?? 0) / 1440)
   const events: number[] = []
   for (let offset = -1; offset <= days; offset += 1) {
     const day = addDays(today, offset)
-    if (repeatsOn(rule, day)) events.push(zonedToUtc(day, time ?? '00:00', zone))
+    if (occursOn(repeat, day)) events.push(zonedToUtc(day, repeat.time ?? '00:00', zone))
   }
   return events
 }
@@ -305,7 +318,7 @@ export function addSchedule(text: string | undefined, item: CalendarItem, remind
   const base = { id: freshId(items, random), title, kind: item.kind, ...(note === '' ? {} : { note }) }
   let made: ScheduleItem
   if (item.repeat !== undefined) {
-    const repeat = repeatOf(item)
+    const repeat = repeatOf(item, local(ctx.now, ctx.zone).iso)
     if (typeof repeat === 'string') return { ok: false, message: repeat }
     made = { ...base, repeat, reminders: [] }
   } else {
@@ -414,8 +427,9 @@ export function markSent(text: string | undefined, ids: readonly string[], at: n
 }
 
 /**
- * Remove dated items that ended before the first of last month, which the task
- * board's calendar no longer shows; their reminders go with them.
+ * Remove dated items that ended before the first of last month, and repeating
+ * ones that stopped before it, which the task board's calendar no longer shows;
+ * their reminders go with them.
  * @param text - the file.
  * @param now - the current instant.
  * @param zone - the user's IANA zone.
@@ -423,13 +437,15 @@ export function markSent(text: string | undefined, ids: readonly string[], at: n
  */
 export function pruneSchedule(text: string | undefined, now: number, zone: string): string | undefined {
   const items = parseSchedule(text)
-  const keepFrom = zonedToUtc(calendarWindow(now, zone).from, '00:00', zone)
-  const kept = items.filter(item => item.start === undefined || (item.end ?? item.start) >= keepFrom)
+  const { from } = calendarWindow(now, zone)
+  const keepFrom = zonedToUtc(from, '00:00', zone)
+  const kept = items.filter(item => (item.repeat?.until ?? from) >= from && (item.start === undefined || (item.end ?? item.start) >= keepFrom))
   return kept.length === items.length ? undefined : writeSchedule(kept)
 }
 
-/** @returns whether a one-off item is over by now. */
-function passed(item: ScheduleItem, now: number): boolean {
+/** @returns whether an item is over by now: a one-off one ended, or a repeating one's last time did. */
+function passed(item: ScheduleItem, now: number, zone: string): boolean {
+  if (item.repeat?.until !== undefined) return occurrenceEnd(item.repeat, item.repeat.until, zone) < now
   return item.start !== undefined && (item.end ?? item.start) < now
 }
 
@@ -451,12 +467,12 @@ export function scheduleView(items: readonly ScheduleItem[], now: number, zone: 
       lines.push(item.reminders.length === 0 ? '  Reminders: none' : `  Reminders:\n${item.reminders.map(reminder => `  - ${reminderLine(item, reminder, zone)}`).join('\n')}`)
     }
   }
-  const ahead = items.filter(item => item.start !== undefined && !passed(item, now))
-  block('Repeating:', items.filter(item => item.repeat !== undefined))
+  const ahead = items.filter(item => item.start !== undefined && !passed(item, now, zone))
+  block('Repeating:', items.filter(item => item.repeat !== undefined && !passed(item, now, zone)))
   block('From today on:', ahead.slice(0, MAX_VIEW_ITEMS))
   if (ahead.length > MAX_VIEW_ITEMS) lines.push(`(${ahead.length - MAX_VIEW_ITEMS} more later: recall finds them.)`)
   block('To do, with no date:', items.filter(item => item.start === undefined && item.repeat === undefined))
-  const over = items.filter(item => passed(item, now)).length
+  const over = items.filter(item => passed(item, now, zone)).length
   if (over > 0) lines.push('', `${over} past item${over === 1 ? ' stays' : 's stay'} for the task board's calendar until last month is over; they need nothing from you.`)
   if (items.length === 0) lines.push('', 'Nothing is recorded yet.')
   return lines.join('\n')
@@ -491,7 +507,7 @@ export function itemsFromDdl(text: string, taken: readonly ScheduleItem[] = [], 
 
 /** @returns whether the item falls on a local date. */
 function fallsOn(entry: DdlEntry, date: string, zone: string): boolean {
-  if (entry.repeat !== undefined) return repeatsOn(entry.repeat.rule, date)
+  if (entry.repeat !== undefined) return occursOn(entry.repeat, date)
   if (entry.start === undefined) return false
   return local(entry.start, zone).iso <= date && date <= local(entry.end ?? entry.start, zone).iso
 }

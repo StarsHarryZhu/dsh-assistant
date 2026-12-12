@@ -12,9 +12,11 @@ export interface DayItem {
     readonly title: string;
     /** Its local `HH:MM` on this day; undefined when it takes the whole day, or goes on from an earlier one. */
     readonly time?: string;
+    /** Its local `HH:MM` end, when it starts on this day and ends later the same day. */
+    readonly end?: string;
     /** "MM/DD HH:MM" of its end, on its first day, when it ends on another day. */
     readonly until?: string;
-    /** Its rule ("每周三"), for a repeating item. */
+    /** Its rule and when it stops ("每周三，12/20 止"), for a repeating item. */
     readonly repeat?: string;
     readonly done: boolean;
     /** Whether it is over: it ended, or on this day fell, before now. */

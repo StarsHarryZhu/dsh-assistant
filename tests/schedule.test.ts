@@ -91,6 +91,13 @@ describe('monthGrid', () => {
     expect(dayOf(november, '2026-11-20').items.map(item => item.title)).toContain('上个月的体检')
   })
 
+  it('shows a repeat only between its first and last date, with each time\'s end', () => {
+    const term = [{ kind: '日程', title: '钢琴课', repeat: { rule: { kind: 'weekly', weekdays: [2] }, time: '14:00', endTime: '15:30', from: '2026-12-08', until: '2026-12-22' } }] as const
+    const december = monthGrid(term, '2026-12', WINDOW, NOW, ZONE)
+    expect(december.flat().filter(day => day.items.length > 0).map(day => day.iso)).toEqual(['2026-12-08', '2026-12-15', '2026-12-22'])
+    expect(dayOf(december, '2026-12-08').items[0]).toMatchObject({ time: '14:00', end: '15:30', repeat: '每周二，12/22 止', past: false })
+  })
+
   it('shows nothing outside the calendar\'s twelve months', () => {
     const november = monthGrid(entries, '2026-11', WINDOW, NOW, ZONE)
     expect(dayOf(november, '2026-10-31').items).toEqual([])

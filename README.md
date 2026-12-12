@@ -4,7 +4,7 @@ English | [中文](README-zh.md)
 
 A general-purpose chat agent for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), built on an **assistant + workers** architecture.
 
-The assistant is the conversation: it plans, delegates, and approves. Workers do the work in the background. The design explores a more autonomous agent pattern, where the assistant manages worker context, model and reasoning effort, workspace, and permission approval instead of the user operating every tool. Single-window self-management of the parent — its own context, model, and long-running work in one conversation — will be added progressively in later versions.
+The assistant is the conversation: it plans, delegates, and approves. Workers do the work in the background. The design explores a more autonomous agent pattern, where the assistant manages worker context, model and reasoning effort, workspace, and permission approval instead of the user operating every tool. Single-window self-management of the assistant — its own context, model, and long-running work in one conversation — will be added progressively in later versions.
 
 ## Requirements
 
@@ -25,10 +25,10 @@ Nothing else is needed: the two sub-plugins it uses are part of it.
 Two hidden agent presets, one visible conversation:
 
 - **Assistant** — the chat. It talks to you, records simple facts with narrow tools over fixed files, and hands everything else to a worker with `delegate`. It has no general file writes, shell, web, or official subagent tool, so it never blocks on work and can take your next message at any time.
-- **Workers** — background agents on their own preset, with the working toolset. Each gets a `cwd` and may modify only that sub-workspace (plus temporary directories); anything else needs `request_write_access`, which the parent answers.
-- **Assistant as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, splits a big one among workers that run side by side, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the parent's own context is compacted automatically at a configurable ratio (50% by default).
+- **Workers** — background agents on their own preset, with the working toolset. Each gets a `cwd` and may modify only that sub-workspace (plus temporary directories); anything else needs `request_write_access`, which the assistant answers.
+- **Assistant as manager** — it chooses the worker's model and reasoning effort from the models you enable, passes your request in your own words, splits a big one among workers that run side by side, never polls for progress, and reports only results, decisions, or failures. Worker context stays out of the conversation; the assistant's own context is compacted automatically at a configurable ratio (50% by default).
 - **Permissions** — workspace write by default, with automatic refusal outside. The assistant auto-approves in-workspace work that matches the task; a destructive or ambiguous change gets one plain-language question, never a modal. Each assistant can be set to read-only, workspace write, or full access.
-- **Isolation** — the assistant's record tools exist only inside the two hidden presets, and this package's tools never appear in normal sessions. Other plugins' tools do reach the assistant, so a new plugin works there at once (billion-context's context compression, for one), except those the parent's block list holds back: it gets no shell, file writes, web, other agents, widgets, host automation tasks, question tool, shared task board, official subagents, or change of working directory. Workers get every tool and every skill, the host's built-in skills included, so a plugin that opens its tools once its skill is loaded works there too.
+- **Isolation** — the assistant's record tools exist only inside the two hidden presets, and this package's tools never appear in normal sessions. Other plugins' tools do reach the assistant, so a new plugin works there at once (billion-context's context compression, for one), except those the assistant's block list holds back: it gets no shell, file writes, web, other agents, widgets, host automation tasks, question tool, shared task board, official subagents, or change of working directory. Workers get every tool and every skill, the host's built-in skills included, so a plugin that opens its tools once its skill is loaded works there too.
 
 ## What you get
 
@@ -40,8 +40,10 @@ Two hidden agent presets, one visible conversation:
 - **Errors are not swallowed**: when a worker or the assistant itself fails, the assistant gets the error's own words. One it does not know is looked up on the web by a worker first; then it carries on, switches models, or tells you the real reason instead of a guess. A WeChat message whose answer failed gets the reason on WeChat too.
 - Records as plain files in the workspace: schedule (`schedule.json`, with each item's reminders), lists, memos, logs, profile, persona, projects. Passwords, card numbers, and ID numbers are never recorded. What is over is **deleted for good**: schedule items once they are older than the first of last month (the calendar shows last month) and things ticked off a week ago by themselves, and once a day the assistant goes over the rest — lists whose occasion has passed, memos no longer true, finished projects, logs of something that has ended. What still holds is never deleted for its age, and files in the workspace are never touched.
 - A schedule with reminders the assistant writes and the app sends at their time, word for word, in the app and on WeChat if you like; a `/ddl` week view, a daily brief every morning, and a watchdog.
+- Things that repeat (medicine every day, a piano lesson every week, rent every month, a birthday every year) are one item each, with the hours of each time (every Tuesday 14:00–15:30; an end earlier than the start is on the next day) and, when it does not go on for good, the day it starts and the day it stops (this term only, until the end of December). After its last day it is reminded of no more and goes like any other past item.
+- Every message you send gets an answer: when the assistant would end your turn without a word, the app sends it back to reply.
 - A **Task board** tab, between Trajectory and IM: the schedule as a month or a week (dates across, your time down), from the first of last month for twelve months, and the tasks the assistant handed to workers — working, not started, failed, or done — each with what it is about. The assistant adds the tasks and names each one's worker (`tasks.md` in the workspace); where each stands follows that worker, and a failed one says why. Finished tasks stay until you archive or delete them there.
-- Ask for your coming week as a picture and the assistant draws it (macOS only) and sends it to WeChat if you like.
+- Ask for your coming week as a picture and the assistant draws it (macOS only) and sends it to WeChat if you like; pictures stay in the workspace's `exports/` for seven days.
 - A heartbeat instead of automation tasks: the assistant wakes on its own every hour, and to the minute for what is due, and it can set its own wake-ups. It also **plans its own work over the coming heartbeats** by leaving itself a note for the n-th one from now, so something long goes on step by step without you asking. Whether a heartbeat with nothing due calls the model is a setting.
 - **Unfinished work after a restart**: each time the app starts, every assistant is woken once and told which of its workers were cut off when the app closed. It decides which of them are still wanted and has them go on from where they stopped, with everything they had already done.
 - Quiet hours, daily and temporary. Reminders inside them move to the evening before or the next morning; other WeChat messages wait for their end. The assistant changes them only when you ask.
@@ -54,9 +56,13 @@ Two hidden agent presets, one visible conversation:
 ## Settings
 
 - **Plugins page** (shared by every assistant): worker models, compaction ratio, balance threshold and check interval, reminder wording, persona and profile limits, whether work that can wait goes in DeepSeek's off-peak hours, and the peak hours themselves (Beijing time, Monday to Friday; empty for none).
-- **Each assistant's Settings tab**: name and form of address, permission (also in the IM tab), the usual reminder lead for new items, daily brief time, heartbeat interval and idle wake, quiet hours, watchdog timeout, WeChat switch and message length. Its **Shared settings** button opens the Plugins page settings.
+- **Each assistant's Settings tab**: name and form of address, permission (also in the IM tab), the usual reminder lead for new items, daily brief time, heartbeat interval and idle wake, quiet hours, watchdog timeout, WeChat switch, message length, and how many days files from WeChat are kept. Its **Shared settings** button opens the Plugins page settings.
 
 Changes save themselves a moment after you make them; numbers and times save when you leave the field, after being corrected. Numbers can be cleared and retyped. **Restore defaults** (asked once more) puts the page back to its defaults; on an assistant's tab its name, form of address, and workspace stay.
+
+## Upgrading from 0.3.3 or earlier
+
+The schedule used to be the Markdown file `ddl.md`. At the first start after the update, each assistant's open items move into `schedule.json` by themselves (done items stay behind) and the old file is kept as `ddl.md.migrated`. Reminders used to come from a lead time the app worked out; now the assistant writes them, so at its next heartbeat outside quiet hours it adds them to the items still ahead.
 
 ## Sub-plugins
 
@@ -71,7 +77,7 @@ It only ever uses its own copies, also while one of them is off. Installing, upd
 
 ## Status and roadmap
 
-Working today: the assistant/worker split, per-worker model and reasoning effort, workspace confinement with assistant-approved access, automatic compaction, records that are kept tidy, schedule and reminders, heartbeats with the assistant's own plans, work taken up again after a restart, quiet hours, WeChat in and out, off-peak work, and the watchdog.
+Working today: the assistant/worker split, per-worker model and reasoning effort, workspace confinement with assistant-approved access, automatic compaction, records that are kept tidy, schedule and reminders, the task board and the week picture, heartbeats with the assistant's own plans, work taken up again after a restart, quiet hours, WeChat in and out, off-peak work, and the watchdog.
 
 Next: single-window self-management for the assistant — its own context, model choice, and long-running work handled in the same conversation, with fewer handoffs and less supervision.
 
@@ -99,7 +105,11 @@ node scripts/link-dev.mjs
 npm test
 ```
 
-`lib/` is a committed build artifact; run `node build.js` after changing `src/`.
+`node scripts/link-dev.mjs` links the compiler, the test runner, and the host packages from a sibling DeepSeek Harness checkout. `lib/` is a committed build artifact, because `link:` and git installs do not build; run `node build.js` after changing `src/` (`npm test` builds first).
+
+- `npm run vendor` copies the built complete-subagent and im-robot from their own repositories into `vendor/`; build them there first.
+- `npm run deploy` copies one committed state of this folder to the stable copy a Desktop profile can link (`~/.dsh/local-packages/dsh-assistant`), keeping the one before it as `.prev`. It refuses while Desktop is running or this folder has uncommitted changes.
+- Pushing a `v*` tag publishes to npm through `.github/workflows/publish.yml`.
 
 ## License
 

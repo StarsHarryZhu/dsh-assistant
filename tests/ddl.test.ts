@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { zonedToUtc } from '../src/shared/time.ts'
-import { describeEntry, parseDdl, repeatsOn, todayItems, weekView } from '../src/shared/ddl.ts'
+import { describeEntry, occurrenceEnd, occursOn, parseDdl, repeatsOn, todayItems, weekView } from '../src/shared/ddl.ts'
 
 const FILE = `# DDL 与行程
 
@@ -127,5 +127,16 @@ describe('repeating items', () => {
       '11/05 周四 09:00–10:00 · 日程 · 开会',
       '未定日期 · DDL · 买眼镜',
     ])
+  })
+
+  it('keeps a repeat between its first and last date, and gives each time its end', () => {
+    const term = { rule: { kind: 'weekly', weekdays: [2] }, time: '14:00', endTime: '15:30', from: '2026-11-10', until: '2026-12-15' } as const
+    expect(['2026-11-03', '2026-11-10', '2026-12-15', '2026-12-22'].map(iso => occursOn(term, iso))).toEqual([false, true, true, false])
+    const entry = { kind: '日程', title: '钢琴课', repeat: term }
+    expect(describeEntry(entry, 'Asia/Shanghai')).toBe('每周二 14:00–15:30，2026-11-10 至 2026-12-15 · 日程 · 钢琴课')
+    expect(describeEntry({ ...entry, repeat: { rule: term.rule, from: '2026-11-10' } }, 'Asia/Shanghai')).toBe('每周二，2026-11-10 起 · 日程 · 钢琴课')
+    expect(weekView([entry], new Date('2026-11-30T16:00:00Z'), 'Asia/Shanghai')).toContain('📅 14:00–15:30 钢琴课（每周二，12/15 止）')
+    expect(occurrenceEnd(term, '2026-11-10', 'Asia/Shanghai')).toBe(Date.parse('2026-11-10T15:30:00+08:00'))
+    expect(occurrenceEnd({ ...term, time: '22:00', endTime: '06:00' }, '2026-11-10', 'Asia/Shanghai')).toBe(Date.parse('2026-11-11T06:00:00+08:00'))
   })
 })
