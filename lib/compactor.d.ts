@@ -14,7 +14,7 @@
  * @module dsh-assisstant/compactor
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { PressureLike } from './host/compat.ts';
+import type { PressureLike } from './host/types.ts';
 export declare const name = "dsh-assisstant-compactor";
 export declare const inject: string[];
 /**

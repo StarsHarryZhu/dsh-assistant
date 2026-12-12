@@ -736,19 +736,9 @@ describe('the state file', () => {
 })
 
 describe('clearing the automation tasks earlier versions left', () => {
-  it('lists and deletes one session\'s tasks on 0.2.1-rc.5', async () => {
+  it('stops and deletes them as that session, from the catalog of every task', async () => {
     const calls: string[] = []
     await clearAutomationTasks({
-      list: async ({ sessionId }) => (sessionId === 's-mom' ? [{ id: 'a' }, { id: 'b' }] : []),
-      delete: async ({ sessionId, id }) => { calls.push(`${sessionId}:${id}`) },
-    }, 's-mom')
-    expect(calls).toEqual(['s-mom:a', 's-mom:b'])
-  })
-
-  it('stops and deletes them as that session on 0.2.2, where the list is a page of every task', async () => {
-    const calls: string[] = []
-    await clearAutomationTasks({
-      list: async () => ({ items: [{ id: 'other' }] }),
       stopSessionTasks: async (sessionId) => { calls.push(`stop:${sessionId}`) },
       catalog: async () => [
         { id: 'done', target: { kind: 'session', sessionId: 's-mom' } },
@@ -760,7 +750,12 @@ describe('clearing the automation tasks earlier versions left', () => {
     expect(calls).toEqual(['stop:s-mom', 'delete:done:s-mom'])
   })
 
-  it('leaves a shape it does not know alone', async () => {
-    await expect(clearAutomationTasks({ list: async () => ({ items: [] }) }, 's-mom')).resolves.toBeUndefined()
+  it('deletes them when the host offers no way to stop a session\'s active tasks', async () => {
+    const calls: string[] = []
+    await clearAutomationTasks({
+      catalog: async () => [{ id: 'done', target: { kind: 'session', sessionId: 's-mom' } }],
+      edit: async (request, actor) => { calls.push(`${request.action}:${request.id}:${actor}`) },
+    }, 's-mom')
+    expect(calls).toEqual(['delete:done:s-mom'])
   })
 })

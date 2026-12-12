@@ -4,16 +4,14 @@ import { SILENT_ATTRIBUTE, markSilentTurns, watchSilentTurns } from '../src/clie
 
 /**
  * A conversation's rows, as the host draws them: each `[kind, turn, reply?]`.
- * A string reply is drawn in the step's Markdown body, as 0.2.2 does; `true`
- * marks the answer the way older hosts did.
+ * A reply is drawn in the step's Markdown body.
  */
-function rows(items: readonly (readonly [string, string, (string | boolean)?])[]): HTMLElement {
+function rows(items: readonly (readonly [string, string, string?])[]): HTMLElement {
   const root = document.createElement('div')
   for (const [kind, turn, reply] of items) {
     const row = document.createElement('div')
     row.setAttribute('data-chat-flow-kind', kind)
     row.setAttribute('data-chat-turn', turn)
-    if (reply === true) row.setAttribute('data-turn-process-answer', 'true')
     if (typeof reply === 'string') {
       const body = document.createElement('div')
       body.setAttribute('data-text-interaction-source', '')
@@ -63,20 +61,6 @@ describe('silent turns', () => {
     expect(marked(root)).toEqual(['81:turn-process', '81:assistant-step', '81:assistant-step', '81:turn-tail'])
   })
 
-  it('include a silent answer as 0.2.1-rc.5 draws it: an answer row holding the text with no reply body', () => {
-    const root = rows([['turn-trigger', '21'], ['turn-process', '21'], ['turn-tail', '21'], ['turn-trigger', '22'], ['turn-process', '22'], ['turn-tail', '22']])
-    for (const [turn, text] of [['21', ' [silent] '], ['22', '到点了，该喝水啦。']]) {
-      const answer = document.createElement('div')
-      answer.setAttribute('data-chat-flow-kind', 'assistant-step')
-      answer.setAttribute('data-chat-turn', turn)
-      answer.setAttribute('data-turn-process-answer', 'true')
-      answer.textContent = text
-      root.querySelector(`[data-chat-turn='${turn}'][data-chat-flow-kind='turn-tail']`)!.before(answer)
-    }
-    markSilentTurns(root)
-    expect(marked(root)).toEqual(['21:turn-trigger', '21:turn-process', '21:assistant-step', '21:turn-tail'])
-  })
-
   it('that did something keep it in view, and lose only the row saying nothing but the silent reply', () => {
     const root = rows([
       ['turn-trigger', '31'], ['turn-process', '31'], ['assistant-step', '31'], ['tool-call', '31'], ['assistant-step', '31', '[silent]'], ['turn-tail', '31'],
@@ -95,7 +79,7 @@ describe('silent turns', () => {
 
   it('leave out the turn that answered, acted, failed, or that a person started', () => {
     const root = rows([
-      ['turn-trigger', '1'], ['turn-process', '1'], ['assistant-step', '1', true], ['turn-tail', '1'],
+      ['turn-trigger', '1'], ['turn-process', '1'], ['assistant-step', '1', '好的'], ['turn-tail', '1'],
       ['turn-trigger', '2'], ['turn-process', '2'], ['tool-call', '2'], ['turn-tail', '2'],
       ['turn-trigger', '3'], ['turn-process', '3'], ['turn-error', '3'], ['turn-tail', '3'],
       ['user', '4'], ['turn-process', '4'], ['turn-tail', '4'],
@@ -111,7 +95,10 @@ describe('silent turns', () => {
     const answer = document.createElement('div')
     answer.setAttribute('data-chat-flow-kind', 'assistant-step')
     answer.setAttribute('data-chat-turn', '5')
-    answer.setAttribute('data-turn-process-answer', 'true')
+    const body = document.createElement('div')
+    body.setAttribute('data-text-interaction-source', '')
+    body.textContent = '到点了。'
+    answer.appendChild(body)
     root.appendChild(answer)
     markSilentTurns(root)
     expect(marked(root)).toEqual([])

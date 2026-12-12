@@ -4,11 +4,9 @@
  * The plugin imports only `@deepseek-ai/cordis`, `@deepseek-ai/schemastery`, and
  * `@deepseek-ai/dsh-tools` at runtime, so these types mirror only the fields it
  * uses from `@deepseek-ai/dsh-session` (header), `@deepseek-ai/dsh-agent`,
- * `@deepseek-ai/dsh-agent-preset-registry`, `@deepseek-ai/dsh-session-projection`,
- * `@deepseek-ai/dsh-sandbox-policy`, `@deepseek-ai/dsh-working-directory`,
+ * `@deepseek-ai/dsh-agent-preset-registry`, `@deepseek-ai/dsh-sandbox-policy`, `@deepseek-ai/dsh-working-directory`,
  * `@deepseek-ai/dsh-subagent`, and `@deepseek-ai/dsh-llm`. Each mirror names its
- * source for the next reader, and says so when a field is missing from the
- * oldest supported host, 0.2.1-rc.5.
+ * source for the next reader.
  * @module complete-subagent/host/types
  */
 /** `SessionHeader`: the immutable storage metadata of one session. */
@@ -46,15 +44,7 @@ export interface AgentLike {
     readonly options?: RouteLike & {
         readonly subagentDepth?: number;
     };
-    /** The agent's scoped context; a restriction made through it covers this agent only. */
-    readonly ctx?: {
-        readonly tools?: {
-            restrict(filter: {
-                readonly deny: readonly string[];
-            }): () => void;
-        };
-    };
-    /** Its model for the next step (`AgentModel`); missing before 0.2.2-alpha.2. */
+    /** Its model for the next step (`AgentModel`). */
     readonly model?: {
         select(selection: {
             readonly provider: string;
@@ -79,19 +69,6 @@ export interface SessionEventLike {
         };
     };
 }
-/**
- * `ctx.sessionController` on 0.2.1-rc.5, which has no `agent.model`: its
- * internal agent controller records a selection for an agent's next request.
- */
-export interface SessionControllerLike {
-    readonly agents?: {
-        selectForNextRequest?(agent: AgentLike, selection: {
-            readonly provider: string;
-            readonly model: string;
-            readonly reasoningEffort?: string;
-        }): void;
-    };
-}
 /** `ctx.agents` (`AgentRegistry` of `@deepseek-ai/dsh-agent`): live agents by id. */
 export interface AgentsLike {
     get(id: string): AgentLike | undefined;
@@ -100,13 +77,8 @@ export interface AgentsLike {
 }
 /** `ctx.agentPresets` (`AgentPresetRegistry` of `@deepseek-ai/dsh-agent-preset-registry`). */
 export interface AgentPresetsLike {
-    /** The preset a session runs: its header's, or a later selection; null when none was recorded. Missing from 0.2.1-rc.5. */
-    presetForSession?(session: SessionLike): string | null;
-}
-/** `ctx.sessionProjections` (`SessionProjectionRegistry` of `@deepseek-ai/dsh-session-projection`). */
-export interface SessionProjectionsLike {
-    /** One projection's current state, or undefined when its key is not registered. */
-    stateOf(session: SessionLike, key: string): unknown;
+    /** The preset a session runs: its header's, or a later selection; null when none was recorded. */
+    presetForSession(session: SessionLike): string | null;
 }
 /** `SandboxMode` of `@deepseek-ai/dsh-sandbox`. */
 export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';

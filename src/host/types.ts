@@ -51,8 +51,7 @@ export interface PresetRowLike {
 
 /** `ctx.agentPresets` (`AgentPresetRegistry` of `@deepseek-ai/dsh-agent-preset-registry`). */
 export interface AgentPresetsLike {
-  /** Since 0.2.2-alpha.2; see compat.ts. */
-  presetForSession?(session: SessionLike): string | null
+  presetForSession(session: SessionLike): string | null
   list(): Promise<readonly PresetRowLike[]>
 }
 
@@ -166,14 +165,17 @@ export interface ProjectionHandleLike<S> {
 /** `ctx.sessionProjections` (`SessionProjections`); a registration lives as long as the registering context. */
 export interface SessionProjectionsLike {
   register<S>(definition: unknown): Promise<ProjectionHandleLike<S>> | ProjectionHandleLike<S>
-  /** One unit's state; deprecated since 0.2.2-alpha.2 in favor of the owning service. */
-  stateOf?(session: SessionLike, key: string): unknown
+}
+
+/** A session's context pressure; fields stay absent until the host has recorded them. */
+export interface PressureLike {
+  readonly pressureTokens?: number | undefined
+  readonly contextWindow?: number | undefined
 }
 
 /** `ctx.tokenMeter`. */
 export interface TokenMeterLike {
-  /** Since 0.2.2-alpha.2; see compat.ts. */
-  contextPressure?(session: SessionLike): { readonly pressureTokens?: number; readonly contextWindow?: number }
+  contextPressure(session: SessionLike): PressureLike
 }
 
 /** `ctx.compaction` inside the preset's compaction group. */
@@ -187,7 +189,7 @@ export type { BindingStatus as ImBindingStatus, LoginState as ImLoginState } fro
 /** The calls this package makes to its own im-robot. */
 export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose'>
 
-/** A stored automation task (`ScheduleRecord` of `@deepseek-ai/dsh-schedule`); 0.2.2 adds its target. */
+/** A stored automation task (`ScheduleRecord` of `@deepseek-ai/dsh-schedule`). */
 export interface ReminderRecordLike {
   readonly id: string
   readonly target?: { readonly kind: string; readonly sessionId?: string }
@@ -195,16 +197,14 @@ export interface ReminderRecordLike {
 
 /**
  * `ctx.schedule` (`ScheduleService` of `@deepseek-ai/dsh-schedule`): only to remove what earlier versions left there.
- * 0.2.1-rc.5 lists and deletes one session's tasks; 0.2.2 lists every task (`catalog`), stops a session's active
- * ones (`stopSessionTasks`), and deletes through `edit`.
+ * It lists every task (`catalog`), stops a session's active ones (`stopSessionTasks`), and deletes through `edit`.
  */
 export interface ScheduleLike {
-  list?(request: { sessionId: string }): Promise<unknown>
-  delete?(request: { sessionId: string; id: string }): Promise<unknown>
-  catalog?(): Promise<readonly ReminderRecordLike[]>
+  catalog(): Promise<readonly ReminderRecordLike[]>
+  /** Declared private by the host's types, though present at run time; skipped when missing. */
   stopSessionTasks?(sessionId: string): Promise<void>
   /** The acting session hears of no change it made itself. */
-  edit?(request: { id: string; action: 'delete' }, actorSessionId?: string): Promise<unknown>
+  edit(request: { id: string; action: 'delete' }, actorSessionId?: string): Promise<unknown>
 }
 
 /** `ctx.sessionTitle` (`SessionTitleService` of `@deepseek-ai/dsh-session-title`). */

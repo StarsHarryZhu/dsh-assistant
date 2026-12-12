@@ -65,7 +65,7 @@ export const EFFORT_DESCRIPTION = 'The child\'s reasoning effort id, such as "lo
  * @param binding - the child's binding in force (inherited access already resolved).
  * @returns the context text.
  */
-export function childContext(binding, shellReachesGrants = true) {
+export function childContext(binding) {
     const lines = [
         binding.workspace === null
             ? 'Sub-workspace: none. You can read the workspace, but you may modify files only in temporary directories.'
@@ -76,7 +76,7 @@ export function childContext(binding, shellReachesGrants = true) {
     const from = binding.inherited === true ? 'to the agent above you' : 'by your parent';
     const fileToolsOnly = '(write and edit tools only, not shell commands)';
     if (directories.length > 0)
-        lines.push(`Also granted ${from} ${shellReachesGrants ? '(any tool)' : fileToolsOnly}: ${directories.join(', ')}`);
+        lines.push(`Also granted ${from} (any tool): ${directories.join(', ')}`);
     if (files.length > 0)
         lines.push(`Also granted ${from} ${fileToolsOnly}: ${files.join(', ')}`);
     lines.push(binding.inherited === true

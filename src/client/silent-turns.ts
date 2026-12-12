@@ -32,16 +32,13 @@ const REPLY_BODY = '[data-text-interaction-source]'
 function replyOf(row: Element): string | undefined {
   const bodies = [...row.querySelectorAll(REPLY_BODY)]
   const reply = bodies.map(body => body.textContent ?? '').join('').trim()
-  // Hosts before 0.2.2 (0.2.1-rc.5) mark the answer row and draw its text without a reply body.
-  if (row.hasAttribute('data-turn-process-answer')) return bodies.length > 0 ? reply : (row.textContent ?? '').trim()
   return row.getAttribute('data-chat-flow-kind') === 'assistant-step' ? reply : undefined
 }
 
-/** @returns whether a row says something to the user. An answer row speaks unless all it says is the silent reply. */
+/** @returns whether a row says something to the user: a reply that is not only the silent reply. */
 function speaks(row: Element): boolean {
   const reply = replyOf(row)
-  if (reply === undefined || reply === SILENT_REPLY) return false
-  return reply !== '' || row.hasAttribute('data-turn-process-answer')
+  return reply !== undefined && reply !== '' && reply !== SILENT_REPLY
 }
 
 /** How long to wait for a burst of changes to end, in milliseconds. */

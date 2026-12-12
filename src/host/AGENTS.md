@@ -7,7 +7,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 ## 2. Constraints
 
 - No module reads cordis context directly; the entries wire services in.
-- Every host call must exist on the oldest host in `engines.dsh`, 0.2.1-rc.5 (raised to 0.2.2-rc.1 on 2026-11-15 for the mail agents of that time and lowered again on 2026-11-16 once they were gone): a spec's fake proves nothing about that. Methods added later go through a fallback (`compat.ts`), and a missing one is reported, not ignored.
+- Every host call must exist on the oldest host in `engines.dsh`, 0.2.2-rc.1: a spec's fake proves nothing about that. A method added later needs a fallback, and a missing one is reported, not ignored.
 - Nothing this package hangs on a host event, timer, or microtask may let an error escape (`guarded` in `service.ts`): many fire for every session of the host, and one escaping once made every conversation unusable.
 - The fast path never calls a model: anything that can be decided by parsing files is decided here. A heartbeat with nothing due reaches the model only because the user chose that (`heartbeatIdleWake`, on by default).
 - Nothing here uses the host's automation tasks (`ctx.schedule`) any more, except to remove what earlier versions left there. Everything timed comes from the heartbeat, which reads `ddl.md` afresh each minute, so an item has no second record to keep in step.
@@ -26,7 +26,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - The daily tidying (`records/tidy.ts`) comes with a heartbeat that has nothing for the user, off-peak when it can and within a few days anyway, whether or not idle heartbeats reach the model; with heartbeats off it goes with whatever else wakes it.
 - A worker that starts helpers of its own (one level down, complete-subagent's `maxDepth: 2`) waits for them in the way its host allows: up to 0.2.2-rc.1 a subagent with live children does not settle, and there is no `wait_agent`, so it ends its turn and each report starts a new one; from 0.2.2-rc.2 a subagent settles when its turn ends, so it waits inside its turn with `wait_agent`, and when its turn is about to close with helpers still working the policy steers it back to wait from `agent/turn-stopping`, at most `MAX_KEEPER_NUDGES` times in a row (the session's `turn/end` comes too late: by then the host has settled the worker and dropped its helpers' reports).
 - DeepSeek's peak hours (`offPeakWork`, `peakHours`, shared settings) hold back only work that can wait: wake-ups the router set with `off_peak`, which the heartbeat fires only once the peak is over. The router's context names the peak hours in the user's time (`off-peak.ts`) and its prompt's "Off-peak work" says what may wait. Chinese public holidays are not tracked: one only makes work wait a few hours longer than it had to.
-- The access rules in `router.md` promise only what works: the router cannot grant outside the workspace on any host, and on 0.2.1-rc.5 a grant does not reach a worker's shell. End-to-end checks of file access need a workspace outside `/tmp`, which is always writable.
+- The access rules in `router.md` promise only what works: the router cannot grant outside the workspace on any host. End-to-end checks of file access need a workspace outside `/tmp`, which is always writable.
 - Zone time has one home, the shared folder's `time.ts`: no other module builds an `Intl.DateTimeFormat` for a local time, tests `HH:MM` with its own pattern, or adds days to a date by hand. Its formatters are cached per zone.
 - Nothing kept per session may outlive the session: workers come and go by the hundred, so what is remembered about one is dropped when its turn ends (`watchdog.ts`) or held weakly by its agent (the clock readings in `policy.ts`).
 
@@ -42,7 +42,6 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `balance.ts` — the RMB balance for each provider and the reminder text.
 - `hide-preset.ts` — hides preset ids from the registry's `list()`.
 - `tool-fence.ts` — denies the global tools the block list of the moment names (exact names, or prefixes ending in `*`), following registry changes; reads them through `schemas()`, which every supported host has.
-- `compat.ts` — reads what the supported hosts offer differently: a session's preset and its context pressure.
 - `records` — the record tools and the file formats behind them.
 - `people.ts` — which assistants need a conversation, merges of the host's write-back, a new assistant's greeting, and its introduction on WeChat.
 - `own-subagents.ts` — runs the assistant's own complete-subagent while its row is on, tells each preset when it comes and goes, claims the presets, names the tools an installed one must not bring in, puts its tools into each preset, and takes over its workers' bindings and the model notes from an installed one's folder.

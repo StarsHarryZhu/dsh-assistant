@@ -8,7 +8,7 @@ The parent is the conversation: it plans, delegates, and approves. Workers do th
 
 ## Requirements
 
-**DeepSeek Harness Desktop `>=0.2.1-rc.5 <0.3.0`.** Only the Desktop app is supported; the web app and other hosts are not.
+**DeepSeek Harness Desktop 0.2.2 (`>=0.2.2-rc.1 <0.2.3`).** Only the Desktop app is supported; the web app and other hosts are not.
 
 ## Install
 
@@ -82,15 +82,14 @@ Next: single-window self-management for the parent agent — its own context, mo
 - Each start of the app and each day's tidying cost one model call per assistant, more when there is something to do.
 - Antigravity models from dsh-agy-link get neither the assistant's instructions nor its tools unless that plugin's `mcpBridge` and `forwardSystemPrompt` are on (both are off by default), so they cannot delegate, keep records, or plan heartbeats; their own file and shell tools are not limited by the assistant's permission.
 - The app keeps its own copy of every image and file shown in a conversation, even after `IM/WeChat/` has removed the original.
-- With complete-subagent also installed, version 0.2.0 or later is needed on DSH 0.2.1-rc.5; an older one hides the assistant's delegation tools there.
 - Only tools are isolated; global prompt contexts injected by other plugins are not filtered.
 - The block list names only tools known to clash with the assistant's design; a new plugin's tool that clashes (one that writes files or runs commands from the host process) reaches the assistant until it is added.
 - With billion-context installed, the host's own compaction is off in the assistant as everywhere: the auto-compaction setting does nothing, `/compact` is gone, and billion-context's prompts have the model compress its context itself.
 - The assistant cannot send voice messages; an audio file goes as a file. Only files inside the assistant's workspace can be sent, up to 100 MB each. Voice you send stays as raw SILK audio, with WeChat's transcript as its text.
 - Chinese public holidays are not tracked: on one, work that can wait still waits for the usual peak hours to end. If your workers run a model that is not DeepSeek's, turn the off-peak switch off.
 - Choosing a model in an assistant's conversation also makes it the default for new conversations, as in any conversation.
-- Workers cannot modify anything outside their workspace; on DSH 0.2.1-rc.5 an approved path only reaches the write/edit tools, not shell commands.
-- Verified on macOS with Desktop 0.2.1-rc.5 and 0.2.2-rc.1; delegating to a worker, its write limits, and write-access requests also with a mock model on the 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-rc.2, and 0.2.2-rc.3 hosts (off-peak hours only with a mock model, on 0.2.1-rc.5 and 0.2.2-rc.3); other systems are untested.
+- Workers cannot modify anything outside their workspace.
+- Verified on macOS with Desktop 0.2.2-rc.1 and 0.2.2-rc.5, and with a mock model on the 0.2.2-rc.1 and 0.2.2-rc.5 hosts; other systems are untested.
 
 ## Development
 

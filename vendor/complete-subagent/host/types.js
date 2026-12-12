@@ -4,11 +4,9 @@
  * The plugin imports only `@deepseek-ai/cordis`, `@deepseek-ai/schemastery`, and
  * `@deepseek-ai/dsh-tools` at runtime, so these types mirror only the fields it
  * uses from `@deepseek-ai/dsh-session` (header), `@deepseek-ai/dsh-agent`,
- * `@deepseek-ai/dsh-agent-preset-registry`, `@deepseek-ai/dsh-session-projection`,
- * `@deepseek-ai/dsh-sandbox-policy`, `@deepseek-ai/dsh-working-directory`,
+ * `@deepseek-ai/dsh-agent-preset-registry`, `@deepseek-ai/dsh-sandbox-policy`, `@deepseek-ai/dsh-working-directory`,
  * `@deepseek-ai/dsh-subagent`, and `@deepseek-ai/dsh-llm`. Each mirror names its
- * source for the next reader, and says so when a field is missing from the
- * oldest supported host, 0.2.1-rc.5.
+ * source for the next reader.
  * @module complete-subagent/host/types
  */
 /** This plugin's delegation tools and the backend each starts children on. */

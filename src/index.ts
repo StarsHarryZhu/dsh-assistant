@@ -44,7 +44,6 @@ import { parseTasks } from './shared/tasks.ts'
 import { taskLine } from './host/records/tasks.ts'
 import { RecordStore } from './host/records/store.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
-import { presetOf } from './host/compat.ts'
 import { OwnSubagents, adoptWorkers, claimOwnPresets } from './host/own-subagents.ts'
 import { adoptAccounts, startWechat } from './host/own-wechat.ts'
 import { SettingsWriter, guarded, noteAgent, outsideTransactions, sendHostNote } from './host/service.ts'
@@ -60,7 +59,6 @@ import type {
   ScheduleLike,
   SessionControllerLike,
   SessionLike,
-  SessionProjectionsLike,
   SessionTitleLike,
   SettingsLike,
 } from './host/types.ts'
@@ -135,7 +133,6 @@ interface HostContext {
   /** An installed im-robot's service, which is never the assistant's own. */
   get(name: 'imRobot'): ImRobotLike | undefined
   get(name: 'schedule'): ScheduleLike | undefined
-  get(name: 'sessionProjections'): SessionProjectionsLike | undefined
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
   on(name: string, listener: (...args: never[]) => unknown): () => void
@@ -307,8 +304,10 @@ export function apply(ctx: Context, config: Config): void {
     else scope.effect(() => restore)
   })
 
-  const presetOfSession = (session: SessionLike): string | undefined =>
-    presetOf({ agentPresets: host.get('agentPresets'), sessionProjections: host.get('sessionProjections') }, session)
+  const presetOfSession = (session: SessionLike): string | undefined => {
+    const preset = host.get('agentPresets')?.presetForSession(session)
+    return typeof preset === 'string' ? preset : undefined
+  }
 
   // ---- delegation ----
   const pushWorkerModels = (): void => { subagents.setChildModels(settings().workerModels) }

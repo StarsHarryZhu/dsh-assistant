@@ -432,23 +432,6 @@ describe('the compactor', () => {
     expect(compacted).toEqual(['r1'])
   })
 
-  it('reads the pressure from the session projection on a host whose token meter has no contextPressure (0.2.1-rc.5)', async () => {
-    const compacted: string[] = []
-    const root = fakeAgent(fakeSession('r1'))
-    const ctx = new FakeContext({
-      compaction: { compactNow: async (agent: { id: string }) => { compacted.push(agent.id) } },
-      tokenMeter: {},
-      sessionProjections: { stateOf: (_session: unknown, key: string) => (key === 'contextPressure' ? { surfaceTokens: 0, pressureTokens: 80, contextWindow: 100 } : undefined) },
-      agents: { get: (id: string) => (id === 'r1' ? root : undefined), list: () => [root] },
-      dshAssisstant: fakeService({ compactRatio: 0.75 }),
-    })
-    applyCompactor(ctx as never)
-    ctx.emit('session/event', root.session, { type: 'turn/end' })
-    await new Promise(resolve => setTimeout(resolve, 5))
-    expect(ctx.warnings).toEqual([])
-    expect(compacted).toEqual(['r1'])
-  })
-
   it('waits for no compaction service, and does nothing while the group has none (billion-context switches it off)', async () => {
     const { inject } = await import('../src/compactor.ts')
     expect(inject).not.toContain('compaction')

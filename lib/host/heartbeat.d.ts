@@ -36,7 +36,7 @@ import type { StartReport } from './unfinished.ts';
 /**
  * Remove a session's automation tasks, which earlier versions used for reminders and the heartbeat replaces.
  * Each change is made as that session, so its own agent is not told about it.
- * @param schedule - the host's schedule service, in either shape.
+ * @param schedule - the host's schedule service.
  * @param sessionId - the assistant conversation.
  */
 export declare function clearAutomationTasks(schedule: ScheduleLike, sessionId: string): Promise<void>;

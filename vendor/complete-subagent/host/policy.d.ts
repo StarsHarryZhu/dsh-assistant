@@ -38,7 +38,7 @@ export declare class Fence {
      * bound child gets `workspace-write` rooted at its sub-workspace (or the temp
      * directory when it has none) and its directory grants as extra roots. The
      * one `write`/`edit` call whose target was granted is rooted at that grant
-     * instead, because a host older than 0.2.2-alpha.2 reads only `workspaceRoot`.
+     * instead, which is how a granted single file, never an extra root, is reached.
      * `read-only` stays read-only. A failure falls back to read-only for subagent
      * sessions rather than widening anything, and stays within that one session.
      * @param policy - the host's resolved policy.

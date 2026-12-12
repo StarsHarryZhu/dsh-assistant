@@ -15,22 +15,15 @@ import { modelKey } from "../shared/settings.js";
 import { chooseRoute } from "./models.js";
 import { SWITCH_TOOL } from "./types.js";
 /**
- * Record a route for an agent's next step, on any supported host.
+ * Record a route for an agent's next step.
  * @param agent - a live agent.
  * @param route - provider, model, and the effort when one is chosen.
- * @param sessionController - the session controller, for 0.2.1-rc.5.
- * @throws when the host offers neither way.
+ * @throws when the agent offers no way to choose its model.
  */
-export function selectRoute(agent, route, sessionController) {
-    const selection = { provider: route.provider, model: route.model, ...route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort } };
-    if (typeof agent.model?.select === 'function') {
-        agent.model.select(selection);
-        return;
-    }
-    const select = sessionController?.agents?.selectForNextRequest;
-    if (typeof select !== 'function')
+export function selectRoute(agent, route) {
+    if (typeof agent.model?.select !== 'function')
         throw new Error('This host cannot change a subagent\'s model.');
-    select.call(sessionController?.agents, agent, selection);
+    agent.model.select({ provider: route.provider, model: route.model, ...route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort } });
 }
 /**
  * Build the tool for the current model list, which its `model` parameter names.
@@ -103,7 +96,7 @@ export function createSwitchTool(models, deps) {
             if (live === undefined)
                 deps.pendingRoutes.set(child, route);
             else
-                selectRoute(live, route, deps.sessionController());
+                selectRoute(live, route);
             const effort = route.reasoningEffort === undefined ? '' : ` (effort ${route.reasoningEffort})`;
             const reason = before === undefined ? 'your parent chose it' : `${before.model} could not serve you`;
             const note = args.message?.trim();

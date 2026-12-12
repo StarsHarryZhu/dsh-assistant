@@ -13,16 +13,13 @@
  * two copies are two modules.
  * @module complete-subagent/host/scope
  */
-import type { AgentPresetsLike, SessionLike, SessionProjectionsLike } from './types.ts';
-/** Where a session's preset can be read, each looked up at call time because both are optional. */
+import type { AgentPresetsLike, SessionLike } from './types.ts';
+/** Where a session's preset can be read, looked up at call time because the service is optional. */
 export interface PresetSources {
     readonly agentPresets: () => AgentPresetsLike | undefined;
-    readonly sessionProjections: () => SessionProjectionsLike | undefined;
 }
 /**
- * The preset a session runs. The registry's method comes first because newer
- * hosts deprecate reading its projection directly; 0.2.1-rc.5 has no such
- * method, and the projection is how that host reads it too.
+ * The preset a session runs, as the preset registry records it.
  * @param session - the session.
  * @param sources - the host services to read.
  * @returns the preset id, or undefined when none can be read.

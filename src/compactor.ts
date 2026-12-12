@@ -15,10 +15,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { pressureOf } from './host/compat.ts'
-import type { PressureLike } from './host/compat.ts'
 import type { AssistantService } from './host/service.ts'
-import type { AgentsLike, CompactionLike, SessionLike, SessionProjectionsLike, TokenMeterLike } from './host/types.ts'
+import type { AgentsLike, CompactionLike, PressureLike, SessionLike, TokenMeterLike } from './host/types.ts'
 
 export const name = 'dsh-assisstant-compactor'
 export const inject = ['tokenMeter', 'agents', 'dshAssisstant']
@@ -28,7 +26,6 @@ interface HostContext {
   readonly tokenMeter: TokenMeterLike
   readonly agents: AgentsLike
   readonly dshAssisstant: AssistantService
-  get(name: 'sessionProjections'): SessionProjectionsLike | undefined
   get(name: 'compaction'): CompactionLike | undefined
   on(name: string, listener: (...args: never[]) => unknown): () => void
 }
@@ -59,7 +56,7 @@ export function apply(ctx: Context): void {
         try {
           const compaction = host.get('compaction')
           if (compaction === undefined) return
-          const pressure = pressureOf({ tokenMeter: host.tokenMeter, sessionProjections: host.get('sessionProjections') }, session)
+          const pressure = host.tokenMeter.contextPressure(session)
           if (!due(pressure, host.dshAssisstant.settings().compactRatio)) return
           const agent = host.agents.get(session.id)
           if (agent === undefined) return

@@ -64,7 +64,6 @@ export function startWechat(ctx: Context, options: OwnWechatOptions): ImRobotLik
     emitStatus: options.status,
     emitInbound: async (sessionId) => { options.inbound(sessionId) },
     commands: optional('commands'),
-    sessionProjections: optional('sessionProjections'),
     attachments: optional('attachments'),
     fileUploads: optional('fileUploads'),
   }, {

@@ -8,8 +8,7 @@
  * through, so a newly installed plugin works in the assistant at once (the
  * user's choice, 2026-11-30, replacing an allow list). The list is recomputed
  * whenever the tool registry changes, since plugins register tools late. It
- * comes from `schemas()`, which every supported host has (`definitions()` only
- * since 0.2.2-alpha.2); `restrict` refuses to name `run_code`, so it is never
+ * comes from `schemas()`; `restrict` refuses to name `run_code`, so it is never
  * denied. Tools registered by the preset's own rows are not global and never
  * reach the list.
  * @module dsh-assisstant/host/tool-fence

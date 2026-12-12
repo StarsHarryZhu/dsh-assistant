@@ -41,7 +41,6 @@ import { createNotesTool } from "./host/notes-tool.js";
 import { ModelNotes, defaultNotesFile } from "./host/notes.js";
 import { ModelOutages, outageContext } from "./host/outages.js";
 import { createSwitchTool, selectRoute } from "./host/switch-tool.js";
-import { isLegacyHost, ToolRestrictions } from "./host/legacy.js";
 import { Fence, patchResolve } from "./host/policy.js";
 import { childContext, pendingContext } from "./host/prompt.js";
 import { RequestBroker } from "./host/requests.js";
@@ -127,10 +126,8 @@ function start(ctx, config, own) {
     const models = () => bundleModels ?? readModels(live(config?.models));
     const presetSources = {
         agentPresets: () => host.get('agentPresets'),
-        sessionProjections: () => host.get('sessionProjections'),
     };
     const serves = presetScope(readPresets(config?.presets), presetSources);
-    const legacy = isLegacyHost(host.tools);
     const store = new BindingStore(own === undefined ? defaultStoreDirectory() : join(own.dataDirectory, 'children'));
     const notes = new ModelNotes(own === undefined ? defaultNotesFile() : join(own.dataDirectory, 'model-notes.json'));
     const outages = new ModelOutages();
@@ -190,7 +187,7 @@ function start(ctx, config, own) {
         const route = pendingRoutes.get(agent.id);
         if (route !== undefined) {
             pendingRoutes.delete(agent.id);
-            guarded('switching a returning subagent\'s model', undefined, () => selectRoute(agent, route, host.get('sessionController')));
+            guarded('switching a returning subagent\'s model', undefined, () => selectRoute(agent, route));
         }
     });
     // A child of this plugin whose turn ended in an error waits for its parent, which is told what the error was.
@@ -263,7 +260,6 @@ function start(ctx, config, own) {
                 subagents: host.subagents,
                 llm: deps.llm,
                 agents: () => host.get('agents'),
-                sessionController: () => host.get('sessionController'),
                 pendingRoutes,
             })],
     ];
@@ -299,9 +295,6 @@ function start(ctx, config, own) {
         target.effect(() => () => remove(site));
         refresh();
         site.rest.push(register(site, REQUEST_TOOL, createRequestTool(deps)), register(site, ANSWER_TOOL, createAnswerTool(deps)), register(site, GRANT_TOOL, createGrantTool(deps)), register(site, REVOKE_TOOL, createRevokeTool(deps)), ...mountContexts(site.host));
-        if (legacy)
-            for (const agent of guarded('listing the live agents', [], () => host.get('agents')?.list?.() ?? []))
-                sync(agent);
         return () => remove(site);
     };
     ctx.effect(() => () => {
@@ -312,34 +305,6 @@ function start(ctx, config, own) {
     host.on('loader/volatile-update', () => {
         guarded('rebuilding the delegation tools', undefined, refresh);
     });
-    // This host drops `when`, so the same conditions become per-agent filters. A
-    // step reads its tools before `agent/pre-step`, so a change seen there takes
-    // effect on the agent's next step; a new agent is filtered before its first.
-    // An embedded copy's tools exist only for the agents it serves, and those of a
-    // preset it claimed are not for any other copy to filter.
-    let sync = (_agent) => { };
-    if (legacy) {
-        const restrictions = new ToolRestrictions(Object.keys(conditions), (tool, agent) => visible(tool, agent));
-        sync = (agent) => {
-            if (sites.size === 0 || (own === undefined ? isClaimed(agent.session, presetSources) : !serves(agent.session)))
-                return;
-            guarded('updating the tool filter', undefined, () => restrictions.sync(agent));
-        };
-        ctx.effect(() => () => {
-            guarded('lifting the tool filters', undefined, () => restrictions.dispose());
-        });
-        host.on('agent/created', ({ agent }) => sync(agent));
-        host.on('agent/pre-step', ({ agent }, next) => {
-            sync(agent);
-            return next();
-        });
-        host.on('agent-preset/selected', (sessionId) => {
-            const agent = guarded('finding the agent of a preset selection', undefined, () => host.get('agents')?.get(sessionId));
-            if (agent !== undefined)
-                sync(agent);
-        });
-        host.on('agent/disposed', ({ agent }) => restrictions.forget(agent));
-    }
     const mountContexts = (site) => [site.systemPrompt.context({
             name: `${name}:child`,
             order: site.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 1,
@@ -348,7 +313,7 @@ function start(ctx, config, own) {
             text: context => guarded('the child context', '', () => {
                 const agent = agentOf(context);
                 const binding = agent === undefined || !serves(agent.session) ? undefined : fence.bindingOf(agent.session);
-                return binding === undefined ? '' : childContext(binding, !legacy);
+                return binding === undefined ? '' : childContext(binding);
             }),
         }), site.systemPrompt.context({
             name: `${name}:requests`,

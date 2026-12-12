@@ -42,7 +42,7 @@ import type { DdlEntry } from '../shared/ddl.ts'
 import { nudgeAt, quietSpanAt, remindAt } from './quiet.ts'
 import { CALENDAR_FILE } from '../shared/files.ts'
 import { hasClockTime, isMuted } from './records/calendar.ts'
-import type { ReminderRecordLike, ScheduleLike } from './types.ts'
+import type { ScheduleLike } from './types.ts'
 import { startLines } from './unfinished.ts'
 import type { StartReport } from './unfinished.ts'
 import { SYSTEM_PREFIX } from './watchdog.ts'
@@ -51,20 +51,13 @@ import { SILENT_REPLY } from '../shared/silent.ts'
 /**
  * Remove a session's automation tasks, which earlier versions used for reminders and the heartbeat replaces.
  * Each change is made as that session, so its own agent is not told about it.
- * @param schedule - the host's schedule service, in either shape.
+ * @param schedule - the host's schedule service.
  * @param sessionId - the assistant conversation.
  */
 export async function clearAutomationTasks(schedule: ScheduleLike, sessionId: string): Promise<void> {
-  if (schedule.catalog !== undefined && schedule.edit !== undefined) {
-    await schedule.stopSessionTasks?.(sessionId)
-    const left = (await schedule.catalog()).filter(task => task.target?.kind !== undefined && task.target.sessionId === sessionId)
-    for (const task of left) await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
-    return
-  }
-  if (schedule.list === undefined || schedule.delete === undefined) return
-  const tasks = await schedule.list({ sessionId })
-  if (!Array.isArray(tasks)) return
-  for (const task of tasks as readonly ReminderRecordLike[]) await schedule.delete({ sessionId, id: task.id })
+  await schedule.stopSessionTasks?.(sessionId)
+  const left = (await schedule.catalog()).filter(task => task.target?.kind !== undefined && task.target.sessionId === sessionId)
+  for (const task of left) await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
 }
 
 /** A time the model asked to be woken. */

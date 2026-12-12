@@ -14,18 +14,13 @@
  * @module complete-subagent/host/scope
  */
 /**
- * The preset a session runs. The registry's method comes first because newer
- * hosts deprecate reading its projection directly; 0.2.1-rc.5 has no such
- * method, and the projection is how that host reads it too.
+ * The preset a session runs, as the preset registry records it.
  * @param session - the session.
  * @param sources - the host services to read.
  * @returns the preset id, or undefined when none can be read.
  */
 export function sessionPreset(session, sources) {
-    const registry = sources.agentPresets();
-    const preset = typeof registry?.presetForSession === 'function'
-        ? registry.presetForSession(session)
-        : sources.sessionProjections()?.stateOf(session, 'agentPreset');
+    const preset = sources.agentPresets()?.presetForSession(session);
     return typeof preset === 'string' ? preset : undefined;
 }
 const CLAIMS = Symbol.for('complete-subagent.claimedPresets');

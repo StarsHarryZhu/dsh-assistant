@@ -32,7 +32,7 @@ export declare const EFFORT_DESCRIPTION: string;
  * @param binding - the child's binding in force (inherited access already resolved).
  * @returns the context text.
  */
-export declare function childContext(binding: Binding, shellReachesGrants?: boolean): string;
+export declare function childContext(binding: Binding): string;
 /**
  * Runtime context for a parent with open requests.
  * @param requests - its open requests.

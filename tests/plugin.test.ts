@@ -25,20 +25,17 @@ vi.mock('../src/host/own-wechat.ts', async original => ({
   startWechat: (scope: unknown, options: never) => own.startWechat(scope, options),
 }))
 
-/** The preset registry as DSH 0.2.1-rc.5 has it: no `presetForSession`, which came in 0.2.2-alpha.2. */
-class OldRegistry {
+/** The preset registry: `list()`, which the plugin wraps, and each session's preset. */
+class Registry {
   readonly presets = new Map<string, string>()
   async list() { return [{ id: 'standard' }, { id: 'dsh-assisstant' }, { id: 'dsh-assisstant-worker' }] }
-}
-
-class Registry extends OldRegistry {
   presetForSession(session: { id: string }) { return this.presets.get(session.id) ?? null }
 }
 
 const mounted: FakeContext[] = []
 afterEach(() => { for (const ctx of mounted.splice(0)) ctx.dispose() })
 
-function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegistry; services?: Record<string, unknown>; rows?: boolean } = {}) {
+function setup(initial: Record<string, unknown> = {}, host: { registry?: Registry; services?: Record<string, unknown>; rows?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsa-plugin-'))
   const store: Record<string, unknown> = { ...initial }
   const config = new Proxy({}, { get: (_target, key: string) => ({ get: () => store[key] }) })
@@ -85,7 +82,6 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegi
     agentPresets: registry,
     sessionProjections: {
       register: async () => ({ stateOf: () => ({ timeZone: null }) }),
-      stateOf: (session: { id: string }, key: string) => (key === 'agentPreset' ? registry.presets.get(session.id) ?? null : undefined),
     },
     sessionController: {
       create: async (request: { cwd?: string; agentPreset?: string }) => {
@@ -116,8 +112,12 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: OldRegi
     },
     credentials: { resolve: async () => undefined },
     schedule: {
-      list: async ({ sessionId }: { sessionId: string }) => (sessionId === 's-mom' ? [{ id: 'old-1' }, { id: 'old-2' }] : []),
-      delete: async ({ sessionId, id }: { sessionId: string; id: string }) => { scheduleCalls.push(`${sessionId}:${id}`) },
+      catalog: async () => [
+        { id: 'old-1', target: { kind: 'session', sessionId: 's-mom' } },
+        { id: 'old-2', target: { kind: 'session', sessionId: 's-mom' } },
+        { id: 'theirs', target: { kind: 'session', sessionId: 's-other' } },
+      ],
+      edit: async ({ id }: { id: string }, actor?: string) => { scheduleCalls.push(`${actor}:${id}`) },
     },
     ...host.services,
   }
@@ -304,22 +304,6 @@ describe('the settings row', () => {
     await settle()
     expect(renames).toEqual(['r1:阿福', 'r1:小福', 'r1:小福'])
     expect(titles.get('r1')?.title).toBe('小福')
-  })
-
-  describe('on a host whose preset registry has no presetForSession (0.2.1-rc.5)', () => {
-    it('still titles and tells assistant sessions from others', async () => {
-      const { ctx, agents, registry, renames, update, settle } = setup({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 'r1' }] }, { registry: new OldRegistry() })
-      const user = fakeAgent(fakeSession('r1'))
-      const other = fakeAgent(fakeSession('o1'))
-      agents.set('r1', user)
-      agents.set('o1', other)
-      registry.presets.set('r1', 'dsh-assisstant')
-      ctx.emit('agent/created', { agent: user })
-      ctx.emit('agent/created', { agent: other })
-      await settle()
-      expect(renames).toEqual(['r1:阿福'])
-      expect(renames).not.toContain('o1:阿福')
-    })
   })
 
   it('keeps a failure in its listeners away from the host and logs it once', async () => {

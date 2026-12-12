@@ -56,7 +56,7 @@ describe('what was running when the app closed', () => {
     first.started('r1', 'r1')
     first.started('w1', 'r1', 'r1')
     first.started('h1', 'r1', 'w1')
-    // On 0.2.1-rc.5 a worker ends its turn to wait.
+    // Up to 0.2.2-rc.1 a worker ends its turn to wait.
     first.ended('w1', 'r1', COMPLETED)
     const report = run('two').report('r1')
     expect(report?.own).toBe(true)

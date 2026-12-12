@@ -15,7 +15,7 @@ import type { ChildModel } from '../shared/settings.ts';
 import type { Route } from './models.ts';
 import type { ModelOutages } from './outages.ts';
 import type { BindingStore } from './store.ts';
-import type { AgentLike, AgentsLike, LlmLike, SessionControllerLike, SubagentsLike } from './types.ts';
+import type { AgentLike, AgentsLike, LlmLike, SubagentsLike } from './types.ts';
 /** What the tool reads. */
 export interface SwitchToolDeps {
     readonly store: BindingStore;
@@ -25,19 +25,16 @@ export interface SwitchToolDeps {
     readonly llm: () => LlmLike | undefined;
     /** Live agents, to switch a child at once. */
     readonly agents: () => AgentsLike | undefined;
-    /** 0.2.1-rc.5's session controller, which records a selection where `agent.model` is missing. */
-    readonly sessionController: () => SessionControllerLike | undefined;
     /** Routes waiting for children the host has put away, applied when each comes back. */
     readonly pendingRoutes: Map<string, Route>;
 }
 /**
- * Record a route for an agent's next step, on any supported host.
+ * Record a route for an agent's next step.
  * @param agent - a live agent.
  * @param route - provider, model, and the effort when one is chosen.
- * @param sessionController - the session controller, for 0.2.1-rc.5.
- * @throws when the host offers neither way.
+ * @throws when the agent offers no way to choose its model.
  */
-export declare function selectRoute(agent: AgentLike, route: Route, sessionController: SessionControllerLike | undefined): void;
+export declare function selectRoute(agent: AgentLike, route: Route): void;
 /**
  * Build the tool for the current model list, which its `model` parameter names.
  * @param models - the settings' model list.
