@@ -1,6 +1,7 @@
 /**
- * The record files of one user's workspace. Every path stays inside
- * the workspace: names from the model pass through `folderName`, which leaves
+ * The record files of one user's workspace, in its assistant folder
+ * (`.assistant/`). Every path stays inside that folder: names from the model
+ * pass through `folderName`, which leaves
  * no separators. A write goes to a temporary file first, so a crash never
  * leaves half a file; each tool reads, edits, and writes without yielding, so
  * two calls in this process cannot overwrite each other.
@@ -10,6 +11,7 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { folderName } from '../../shared/settings.ts'
+import { ASSISTANT_FOLDER } from '../../shared/files.ts'
 
 /** Longest name of a list, log, or project. */
 export const MAX_NAME_CHARS = 60
@@ -19,7 +21,12 @@ export function namedFile(folder: string, name: string): string {
   return join(folder, `${folderName(name.trim().slice(0, MAX_NAME_CHARS))}.md`)
 }
 
-/** One user's record files. */
+/** @returns the record files of a workspace: those in its assistant folder. */
+export function workspaceStore(cwd: string): RecordStore {
+  return new RecordStore(join(cwd, ASSISTANT_FOLDER))
+}
+
+/** One user's record files, under a root folder (a workspace's assistant folder; tests pass their own). */
 export class RecordStore {
   constructor(readonly root: string) {}
 

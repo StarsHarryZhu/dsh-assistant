@@ -2,12 +2,12 @@
 
 ## 1. Role
 
-The record tools and the file formats behind them: quick reads and writes of fixed files in one user's workspace, so the assistant conversation can record, change, and look up simple information in the same turn instead of starting a worker. Workers use the same tools, so each format has one owner.
+The record tools and the file formats behind them: quick reads and writes of fixed files in one user's workspace, all inside its `.assistant/` folder (`workspaceStore`), so the assistant conversation can record, change, and look up simple information in the same turn instead of starting a worker. Workers use the same tools, so each format has one owner.
 
 ## 2. Constraints
 
 - The tools register in the hidden presets' scope only (`src/policy.ts`), never as global tools, so no other session sees them, and they appear in no fence's allowlist because a preset's own tools need none.
-- Every path stays inside the workspace: fixed file names, or a name passed through `namedFile`.
+- Every path stays inside the assistant folder `.assistant/` of the workspace: fixed file names, or a name passed through `namedFile`. A store's root is that folder, never the workspace itself (`workspaceStore`).
 - Format modules are pure, text in and text out; only `store.ts` touches files. A format edits line by line, so hand-written lines survive.
 - A tool call reads, edits, and writes without yielding, so calls in this process cannot overwrite each other; writes go through a temporary file.
 - Tool results are `{ ok, message }` in English, since only the model reads them; a refusal is a normal result the model can act on, not a thrown error.
@@ -16,7 +16,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Times in tool arguments and results are the user's own; the host converts them. Repeating items stay in local time in the file, one-off items in UTC. For a repeat, `date` and `end_date` are the first and last day it may fall on, and `time` and `end_time` each time's start and end, an earlier end being on the next day (the user's request, 2026-12-12).
 - A reminder is text the model writes on one item: before each time it happens, or at a fixed moment for an item that does not repeat; the heartbeat sends it word for word, so a tool only checks it (WeChat connected, `<keep>` paired, `through_quiet` only in a turn holding the user's message, not already past) and says when it will go out, quiet hours included. An item gets no reminder unless one is written.
 - A call may give a time in another zone (`time_zone`); the file holds UTC either way, and results show the user's own time. A repeating item follows the user's clock wherever they are.
-- The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it.
+- The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it. Its `Birthday` holds one real date, `MM-DD` or `YYYY-MM-DD` (no year after this one), which `profile_set` checks and writes in that form, since the heartbeat reads it for the birthday greeting; an empty value removes it.
 - The persona's fixed core has no way in: its fields are a closed list and its values one line. The host, not the prompt, enforces the setting, the cooldown, and the length limit; a change the user asked for passes the cooldown.
 - What is over is deleted for good, never archived (the user's rule, 2026-12-03). `tidy.ts` deletes only what a date decides and changes no file that holds nothing over; everything that takes judgment is the model's, by the assistant prompt's "Keeping the records tidy"; the view names first the memos, lists, and projects without open to-dos whose every date has passed (`datesPassed`), a hint that never deletes anything by itself.
 - Passwords, PINs, card numbers, and ID numbers are kept out by the assistant prompt's rule; no format detects them.
@@ -31,7 +31,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - `memos.ts` — `memo.md`: named facts, a new value replacing the old.
 - `logs.ts` — `logs/<name>.md`: dated entries that keep their history.
 - `projects.ts` — `projects/<name>.md`: goal, status, to-dos, notes.
-- `profile.ts` — `profile.md`: lasting facts, one line per field.
+- `profile.ts` — `profile.md`: lasting facts, one line per field, and the birthday: reading it, its stored form, and the day it falls on.
 - `persona.ts` — `persona.md`: the adjustable lines and their change log.
 - `recall.ts` — looks up all of the above by kind, name, dates, or keywords.
 - `tidy.ts` — deletes what its date says is over, and shows the model the rest to tidy.
@@ -39,6 +39,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 
 ## 4. Progress
 
+- Done (2026-12-13, user request): every record lives in the workspace's `.assistant/` folder; the profile has a `Birthday` field, checked by `profile_set`.
 - Done (2026-11-02, user request): all nine tools and repeating items, with specs in `tests/records.test.ts` and `tests/ddl.test.ts`.
 - Done (2026-11-17): the `HH:MM` pattern and date arithmetic come from the parent folder's `calendar.ts` instead of local copies, and `tools.ts` exports the call card for the assistant's own tools.
 - Done (2026-12-03, user request): `tidy.ts`; `record_delete` for a whole list, log, or project record (in place of `list_update`'s `delete_list`); `calendar_update` removes done items too; `project_update` takes to-dos and notes out.

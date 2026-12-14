@@ -24,7 +24,7 @@ import { parseTasks, writeTasks } from '../shared/tasks.ts'
 import { TASKS_FILE } from '../shared/files.ts'
 import { followWorker } from './records/tasks.ts'
 import type { WorkState } from './records/tasks.ts'
-import { RecordStore } from './records/store.ts'
+import { workspaceStore } from './records/store.ts'
 import type { AgentLike } from './types.ts'
 
 /** How long a worker's last state is kept for a task named after it, in ms. */
@@ -130,7 +130,7 @@ export class TaskTracker {
     const folder = this.deps.folderOf(assistant)
     if (folder === undefined) return
     try {
-      const store = new RecordStore(folder)
+      const store = workspaceStore(folder)
       const text = store.read(TASKS_FILE)
       if (text === undefined) return
       const tasks = parseTasks(text)

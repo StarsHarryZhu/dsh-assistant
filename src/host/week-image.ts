@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WeekBar, WeekBlock, WeekLayout } from '../shared/week-layout.ts'
 
-/** How many days a picture stays in the exports folder. */
-export const EXPORTS_DAYS = 7
+/** How many days a picture stays in the assistant folder's `temp/`. */
+export const TEMP_DAYS = 7
 
 /** The picture's side, in pixels. Quick Look draws a square SVG at exactly this size. */
 export const IMAGE_SIZE = 1200

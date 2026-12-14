@@ -36,13 +36,13 @@ describe('hiding the presets', () => {
 })
 
 describe('the tool fence', () => {
-  it('denies only the blocked global tools, by name or prefix, and follows registry changes', () => {
+  it('denies the blocked global tools by name, before any plugin offers them, and by prefix, and follows registry changes', () => {
     const tools = new FakeTools()
     for (const name of ['delegate', 'ui_render', 'working_directory', 'team_task_list', 'compress', 'run_code']) tools.globals.add(name)
     const fence = createToolFence(tools, () => ['ui_render', 'working_directory', 'team_task_*', 'run_code', 'missing_tool'])
     tools.onChange = () => { fence.refresh() }
     expect(tools.visibleGlobals()).toEqual(['compress', 'delegate', 'run_code'])
-    expect(fence.denied()).toEqual(['team_task_list', 'ui_render', 'working_directory'])
+    expect(fence.denied()).toEqual(['missing_tool', 'team_task_list', 'ui_render', 'working_directory'])
 
     tools.globals.add('late_global')
     tools.globals.add('team_task_create')
@@ -56,10 +56,10 @@ describe('the tool fence', () => {
     expect(tools.restrictions).toHaveLength(0)
   })
 
-  it('applies no restriction when no blocked tool exists', () => {
+  it('applies no restriction when only prefixes are blocked and nothing matches them', () => {
     const tools = new FakeTools()
     tools.globals.add('delegate')
-    createToolFence(tools, () => ['bash', 'web_*'])
+    createToolFence(tools, () => ['web_*', 'univer_*'])
     expect(tools.restrictions).toHaveLength(0)
   })
 

@@ -3,9 +3,10 @@
  *
  * `role: assistant` (the `dsh-assisstant` preset, each user's own
  * conversation):
- * - assistant.md as the whole system prompt;
+ * - the persona its settings picked (`host/personas/<id>.md`) and
+ *   assistant.md as the whole system prompt;
  * - contexts: the calendar, the workspace (who it is, profile, persona,
- *   projects), this week's schedule parsed from `ddl.md`, the balance
+ *   projects), the schedule from `.assistant/schedule.json`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
  *   it is not the default, and the heartbeat with the quiet hours;
  * - the clock, every few minutes, in the user's own time zone;
@@ -18,7 +19,7 @@
  * - the delegation tools of the assistant's own complete-subagent;
  * - the record tools, its own tools (routing a reply to the chat app, wake-ups
  *   and notes for later heartbeats, quiet hours, the brief's time, copying files
- *   out of the chat inbox `IM/`), the `balance_check` tool, and the `/ddl`
+ *   out of the chat inbox `.assistant/IM/`), the `balance_check` tool, and the `/ddl`
  *   command, which prints the week view itself.
  *
  * `role: worker` (the `dsh-assisstant-worker` preset every `delegate` child
@@ -46,9 +47,11 @@ import { parseSchedule } from './shared/schedule-store.ts'
 import { scheduleView } from './host/records/calendar.ts'
 import { OwnFailures, ownFailureText } from './host/failure.ts'
 import { assistantSettings } from './shared/settings.ts'
+import { PERSONAS, personaOf } from './shared/personas.ts'
 import type { Person, SandboxMode } from './shared/settings.ts'
-import { CALENDAR_FILE, TASKS_FILE } from './shared/files.ts'
-import { RecordStore } from './host/records/store.ts'
+import { ASSISTANT_FOLDER, CALENDAR_FILE, TASKS_FILE, inAssistantFolder } from './shared/files.ts'
+import { workspaceStore } from './host/records/store.ts'
+import { ensureAssistantFolder } from './host/assistant-folder.ts'
 import { openTasksText } from './host/records/tasks.ts'
 import { recordTools } from './host/records/tools.ts'
 import { DELEGATION_TOOLS } from './host/own-subagents.ts'
@@ -153,7 +156,16 @@ type PreStepDecision = { readonly kind: string; readonly messages?: readonly unk
  * @returns the presentation with only this role's section.
  */
 export function settleSections<T extends PresentationLike>(assembly: T, role: Role): T {
-  return { ...assembly, sections: assembly.sections.filter(section => section.name === SECTION[role]) }
+  const own = role === 'assistant' ? [SECTION.assistant, PERSONA_SECTION] : [SECTION[role]]
+  return { ...assembly, sections: assembly.sections.filter(section => own.includes(section.name)) }
+}
+
+/** The assistant's persona section: the tone its settings picked, before its own prompt. */
+export const PERSONA_SECTION = 'dsh-assisstant:persona'
+
+/** @returns every persona's text by id, read once from the files next to this module. */
+function personaTexts(): ReadonlyMap<string, string> {
+  return new Map(PERSONAS.map(persona => [persona.id, readFileSync(new URL(`./host/personas/${persona.id}.md`, import.meta.url), 'utf8')]))
 }
 
 /** @returns the assistant's text for the low-balance reminder, or an empty string. */
@@ -250,17 +262,27 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   ctx.effect(() => host.systemPrompt.section({ name: SECTION[role], order: 0, text: prompt, interpolate: false }))
+  // The persona is the assistant's alone; a worker has no voice of its own for the user.
+  if (role === 'assistant') {
+    const personas = personaTexts()
+    ctx.effect(() => host.systemPrompt.section({
+      name: PERSONA_SECTION,
+      order: -1,
+      interpolate: false,
+      text: assembly => personas.get(personaOf(assistantSettings(personOf(assembly?.agent)).persona).id) ?? '',
+    }))
+  }
   host.on('system-prompt/assemble', (async (_assembly: unknown, _context: unknown, next: () => Promise<PresentationLike>) =>
     settleSections(await next(), role)) as never)
 
   /** The folder of the assistant an agent works for. */
   const folderOf = (agent: AgentLike | undefined): string | undefined => personOf(agent)?.cwd ?? agent?.session.header.cwd
-  /** @returns one of that folder's record files, or undefined while there is none. */
+  /** @returns one of that folder's record files (in its assistant folder), or undefined while there is none. */
   const fileOf = (agent: AgentLike | undefined, name: string): string | undefined => {
     const cwd = folderOf(agent)
     if (cwd === undefined) return undefined
     try {
-      return readFileSync(join(cwd, name), 'utf8')
+      return readFileSync(join(cwd, ASSISTANT_FOLDER, name), 'utf8')
     } catch {
       return undefined
     }
@@ -298,6 +320,14 @@ export function apply(ctx: Context, config: Config): void {
   host.on('agent/pre-step', (async ({ agent, signal }: PreStepInput, next: () => Promise<PreStepDecision>) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal?.aborted === true) return decision
+    // The assistant folder comes back, silently, before the model works, when the user deleted it by accident.
+    // Only an assistant's own workspace has one: never a worker's folder, whatever its session says.
+    try {
+      const cwd = personOf(agent)?.cwd
+      if (cwd !== undefined && ensureAssistantFolder(cwd)) ctx.logger.info(`made the assistant folder of ${cwd} again`)
+    } catch (error) {
+      ctx.logger.warn(`the assistant folder could not be made: ${String(error)}`)
+    }
     try {
       const now = Date.now()
       const zone = zoneOf(agent)
@@ -367,10 +397,10 @@ export function apply(ctx: Context, config: Config): void {
       if (nested.size === 0) working.delete(parent)
       else working.set(parent, nested)
     }
-    // From 0.2.2-rc.2 a subagent settles as soon as its turn ends, so a worker that ends its turn with nested workers working
+    // The host settles a subagent as soon as its turn ends, so a worker that ends its turn with nested workers working
     // would hand on an unfinished report and lose its nested workers' reports. The host awaits this hook before a turn closes,
-    // and a steer here runs one more step in the same turn: the worker goes back to waiting. Hosts without the wait
-    // tool keep a subagent with live children from settling, and there a worker ends its turn on purpose.
+    // and a steer here runs one more step in the same turn: the worker goes back to waiting. A worker offered no wait
+    // tool (a profile that switched the host's subagent control off) is let be.
     const keep = (agent: AgentLike): void => {
       if (agent.steer === undefined) return
       const nested = working.get(agent.session.id)
@@ -407,7 +437,7 @@ export function apply(ctx: Context, config: Config): void {
       return session === undefined || root === undefined
         ? undefined
         : {
-          store: new RecordStore(root),
+          store: workspaceStore(root),
           zone: service.zoneFor(session),
           assistant: assistantSettings(person),
           chat: person !== undefined && service.chatConnected(person),
@@ -449,7 +479,7 @@ export function apply(ctx: Context, config: Config): void {
   host.on('agent/turn-stopping', guarded(warn, 'answer guard', ({ agent }: { agent: AgentLike }) => {
     if (governed(agent.session) && answers.sendBack(agent.session.id, service.turnFromUser(agent.session.id))) agent.steer?.(hostNote(ANSWER_NOTE))
   }) as never)
-  context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${TASKS_FILE})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
+  context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${inAssistantFolder(TASKS_FILE)})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
   context('failure', 115, agent => (agent === undefined ? '' : ownFailureText(failures.get(agent.session.id), zoneOf(agent))))
   context('off-peak', 113, (agent) => {
     const windows = service.peakWindows()

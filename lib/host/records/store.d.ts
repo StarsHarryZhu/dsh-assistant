@@ -1,6 +1,7 @@
 /**
- * The record files of one user's workspace. Every path stays inside
- * the workspace: names from the model pass through `folderName`, which leaves
+ * The record files of one user's workspace, in its assistant folder
+ * (`.assistant/`). Every path stays inside that folder: names from the model
+ * pass through `folderName`, which leaves
  * no separators. A write goes to a temporary file first, so a crash never
  * leaves half a file; each tool reads, edits, and writes without yielding, so
  * two calls in this process cannot overwrite each other.
@@ -10,7 +11,9 @@
 export declare const MAX_NAME_CHARS = 60;
 /** @returns the workspace-relative file of a named record: `lists/买菜.md`. */
 export declare function namedFile(folder: string, name: string): string;
-/** One user's record files. */
+/** @returns the record files of a workspace: those in its assistant folder. */
+export declare function workspaceStore(cwd: string): RecordStore;
+/** One user's record files, under a root folder (a workspace's assistant folder; tests pass their own). */
 export declare class RecordStore {
     readonly root: string;
     constructor(root: string);

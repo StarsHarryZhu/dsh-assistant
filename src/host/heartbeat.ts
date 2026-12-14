@@ -14,7 +14,11 @@
  * - once after every start of the app, what was cut off when it closed (see
  *   unfinished.ts);
  * - once a day, with a heartbeat of its own, the tidying of the records (see
- *   records/tidy.ts).
+ *   records/tidy.ts);
+ * - on the user's birthday, when the assistant's birthday greeting is on, once
+ *   at the first look from 00:00, with nothing else: the greeting the model
+ *   writes from what it knows of them. It is no heartbeat, and neither quiet
+ *   hours nor peak hours hold it back, since the user asked for it at midnight.
  *
  * Inside quiet hours nothing fires but a wake-up the user asked to come through
  * them and the one after a start, which puts work back on its way and tells the
@@ -39,9 +43,10 @@ import type { AssistantSettings, Person } from '../shared/settings.ts'
 import { CLOCK_TIME, addDays, local, weekdayOf, whenText } from '../shared/time.ts'
 import { todayItems } from '../shared/ddl.ts'
 import { nudgeAt, quietSpanAt } from './quiet.ts'
-import { CALENDAR_FILE } from '../shared/files.ts'
+import { ASSISTANT_FOLDER, CALENDAR_FILE, PROFILE_FILE } from '../shared/files.ts'
 import { parseSchedule } from '../shared/schedule-store.ts'
 import { dueReminders } from './records/calendar.ts'
+import { BIRTHDAY_FIELD, birthdayOn, parseBirthday, profileField } from './records/profile.ts'
 import type { DueReminder } from './records/calendar.ts'
 import type { ScheduleLike } from './types.ts'
 import { startLines } from './unfinished.ts'
@@ -98,6 +103,8 @@ interface HeartbeatState {
   reminded: Record<string, number>
   /** The schedule moved from `ddl.md`, and the model is still to be told. */
   migrated?: true
+  /** The local year of the latest birthday greeting. */
+  birthdayYear?: number
   wakes: WakeRequest[]
   /** The number of the latest heartbeat. */
   beats: number
@@ -123,6 +130,8 @@ export interface HeartbeatDeps {
   sendNote(sessionId: string, text: string, reachQuiet: boolean): void
   /** Send reminders whose time has come, word for word, without the model: in the app, and on WeChat for those that say so. */
   remind?(person: Person, sessionId: string, due: readonly DueReminder[]): void
+  /** Make the assistant folder where it is missing; called first on every look, so one deleted by accident comes back within a minute. */
+  prepare?(person: Person): void
   /** Move a Markdown schedule from earlier versions into `schedule.json`; true when it did now. */
   migrate?(person: Person): boolean
   /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
@@ -237,6 +246,34 @@ export function heartbeatText(parts: NoteParts): string {
   return lines.join('\n')
 }
 
+/** What the birthday note says. */
+export interface BirthdayParts {
+  readonly now: number
+  readonly zone: string
+  /** The age they turn, when the profile has the year. */
+  readonly age?: number | undefined
+  /** Whether a chat app is connected. */
+  readonly chat: boolean
+}
+
+/**
+ * The note that has the assistant write the birthday greeting. In English: only the model reads it.
+ * @param parts - the moment, and what is known.
+ * @returns the system note.
+ */
+export function birthdayNote(parts: BirthdayParts): string {
+  const { iso, time } = local(parts.now, parts.zone)
+  return [
+    `${SYSTEM_PREFIX} Birthday. Local time ${iso} ${weekdayOf(iso)} ${time} (${parts.zone}). Today is the user's birthday${parts.age === undefined ? '' : `: they turn ${parts.age}`}. They switched on birthday greetings, so this comes as their day begins, through their quiet hours.`,
+    '',
+    'Write them a birthday greeting now, in their language and in your own voice: a few warm sentences that show you know them. Draw it from your conversations with them and from your records (the profile, memos, projects, logs, and whatever `recall` finds): name one or two real things from the past year, something they did, went through, or cared about, and wish them something that fits. Never invent anything; when you know little of them yet, keep it short and simple. No list, no Markdown, and nothing about this note or the hour.',
+    '',
+    parts.chat
+      ? 'Call `im_route` with send true before you write it, so it reaches them on WeChat as well; it may go out in quiet hours, since they asked for it.'
+      : 'Write it as your reply; it stays in the app, where they will find it.',
+  ].join('\n')
+}
+
 /** @returns a state read from anything, keeping only what is well formed. */
 function readState(value: unknown): HeartbeatState {
   const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
@@ -258,6 +295,7 @@ function readState(value: unknown): HeartbeatState {
     ...(typeof record.tidiedDate === 'string' ? { tidiedDate: record.tidiedDate } : {}),
     ...(number(record.nudgedFor) === undefined ? {} : { nudgedFor: number(record.nudgedFor) }),
     ...(record.migrated === true ? { migrated: true } : {}),
+    ...(Number.isInteger(record.birthdayYear) ? { birthdayYear: record.birthdayYear as number } : {}),
     reminded,
     wakes,
     beats: number(record.beats) ?? 0,
@@ -390,6 +428,11 @@ export class Heartbeat {
     const state = this.stateOf(person.id)
     const today = local(now, zone)
 
+    try {
+      this.deps.prepare?.(person)
+    } catch (error) {
+      this.deps.warn(`could not make the assistant folder of ${person.name}: ${String(error)}`)
+    }
     if (this.migrate(person)) {
       state.migrated = true
       this.save(person.id)
@@ -419,12 +462,22 @@ export class Heartbeat {
     if (this.deps.running(sessionId)) return false
 
     // Reminders need no model: they go out alone, and whatever else is due waits for the next minute.
-    const items = parseSchedule(this.deps.read(join(cwd, CALENDAR_FILE)))
+    const items = parseSchedule(this.deps.read(join(cwd, ASSISTANT_FOLDER, CALENDAR_FILE)))
     const reminders = dueReminders(items, settings, state.lastCheckedAt, now, zone, key => key in state.reminded)
     if (reminders.length > 0 && this.deps.remind !== undefined) {
       for (const reminder of reminders) state.reminded[reminder.key] = Number(reminder.key.split('|')[1])
       this.saveQuietly(person.id, state, now)
       this.deps.remind(person, sessionId, reminders)
+      return true
+    }
+
+    // The birthday greeting comes alone, as soon as the day has begun: the user asked for it at midnight, so quiet hours
+    // and peak hours do not hold it, and whatever else is due waits for the next minute.
+    const birthday = settings.birthdayGreeting ? this.birthdayToday(person, cwd, today.iso, state) : undefined
+    if (birthday !== undefined) {
+      state.birthdayYear = Number(today.iso.slice(0, 4))
+      this.saveQuietly(person.id, state, now)
+      this.deps.sendNote(sessionId, birthdayNote({ now, zone, age: birthday.age, chat: this.deps.chatConnected(person) }), quiet)
       return true
     }
 
@@ -480,6 +533,23 @@ export class Heartbeat {
       inQuiet: quiet,
     }), quiet && wakes.length > 0)
     return true
+  }
+
+  /** @returns the age turned today (none without a year) when today is the user's birthday and they have had no greeting this year yet. */
+  private birthdayToday(person: Person, cwd: string, iso: string, state: HeartbeatState): { age?: number } | undefined {
+    const year = Number(iso.slice(0, 4))
+    if (state.birthdayYear === year) return undefined
+    let value: string | undefined
+    try {
+      value = profileField(this.deps.read(join(cwd, ASSISTANT_FOLDER, PROFILE_FILE)), BIRTHDAY_FIELD)
+    } catch (error) {
+      this.deps.warn(`could not read the profile of ${person.name}: ${String(error)}`)
+      return undefined
+    }
+    const birthday = value === undefined ? undefined : parseBirthday(value, year)
+    if (birthday === undefined) return undefined
+    const on = birthdayOn(birthday, iso)
+    return on === false ? undefined : on
   }
 
   /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */

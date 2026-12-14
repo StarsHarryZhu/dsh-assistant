@@ -2,7 +2,7 @@
 
 ## 1. Role
 
-The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, the defaults of the shared settings and of each assistant's own, the workers' models, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; DeepSeek's peak hours, which the host and the Plugins screen both read; and what the task board reads from the workspace beside the host: the file names, time in the user's zone, and the schedule's line formats. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
+The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, the defaults of the shared settings and of each assistant's own, the workers' models, the personas an assistant can talk in, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; DeepSeek's peak hours, which the host and the Plugins screen both read; and what the task board reads from the workspace beside the host: the file names, time in the user's zone, and the schedule's line formats. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
 
 ## 2. Constraints
 
@@ -16,7 +16,8 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `record-tools.ts` — the names of the assistant conversation's own tools and the plain titles of their calls.
 - `silent.ts` — the reply a turn with nothing to say gives, which the browser half hides.
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.
-- `files.ts` — the names of the workspace files both halves read.
+- `files.ts` — the assistant folder `.assistant/` and the names of the files in it that both halves read.
+- `personas.ts` — the personas an assistant can talk in (for now only `assistant`), the default, and the persona a stored id names.
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
 - `ddl.ts` — the schedule's item shape and repeats (rule, each time's start and end, first and last date), the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
 - `schedule-store.ts` — `schedule.json`: items with their reminders, read tolerantly and written in order.
@@ -35,6 +36,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - Removed (2026-11-17): the unused `INTERNAL_FIELDS`.
 - Done (2026-12-07, user request for the task board): the zone primitives (`time.ts`, formerly the host's `calendar.ts`) and the schedule parser (`ddl.ts`, formerly the host's) moved here whole, both being pure, so the browser half can read the schedule; the workspace file names have one home, `files.ts`; `calendarWindow` gives the calendar's twelve months from the first of last month.
 - Done (2026-12-12, user request): a repeat takes each time's end (`endTime`, an earlier one on the next day) and the dates it repeats between (`from`, `until`), which the week view, the board's month and week, and the schedule file all keep to.
+- Done (2026-12-13, user request): `.assistant/`, the folder that holds every file the assistant keeps; each assistant's `birthdayGreeting` (off by default) and `persona` (`assistant` by default), with the persona list.
 - Open: nothing.
 - Removed (2026-12-03): each assistant's planner settings; the readers drop those an older version stored.
 - Goal later: nothing planned.

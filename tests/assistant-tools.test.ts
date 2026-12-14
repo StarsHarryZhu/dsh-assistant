@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assistantTools } from '../src/host/assistant-tools.ts'
-import { copyFromInbox, copyName, pruneOldFiles } from '../src/host/inbox.ts'
+import { copyFromInbox, inboxPath, copyName, pruneOldFiles } from '../src/host/inbox.ts'
 import { MAX_OUTBOUND_FILE_BYTES, outboundFiles } from '../src/host/outbound.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { recordToolTitle } from '../src/shared/record-tools.ts'
@@ -71,20 +71,20 @@ describe('im_route', () => {
 
   it('sends checked workspace files after the reply, by their full paths', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsa-outbound-'))
-    mkdirSync(join(root, 'IM', 'WeChat'), { recursive: true })
+    mkdirSync(join(root, '.assistant', 'IM', 'WeChat'), { recursive: true })
     writeFileSync(join(root, 'report.pdf'), 'pdf')
-    writeFileSync(join(root, 'IM', 'WeChat', 'photo.jpg'), 'jpg')
+    writeFileSync(join(root, '.assistant', 'IM', 'WeChat', 'photo.jpg'), 'jpg')
     const { service, call } = setup({ id: 'mom', name: '阿福', cwd: root })
     const routed: unknown[] = []
     service.routeChat = (_person, _session, send, files) => {
       routed.push({ send, files })
       return { status: 'routed' }
     }
-    const result = await call('im_route', { send: true, files: ['report.pdf', join(root, 'IM/WeChat/photo.jpg'), './report.pdf'] })
-    expect(result).toMatchObject({ ok: true, message: expect.stringContaining('report.pdf, IM/WeChat/photo.jpg go after it') })
+    const result = await call('im_route', { send: true, files: ['report.pdf', join(root, '.assistant/IM/WeChat/photo.jpg'), './report.pdf'] })
+    expect(result).toMatchObject({ ok: true, message: expect.stringContaining('report.pdf, .assistant/IM/WeChat/photo.jpg go after it') })
     expect(result.message).toContain('do not repeat their paths')
     const real = realpathSync(root)
-    expect(routed).toEqual([{ send: true, files: [join(real, 'report.pdf'), join(real, 'IM', 'WeChat', 'photo.jpg')] }])
+    expect(routed).toEqual([{ send: true, files: [join(real, 'report.pdf'), join(real, '.assistant', 'IM', 'WeChat', 'photo.jpg')] }])
   })
 
   it('routes nothing when a file cannot go, or with send false', async () => {
@@ -320,33 +320,46 @@ describe('quiet_set', () => {
 })
 
 describe('media_copy', () => {
+  const inbox = (root: string) => join(root, '.assistant', 'IM', 'WeChat')
   const workspace = () => {
     const root = mkdtempSync(join(tmpdir(), 'dsa-copy-'))
-    mkdirSync(join(root, 'IM', 'WeChat'), { recursive: true })
-    writeFileSync(join(root, 'IM', 'WeChat', '20261105-213502-报告.pdf'), 'content')
+    mkdirSync(inbox(root), { recursive: true })
+    writeFileSync(join(inbox(root), '20261105-213502-报告.pdf'), 'content')
     return root
   }
-  const original = (root: string) => join(root, 'IM', 'WeChat', '20261105-213502-报告.pdf')
+  const original = (root: string) => join(inbox(root), '20261105-213502-报告.pdf')
 
   it('copies a file by its name, its path, or its full path, under the name it was sent with, keeping the original', () => {
-    for (const form of ['20261105-213502-报告.pdf', 'IM/WeChat/20261105-213502-报告.pdf', 'full'] as const) {
+    for (const form of ['20261105-213502-报告.pdf', '.assistant/IM/WeChat/20261105-213502-报告.pdf', 'full'] as const) {
       const root = workspace()
       const result = copyFromInbox(root, form === 'full' ? original(root) : form, 'projects/装修')
-      expect(result).toEqual({ ok: true, message: 'Copied to projects/装修/报告.pdf. Work on that copy, never on the file in IM/.' })
+      expect(result).toEqual({ ok: true, message: 'Copied to projects/装修/报告.pdf. Work on that copy, never on the file in .assistant/.' })
       expect(readFileSync(join(root, 'projects', '装修', '报告.pdf'), 'utf8')).toBe('content')
       expect(existsSync(original(root))).toBe(true)
     }
   })
 
-  it('keeps the time on a generic name, and takes the older temp folder too', () => {
+  it('reads the paths earlier versions wrote, which older messages still show, as where those files are now', () => {
+    const root = workspace()
+    expect(copyFromInbox(root, 'IM/WeChat/20261105-213502-报告.pdf', 'a').message).toContain('Copied to a/报告.pdf.')
+    expect(copyFromInbox(root, join(root, 'IM', 'WeChat', '20261105-213502-报告.pdf'), 'b').message).toContain('Copied to b/报告.pdf.')
+    mkdirSync(join(root, '.assistant', 'temp'))
+    writeFileSync(join(root, '.assistant', 'temp', 'old.txt'), 'old')
+    writeFileSync(join(root, '.assistant', 'temp', '日程-2026-12-12.png'), 'png')
+    expect(copyFromInbox(root, 'temp/old.txt', 'files').message).toContain('files/old.txt')
+    expect(copyFromInbox(root, '.assistant/temp/old.txt', 'files').message).toContain('files/old-1.txt')
+    expect(copyFromInbox(root, 'exports/日程-2026-12-12.png', 'files').message).toContain('files/日程-2026-12-12.png')
+    expect(inboxPath(root, 'IM/WeChat/x.jpg')).toBe(join(root, '.assistant', 'IM', 'WeChat', 'x.jpg'))
+    expect(inboxPath(root, 'x.jpg')).toBe(join(root, '.assistant', 'IM', 'WeChat', 'x.jpg'))
+    expect(inboxPath(root, 'IM')).toBe(join(root, '.assistant', 'IM', 'WeChat', 'IM'))
+  })
+
+  it('keeps the time on a generic name', () => {
     expect(copyName('20261105-213502-image.jpg')).toBe('20261105-213502-image.jpg')
     expect(copyName('20261105-213502-image-1.png')).toBe('20261105-213502-image-1.png')
     expect(copyName('20261105-213502-合同.docx')).toBe('合同.docx')
     const root = workspace()
-    mkdirSync(join(root, 'temp'))
-    writeFileSync(join(root, 'temp', 'old.txt'), 'old')
-    expect(copyFromInbox(root, 'temp/old.txt', 'files').message).toContain('files/old.txt')
-    expect(copyFromInbox(root, 'IM/WeChat/20261105-213502-报告.pdf', '.').message).toContain('Copied to 报告.pdf.')
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.').message).toContain('Copied to 报告.pdf.')
   })
 
   it('never overwrites', () => {
@@ -357,19 +370,20 @@ describe('media_copy', () => {
     expect(readFileSync(join(root, 'docs', '报告.pdf'), 'utf8')).toBe('older')
   })
 
-  it('copies only out of the inbox, only to a folder of the workspace outside it', () => {
+  it('copies only out of the inbox, only to a folder of the workspace outside the assistant folder', () => {
     const root = workspace()
-    writeFileSync(join(root, 'profile.md'), 'mine')
-    expect(copyFromInbox(root, 'profile.md', 'docs').ok).toBe(false)
+    writeFileSync(join(root, '.assistant', 'profile.md'), 'mine')
+    expect(copyFromInbox(root, '.assistant/profile.md', 'docs').ok).toBe(false)
     expect(copyFromInbox(root, '../profile.md', 'docs').ok).toBe(false)
-    expect(copyFromInbox(root, 'IM/../profile.md', 'docs').ok).toBe(false)
+    expect(copyFromInbox(root, '.assistant/IM/../profile.md', 'docs').ok).toBe(false)
     expect(copyFromInbox(root, '/etc/passwd', 'docs').ok).toBe(false)
     expect(copyFromInbox(root, 'missing.pdf', 'docs')).toMatchObject({ ok: false, message: expect.stringContaining('send it again') })
     expect(copyFromInbox(root, '20261105-213502-报告.pdf', '../outside').ok).toBe(false)
     expect(copyFromInbox(root, '20261105-213502-报告.pdf', '/tmp/outside').ok).toBe(false)
-    expect(copyFromInbox(root, '20261105-213502-报告.pdf', 'IM/WeChat/sub').ok).toBe(false)
-    expect(copyFromInbox(root, '20261105-213502-报告.pdf', 'IM').ok).toBe(false)
-    expect(readdirSync(join(root, 'IM', 'WeChat'))).toEqual(['20261105-213502-报告.pdf'])
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.assistant/IM/WeChat/sub').ok).toBe(false)
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.assistant').ok).toBe(false)
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.assistant/projects').ok).toBe(false)
+    expect(readdirSync(inbox(root))).toEqual(['20261105-213502-报告.pdf'])
   })
 
   it('does not follow a link out of the workspace', () => {

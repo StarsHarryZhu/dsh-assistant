@@ -39,15 +39,16 @@ import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
-import { CALENDAR_FILE, EXPORTS_FOLDER, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from './shared/files.ts'
-import { EXPORTS_DAYS } from './host/week-image.ts'
+import { ASSISTANT_FOLDER, CALENDAR_FILE, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from './shared/files.ts'
+import { TEMP_DAYS } from './host/week-image.ts'
 import { parseSchedule, writeSchedule } from './shared/schedule-store.ts'
 import { itemsFromDdl, markSent } from './host/records/calendar.ts'
 import type { DueReminder } from './host/records/calendar.ts'
 import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
 import { editTasks, taskLine } from './host/records/tasks.ts'
-import { RecordStore } from './host/records/store.ts'
+import { workspaceStore } from './host/records/store.ts'
+import { FolderLayout, ensureAssistantFolder, moveIntoAssistantFolder } from './host/assistant-folder.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { TaskTracker, settledState, watchSettlements } from './host/task-status.ts'
 import { ModelResearch, fingerprintOf } from './host/model-research.ts'
@@ -240,7 +241,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   const zoneOfFolder = (cwd: string | undefined): string =>
-    (cwd === undefined ? undefined : readProfileZone(readText(join(cwd, PROFILE_FILE)))) ?? processZone()
+    (cwd === undefined ? undefined : readProfileZone(readText(join(cwd, ASSISTANT_FOLDER, PROFILE_FILE)))) ?? processZone()
   const chatConnected = (person: Person): boolean =>
     assistantSettings(person).wechatEnabled
     && wechatStates()[person.id]?.status === 'bound'
@@ -372,6 +373,7 @@ export function apply(ctx: Context, config: Config): void {
       if (creating.has(person.id)) continue
       creating.add(person.id)
       try {
+        prepareFolder(person)
         const { sessionId } = await controller.create({ cwd: person.cwd, agentPreset: PRESET_ID })
         await writer.write(() => {
           const merged = mergePeople(storedPeople(), new Map([[person.id, { sessionId }]]))
@@ -506,20 +508,41 @@ export function apply(ctx: Context, config: Config): void {
     note(sessionId, reminderNote(due.map(entry => entry.reminder.text.replace(/<\/?keep>/gu, ''))))
     const once = due.filter(entry => entry.item.repeat === undefined).map(entry => entry.reminder.id)
     if (once.length === 0 || person.cwd === undefined) return
-    const store = new RecordStore(person.cwd)
+    const store = workspaceStore(person.cwd)
     const marked = markSent(store.read(CALENDAR_FILE), once, Date.now())
     if (marked !== undefined) store.write(CALENDAR_FILE, marked)
   }
-  // A ddl.md of earlier versions joins schedule.json, which the model may already have written to, then rests as .migrated.
+  // ---- the assistant folder: everything the assistant keeps, in the workspace's .assistant/ (2026-12-13) ----
+  // An assistant an earlier version made kept those files in the workspace itself; they move in once, the first time
+  // this version sees it with a conversation. One made now has nothing to move. The folder itself comes back whenever
+  // it is missing, silently.
+  const layout = new FolderLayout(join(dataDirectory(), 'layout.json'))
+  const prepareFolder = (person: Person): void => {
+    if (person.cwd === undefined) return
+    if (layout.pending(person.id)) {
+      try {
+        if (person.sessionId !== undefined) {
+          const { moved, kept } = moveIntoAssistantFolder(person.cwd)
+          if (moved.length > 0) ctx.logger.info(`moved ${moved.length} file(s) of ${person.name} into ${ASSISTANT_FOLDER}/`)
+          if (kept.length > 0) warn(`left ${kept.join(', ')} of ${person.name} in the workspace: ${ASSISTANT_FOLDER}/ already has files by those names`)
+        }
+      } finally {
+        layout.mark(person.id)
+      }
+    }
+    if (ensureAssistantFolder(person.cwd)) ctx.logger.info(`made the assistant folder of ${person.name}`)
+  }
+  // A ddl.md of earlier versions, in the workspace itself, joins schedule.json, which the model may already have
+  // written to, then rests beside it as .migrated.
   const migrateSchedule = (person: Person): boolean => {
     if (person.cwd === undefined) return false
-    const store = new RecordStore(person.cwd)
-    const old = store.read(OLD_CALENDAR_FILE)
+    const old = readText(join(person.cwd, OLD_CALENDAR_FILE))
     if (old === undefined) return false
+    const store = workspaceStore(person.cwd)
     const kept = parseSchedule(store.read(CALENDAR_FILE))
     const items = itemsFromDdl(old, kept)
     store.write(CALENDAR_FILE, writeSchedule([...kept, ...items]))
-    renameSync(join(person.cwd, OLD_CALENDAR_FILE), join(person.cwd, `${OLD_CALENDAR_FILE}.migrated`))
+    renameSync(join(person.cwd, OLD_CALENDAR_FILE), join(store.root, `${OLD_CALENDAR_FILE}.migrated`))
     ctx.logger.info(`moved ${items.length} schedule item(s) of ${person.name} from ${OLD_CALENDAR_FILE} to ${CALENDAR_FILE}`)
     return true
   }
@@ -626,20 +649,21 @@ export function apply(ctx: Context, config: Config): void {
     start: (person) => {
       const report = person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)
       if (report === undefined || person.cwd === undefined) return report
-      const working = parseTasks(readText(join(person.cwd, TASKS_FILE))).filter(task => task.status === 'working').map(taskLine)
+      const working = parseTasks(readText(join(person.cwd, ASSISTANT_FOLDER, TASKS_FILE))).filter(task => task.status === 'working').map(taskLine)
       return working.length === 0 ? report : { ...report, working }
     },
     startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },
     remind,
+    prepare: prepareFolder,
     // One moved at start is told at the heartbeat's next look, like one it moves itself.
     migrate: person => migrateSchedule(person) || movedAtStart.delete(person.id),
-    tidy: person => (person.cwd === undefined ? undefined : tidyView(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
+    tidy: person => (person.cwd === undefined ? undefined : tidyView(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
     prune: (person) => {
       if (person.cwd === undefined) return
-      pruneRecords(new RecordStore(person.cwd), zoneOfFolder(person.cwd), Date.now())
+      pruneRecords(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now())
       const removed = pruneOldFiles(wechatFolder(person.cwd), assistantSettings(person).wechatMediaDays, Date.now())
       if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${assistantSettings(person).wechatMediaDays} days`)
-      pruneOldFiles(join(person.cwd, EXPORTS_FOLDER), EXPORTS_DAYS, Date.now())
+      pruneOldFiles(join(person.cwd, ASSISTANT_FOLDER, TEMP_FOLDER), TEMP_DAYS, Date.now())
     },
     chatWindow: (person) => {
       if (!chatConnected(person)) return undefined
@@ -658,6 +682,11 @@ export function apply(ctx: Context, config: Config): void {
   })
   const movedAtStart = new Set<string>()
   for (const person of people) {
+    try {
+      prepareFolder(person)
+    } catch (error) {
+      warn(`could not lay out the assistant folder of ${person.name}: ${String(error)}`)
+    }
     try {
       if (migrateSchedule(person)) movedAtStart.add(person.id)
     } catch (error) {
@@ -693,7 +722,7 @@ export function apply(ctx: Context, config: Config): void {
       const worker = await subagents.startWorker(resolved.agent, run)
       // The worker runs now: nothing after this may lose it.
       try {
-        const store = new RecordStore(person.cwd as string)
+        const store = workspaceStore(person.cwd as string)
         const title = `更新模型信息：${models.map(model => model.slice(model.indexOf('/') + 1)).join('、')}`
         const added = editTasks(store.read(TASKS_FILE), { action: 'add', title, detail: '查这些模型擅长和不擅长什么、各档推理强度适合什么活，记进员工模型的说明里。', worker }, Date.now(), undefined, id => taskTracker.stateOf(id))
         if (added.ok) store.write(TASKS_FILE, added.text)

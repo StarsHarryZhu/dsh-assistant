@@ -2,7 +2,7 @@
  * The settings pages, laid out alike: the settings every assistant shares on
  * the Plugins screen (worker models, compaction, the balance reminder, persona
  * and profile limits, and DeepSeek's peak hours), and each assistant's own in its conversation's settings
- * tab (its name and form of address, its permission, schedule, heartbeat, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
+ * tab (its name, form of address, and persona, its permission, schedule, heartbeat and birthday greeting, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
  * through the host's settings form of the row, and offers to put its settings
  * back to the defaults.
  * @module dsh-assisstant/client/settings
@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { COMPACT_RATIO_RANGE, DEFAULTS, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MAX_WECHAT_MEDIA_DAYS, MIN_WATCHDOG_MINUTES, MIN_WECHAT_REPLY_CHARS, assistantSettings, readWorkerModels } from '../shared/settings.ts'
 import type { Person, WorkerModel } from '../shared/settings.ts'
 import { formatPeakHours, parsePeakHours } from '../shared/peak.ts'
+import { PERSONAS } from '../shared/personas.ts'
 import { assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
 import type { AssistantPatch, AssistantsView } from './assistants.ts'
 import type { CatalogGroup, ConfigFormLike, PathOp, RemoteSessionLike, Translate, UiWorkspaceLike } from './host.ts'
@@ -20,7 +21,7 @@ import { PermissionSetting } from './im.tsx'
 import { Dropdown } from './menu.tsx'
 
 /** How one field is edited. */
-type FieldKind = 'text' | 'textarea' | 'number' | 'percent' | 'boolean' | 'time' | 'hours'
+type FieldKind = 'text' | 'textarea' | 'number' | 'percent' | 'boolean' | 'time' | 'hours' | 'select'
 
 /** One editable setting. */
 interface Field {
@@ -33,6 +34,8 @@ interface Field {
   readonly decimal?: boolean
   /** 0 is allowed below `min`, and means off. */
   readonly zeroIsOff?: boolean
+  /** For a choice: what may be chosen, each with a few words under it when chosen. */
+  readonly options?: readonly { readonly value: string; readonly label: string; readonly description?: string }[]
 }
 
 /** The settings every assistant shares, in display order. The worker models have their own picker. */
@@ -51,12 +54,14 @@ export const FIELDS: readonly Field[] = [
 
 const GROUPS = ['model', 'compact', 'balance', 'persona', 'offPeak']
 
-/** The settings each assistant has for itself, in display order. */
+/** The settings each assistant has for itself, in display order; those of the `assistant` group follow its name and folder. */
 export const ASSISTANT_FIELDS: readonly Field[] = [
+  { key: 'persona', kind: 'select', group: 'assistant', options: PERSONAS.map(persona => ({ value: persona.id, label: persona.label, description: persona.description })) },
   { key: 'reminderLeadMinutes', kind: 'number', group: 'schedule', min: 0 },
   { key: 'dailyBriefTime', kind: 'time', group: 'schedule' },
   { key: 'heartbeatMinutes', kind: 'number', group: 'heartbeat', min: MIN_HEARTBEAT_MINUTES, max: MAX_HEARTBEAT_MINUTES, zeroIsOff: true },
   { key: 'heartbeatIdleWake', kind: 'boolean', group: 'heartbeat' },
+  { key: 'birthdayGreeting', kind: 'boolean', group: 'heartbeat' },
   { key: 'quietStart', kind: 'time', group: 'quiet' },
   { key: 'quietEnd', kind: 'time', group: 'quiet' },
   { key: 'watchdogStallMinutes', kind: 'number', group: 'watchdog', min: MIN_WATCHDOG_MINUTES },
@@ -380,6 +385,10 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
           <span>{t('form.folder')}</span>
           <input className="dsa-text" value={person.cwd ?? ''} title={person.cwd} disabled />
         </label>
+        {ASSISTANT_FIELDS.filter(field => field.group === 'assistant').map(field => (
+          <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+            onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
+        ))}
       </section>
       <section className="dsa-group">
         <h3>{t('settings.group.permission')}</h3>
@@ -554,6 +563,21 @@ function FieldInput(props: { field: Field; value: Value; label: string; onChange
         <input type="checkbox" checked={value === true} onChange={(event) => { props.onChange(event.target.checked) }} />
         <span>{props.label}</span>
       </label>
+    )
+  }
+  if (field.kind === 'select') {
+    const chosen = field.options?.find(option => option.value === value)
+    return (
+      <>
+        <label className="dsa-field">
+          <span>{props.label}</span>
+          <select className="dsa-text" value={String(value)} onChange={(event) => { props.onChange(event.target.value) }}>
+            {field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        {/* The line under a choice always holds room for its words, so nothing below moves when another is chosen. */}
+        <p className="dsa-note">{chosen?.description ?? '\u00a0'}</p>
+      </>
     )
   }
   if (field.kind === 'textarea') {

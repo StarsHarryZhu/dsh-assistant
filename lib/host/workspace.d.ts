@@ -2,9 +2,10 @@
  * The workspace context: the assistant's name and what it calls its user
  * (both set on the assistant page), `profile.md`, `persona.md` with its
  * self-correction status, the project list, and what the other records hold
- * (names only: the contents are looked up when needed). Read synchronously
- * from the session's folder on every assembly, cut to the configured limits,
- * so the model always sees the files as they are now.
+ * (names only: the contents are looked up when needed), all from the
+ * workspace's assistant folder (`.assistant/`). Read synchronously on every
+ * assembly, cut to the configured limits, so the model always sees the files
+ * as they are now.
  * @module dsh-assisstant/host/workspace
  */
 /** What the workspace context needs to know. */

@@ -44,8 +44,8 @@ const STYLESHEETS = { 'client/styles.css': join(ROOT, 'src', 'client', 'styles.c
 /** Vendored CommonJS modules bundled unchanged: published request → source file. */
 const VENDOR = { 'client/vendor/qrcode-generator.js': join(ROOT, 'src', 'client', 'vendor', 'qrcode-generator.js') }
 
-/** Host files tsc does not emit: the prompts the policy reads next to its module. */
-const HOST_ASSETS = ['host/assistant.md', 'host/worker.md']
+/** Host files tsc does not emit: the prompts the policy reads next to its module, and every persona. */
+const HOST_ASSETS = ['host/assistant.md', 'host/worker.md', ...readdirSync(join(ROOT, 'src', 'host', 'personas')).filter(name => name.endsWith('.md')).map(name => `host/personas/${name}`)]
 
 if (!existsSync(TSC)) fail(`TypeScript is not linked; run "node scripts/link-dev.mjs" first (looked for ${TSC})`)
 tsc(['--noEmit', '-p', join(ROOT, 'tsconfig.json')], 'host typecheck')

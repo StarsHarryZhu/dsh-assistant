@@ -16,14 +16,14 @@ import { recordToolTitle } from '../shared/record-tools.ts'
 import { offPeakFrom } from '../shared/peak.ts'
 import { local, zonedToUtc } from '../shared/time.ts'
 import { MAX_NOTES, MAX_NOTE_BEATS } from './heartbeat.ts'
-import { INBOX_FOLDER, copyFromInbox } from './inbox.ts'
+import { copyFromInbox } from './inbox.ts'
 import { MAX_OUTBOUND_FILES, outboundFiles, workspaceName } from './outbound.ts'
 import { inDailyQuiet, quietSpanAt } from './quiet.ts'
 import { invalidTiming } from './records/calendar.ts'
-import { RecordStore } from './records/store.ts'
+import { workspaceStore } from './records/store.ts'
 import { card } from './records/tools.ts'
-import { EXPORTS_DAYS, renderPng, weekSvg } from './week-image.ts'
-import { CALENDAR_FILE, EXPORTS_FOLDER } from '../shared/files.ts'
+import { TEMP_DAYS, renderPng, weekSvg } from './week-image.ts'
+import { CALENDAR_FILE, INBOX_FOLDER, TEMP_FOLDER, inAssistantFolder } from '../shared/files.ts'
 import { parseSchedule } from '../shared/schedule-store.ts'
 import { weekLayout } from '../shared/week-layout.ts'
 import type { WeekColumn } from '../shared/week-layout.ts'
@@ -347,10 +347,10 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
     }),
     defineTool({
       name: 'media_copy',
-      description: `Copy a file the user sent from a chat app out of ${INBOX_FOLDER}/ into a folder of the workspace, before you or a worker use it. Files in ${INBOX_FOLDER}/ are removed after some days, so nobody works on them there.`,
+      description: `Copy a file the user sent from a chat app out of ${inAssistantFolder(INBOX_FOLDER)}/ (or a picture from ${inAssistantFolder(TEMP_FOLDER)}/) into a folder of the workspace, before you or a worker use it. Files there are removed after some days, so nobody works on them there.`,
       parameters: {
         file: { type: 'string', required: true, description: 'The file: the path their message gave, or its name in the WeChat inbox.' },
-        to: { type: 'string', required: true, description: 'The folder, relative to the workspace, such as projects/装修 or files. Created when missing; never inside the inbox.' },
+        to: { type: 'string', required: true, description: 'The folder, relative to the workspace, such as projects/装修 or files. Created when missing; never inside .assistant/.' },
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('media_copy', args)),
@@ -361,7 +361,7 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
     }),
     defineTool({
       name: 'schedule_image',
-      description: `Draw their schedule for the seven days from today as a picture (reminders are not shown), saved in ${EXPORTS_FOLDER}/ of the workspace. Send it with im_route and files when they want it on WeChat; it shows in the app by itself.`,
+      description: `Draw their schedule for the seven days from today as a picture (reminders are not shown), saved in ${inAssistantFolder(TEMP_FOLDER)}/ of the workspace. Send it with im_route and files when they want it on WeChat; it shows in the app by itself.`,
       parameters: {},
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('schedule_image', args)),
@@ -369,12 +369,12 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
         if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace.' }
         const zone = deps.zone(agent)
         const today = local(now, zone).iso
-        const layout = weekLayout(parseSchedule(new RecordStore(person.cwd).read(CALENDAR_FILE)), today, now, zone)
+        const layout = weekLayout(parseSchedule(workspaceStore(person.cwd).read(CALENDAR_FILE)), today, now, zone)
         const first = layout.days[0] as WeekColumn
         const last = layout.days[layout.days.length - 1] as WeekColumn
-        const path = `${EXPORTS_FOLDER}/日程-${today}.png`
+        const path = inAssistantFolder(`${TEMP_FOLDER}/日程-${today}.png`)
         await renderPng(weekSvg(layout, `日程 · ${first.label} ${first.weekday} – ${last.label} ${last.weekday}`), join(person.cwd, path))
-        return { ok: true, message: `Saved ${path}: their schedule from ${first.label} ${first.weekday} to ${last.label} ${last.weekday}, as a picture they can see in the app now. To send it on WeChat, call im_route with send true and files ["${path}"]. Pictures there are removed after ${EXPORTS_DAYS} days.` }
+        return { ok: true, message: `Saved ${path}: their schedule from ${first.label} ${first.weekday} to ${last.label} ${last.weekday}, as a picture they can see in the app now. To send it on WeChat, call im_route with send true and files ["${path}"]. Pictures there are removed after ${TEMP_DAYS} days.` }
       }),
     }),
   ]

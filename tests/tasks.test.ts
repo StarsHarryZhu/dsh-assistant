@@ -16,6 +16,7 @@ import { DEFAULTS, readBoardRequest } from '../src/shared/settings.ts'
 import type { Person } from '../src/shared/settings.ts'
 import { MAX_TASK_DETAIL, newTaskId, parseTasks, taskDetail, taskTitle, writeTasks } from '../src/shared/tasks.ts'
 import type { Task } from '../src/shared/tasks.ts'
+import { own } from './helpers.ts'
 
 const NOW = Date.parse('2026-12-07T15:00:00Z')
 
@@ -200,11 +201,11 @@ describe('the user\'s requests from the board', () => {
 
   it('are carried out once each, never one that was there at start', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-board-'))
-    writeFileSync(join(cwd, 'tasks.md'), FILE)
+    writeFileSync(own(cwd, 'tasks.md'), FILE)
     const people: Person[] = [{ id: 'p1', name: '阿福', cwd }]
     const warnings: string[] = []
     const board = new BoardRequests({ people: () => people, warn: (message) => { warnings.push(message) } })
-    const statusOf = (id: string) => parseTasks(readFileSync(join(cwd, 'tasks.md'), 'utf8')).find(task => task.id === id)?.status
+    const statusOf = (id: string) => parseTasks(readFileSync(own(cwd, 'tasks.md'), 'utf8')).find(task => task.id === id)?.status
     board.seen({ personId: 'p1', action: 'delete', taskId: 'c7d8', nonce: 'old' })
     board.handle({ personId: 'p1', action: 'delete', taskId: 'c7d8', nonce: 'old' })
     expect(statusOf('c7d8')).toBe('done')

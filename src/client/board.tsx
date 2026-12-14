@@ -16,7 +16,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { parseSchedule } from '../shared/schedule-store.ts'
 import type { DdlEntry } from '../shared/ddl.ts'
-import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from '../shared/files.ts'
+import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, inAssistantFolder } from '../shared/files.ts'
 import { addMonths, monthGrid, undatedItems } from '../shared/schedule.ts'
 import type { DayItem, MonthDay } from '../shared/schedule.ts'
 import { PLUGIN_ID } from '../shared/settings.ts'
@@ -108,7 +108,7 @@ function useFiles(deps: BoardDeps, sessionId: string): Files {
       }
       busy = true
       try {
-        const [schedule, tasks, profile] = await Promise.all([CALENDAR_FILE, TASKS_FILE, PROFILE_FILE].map(path => readFile(service, sessionId, path)))
+        const [schedule, tasks, profile] = await Promise.all([CALENDAR_FILE, TASKS_FILE, PROFILE_FILE].map(name => readFile(service, sessionId, inAssistantFolder(name))))
         if (live) setFiles({ status: 'ready', ...(schedule === undefined ? {} : { schedule }), ...(tasks === undefined ? {} : { tasks }), ...(profile === undefined ? {} : { profile }) })
       } catch (error) {
         if (live) setFiles(current => (current.status === 'ready' ? current : { status: 'unavailable', reason: error instanceof Error ? error.message : String(error) }))

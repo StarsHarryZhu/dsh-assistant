@@ -7,7 +7,7 @@ import { IMAGE_SIZE, renderPng, weekSvg } from '../src/host/week-image.ts'
 import { writeSchedule } from '../src/shared/schedule-store.ts'
 import { weekLayout } from '../src/shared/week-layout.ts'
 import type { DdlEntry } from '../src/shared/ddl.ts'
-import { fakeAgent, fakeService, fakeSession } from './helpers.ts'
+import { fakeAgent, fakeService, fakeSession, own } from './helpers.ts'
 
 const ZONE = 'Asia/Shanghai'
 const NOW = Date.parse('2026-12-12T02:00:00Z')
@@ -42,15 +42,15 @@ describe('the schedule picture', () => {
     expect(pngSize(out)).toEqual([IMAGE_SIZE, IMAGE_SIZE])
   })
 
-  it.runIf(onMac)('is saved in the exports folder by schedule_image, which says how to send it', async () => {
+  it.runIf(onMac)('is saved in the assistant folder\'s temp/ by schedule_image, which says how to send it', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'dsa-image-'))
-    writeFileSync(join(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '看牙医', kind: '日程', start: at('2026-12-14T09:30'), reminders: [] }]))
+    writeFileSync(own(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '看牙医', kind: '日程', start: at('2026-12-14T09:30'), reminders: [] }]))
     const tools = assistantTools({ service: fakeService(), person: () => ({ id: 'mom', name: '阿福', cwd: folder, sessionId: 's' }), zone: () => ZONE, now: () => NOW }) as { name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }> }[]
     const tool = tools.find(entry => entry.name === 'schedule_image')
     const result = await tool?.execute({}, { agent: fakeAgent(fakeSession('s')) })
     expect(result).toMatchObject({ ok: true })
-    expect(result?.message).toContain('Saved exports/日程-2026-12-12.png: their schedule from 12/12 周六 to 12/18 周五')
-    expect(result?.message).toContain('files ["exports/日程-2026-12-12.png"]')
-    expect(pngSize(join(folder, 'exports', '日程-2026-12-12.png'))).toEqual([IMAGE_SIZE, IMAGE_SIZE])
+    expect(result?.message).toContain('Saved .assistant/temp/日程-2026-12-12.png: their schedule from 12/12 周六 to 12/18 周五')
+    expect(result?.message).toContain('files [".assistant/temp/日程-2026-12-12.png"]')
+    expect(pngSize(join(folder, '.assistant', 'temp', '日程-2026-12-12.png'))).toEqual([IMAGE_SIZE, IMAGE_SIZE])
   })
 })

@@ -8,9 +8,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { recordToolTitle } from '../shared/record-tools.ts'
 import type { WorkspaceFilesLike } from './host.ts'
+import { TEMP_FOLDER, inAssistantFolder } from '../shared/files.ts'
 
-/** The picture's path in the tool's result: "exports/日程-2026-12-12.png". */
-const PICTURE = /exports\/[^\s"'`:,]+\.png/u
+/** The picture's path in the tool's result: ".assistant/temp/日程-2026-12-12.png", or "exports/日程-2026-12-12.png" before 0.4.0. */
+const PICTURE = /(?:\.assistant\/temp|exports)\/[^\s"'`:,]+\.png/u
+
+/** Where an earlier version's pictures moved: from `exports/` into the assistant folder's `temp/`. */
+const OLD_PICTURES = 'exports/'
 
 /** What the row reads from the host's `tool.call.toolview` props. */
 export interface ImageRowProps {
@@ -34,7 +38,8 @@ export function picturePath(content: readonly unknown[] | undefined): string | u
   for (const block of content ?? []) {
     const text = (block as { text?: unknown } | null)?.text
     const found = typeof text === 'string' ? PICTURE.exec(text) : null
-    if (found !== null) return found[0]
+    if (found === null) continue
+    return found[0].startsWith(OLD_PICTURES) ? inAssistantFolder(`${TEMP_FOLDER}/${found[0].slice(OLD_PICTURES.length)}`) : found[0]
   }
   return undefined
 }

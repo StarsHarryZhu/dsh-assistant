@@ -8,7 +8,7 @@ The assistant is the conversation: it plans, delegates, and approves. Workers do
 
 ## Requirements
 
-**DeepSeek Harness Desktop 0.2.2 (`>=0.2.2-rc.1 <0.2.3`).** Only the Desktop app is supported; the web app and other hosts are not.
+**DeepSeek Harness Desktop 0.3.0 or 0.3.1 (`>=0.3.0-rc.1 <0.3.2`).** Only the Desktop app is supported; the web app and other hosts are not.
 
 ## Install
 
@@ -38,27 +38,33 @@ Two hidden agent presets, one visible conversation:
 - A model notes table for the worker models: when a ticked model has no notes yet, has changed, or its notes are over 90 days old (those wait for off-peak hours), the plugin itself starts a worker that looks it up on the web (official docs, model card, pricing, independent evaluations) and records its strengths, weaknesses, and the effort that suits light, normal, and hard work; the task shows on the task board, and the assistant is not bothered with it. From then on the assistant picks each worker's model and effort by that table, in every conversation. The table is kept in `~/.dsh/plugin-data/dsh-assisstant/subagents/model-notes.json`. When no ticked model fits a task, it asks you before trying one anyway.
 - A worker whose model runs out of quota mid-task is not started over: the assistant moves it to another ticked model, and it carries on with everything it did so far, as when you switch models in a chat. Only when every model has refused does it tell you, once.
 - **Errors are not swallowed**: when a worker or the assistant itself fails, the assistant gets the error's own words. One it does not know is looked up on the web by a worker first; then it carries on, switches models, or tells you the real reason instead of a guess. A WeChat message whose answer failed gets the reason on WeChat too.
-- Records as plain files in the workspace: schedule (`schedule.json`, with each item's reminders), lists, memos, logs, profile, persona, projects. Passwords, card numbers, and ID numbers are never recorded. What is over is **deleted for good**: schedule items once they are older than the first of last month (the calendar shows last month) and things ticked off a week ago by themselves, and once a day the assistant goes over the rest — lists whose occasion has passed, memos no longer true, finished projects, logs of something that has ended. What still holds is never deleted for its age, and files in the workspace are never touched.
+- Records as plain files in the workspace's `.assistant/` folder: schedule (`schedule.json`, with each item's reminders), task board, lists, memos, logs, profile, persona, projects, the WeChat inbox, and temporary files. The folder is made with the assistant, and made again by itself if it is deleted (what it held is gone, though); workers do their work in the rest of the workspace, never in it. Passwords, card numbers, and ID numbers are never recorded. What is over is **deleted for good**: schedule items once they are older than the first of last month (the calendar shows last month) and things ticked off a week ago by themselves, and once a day the assistant goes over the rest — lists whose occasion has passed, memos no longer true, finished projects, logs of something that has ended. What still holds is never deleted for its age, and files in the workspace are never touched.
 - A schedule with reminders the assistant writes and the app sends at their time, word for word, in the app and on WeChat if you like; a `/ddl` week view, a daily brief every morning, and a watchdog.
 - Things that repeat (medicine every day, a piano lesson every week, rent every month, a birthday every year) are one item each, with the hours of each time (every Tuesday 14:00–15:30; an end earlier than the start is on the next day) and, when it does not go on for good, the day it starts and the day it stops (this term only, until the end of December). After its last day it is reminded of no more and goes like any other past item.
 - Every message you send gets an answer: when the assistant would end your turn without a word, the app sends it back to reply.
-- A **Task board** tab, between Trajectory and IM: the schedule as a month or a week (dates across, your time down), from the first of last month for twelve months, and the tasks the assistant handed to workers — working, not started, failed, or done — each with what it is about. The assistant adds the tasks and names each one's worker (`tasks.md` in the workspace); where each stands follows that worker, and a failed one says why. Finished tasks stay until you archive or delete them there.
-- Ask for your coming week as a picture and the assistant draws it (macOS only) and sends it to WeChat if you like; pictures stay in the workspace's `exports/` for seven days.
+- A **Task board** tab, between Trajectory and IM: the schedule as a month or a week (dates across, your time down), from the first of last month for twelve months, and the tasks the assistant handed to workers — working, not started, failed, or done — each with what it is about. The assistant adds the tasks and names each one's worker (`.assistant/tasks.md`); where each stands follows that worker, and a failed one says why. Finished tasks stay until you archive or delete them there.
+- Ask for your coming week as a picture and the assistant draws it (macOS only) and sends it to WeChat if you like; pictures stay in `.assistant/temp/` for seven days.
 - A heartbeat instead of automation tasks: the assistant wakes on its own every hour, and to the minute for what is due, and it can set its own wake-ups. It also **plans its own work over the coming heartbeats** by leaving itself a note for the n-th one from now, so something long goes on step by step without you asking. Whether a heartbeat with nothing due calls the model is a setting.
 - **Unfinished work after a restart**: each time the app starts, every assistant is woken once and told which of its workers were cut off when the app closed. It decides which of them are still wanted and has them go on from where they stopped, with everything they had already done.
 - Quiet hours, daily and temporary. Reminders inside them move to the evening before or the next morning; other WeChat messages wait for their end. The assistant changes them only when you ask.
 - Your own time zone in the profile, worked out from where you say you are and from your schedule, never from the device.
+- **A birthday greeting** (off by default): once the assistant has your birthday in its profile and you tick it in the assistant's settings, it wakes at 00:00 on the day and writes you a few lines drawn from your conversations and its records, also on WeChat, and also inside quiet hours, since you asked for it then. Once a year; a day the app stays closed is not made up.
+- **A persona**: the tone the assistant talks in, picked in its settings. For now there is one, 助理 (warm, patient, brief, in plain words); more will follow. The assistant still fine-tunes how it talks to you in its own persona file.
 - A balance reminder for the DeepSeek account, with configurable wording.
-- WeChat: scan to bind, and the assistant introduces itself; then chat from WeChat in the same conversation. The assistant decides for each reply whether it also goes to WeChat, so what you need to see reaches you there wherever you last wrote. Images, files, voice, and video you send are shown in the conversation and saved in the workspace's `IM/WeChat/` for 30 days (adjustable; 0 keeps them); the assistant copies a file out before working on it. Replies are text split into short messages; the assistant can also send pictures, videos, and files from its workspace, which show in WeChat as pictures, videos (MP4 and MOV), or files to open.
+- WeChat: scan to bind, and the assistant introduces itself; then chat from WeChat in the same conversation. The assistant decides for each reply whether it also goes to WeChat, so what you need to see reaches you there wherever you last wrote. Images, files, voice, and video you send are shown in the conversation and saved in `.assistant/IM/WeChat/` for 30 days (adjustable; 0 keeps them); the assistant copies a file out before working on it. Replies are text split into short messages; the assistant can also send pictures, videos, and files from its workspace, which show in WeChat as pictures, videos (MP4 and MOV), or files to open.
 - DeepSeek off-peak hours: work that can wait — tidying files and notes, going through old material, research with no deadline — waits until DeepSeek's peak hours are over (Monday to Friday, 09:00–12:00 and 14:00–18:00 Beijing time, when the API costs twice as much), and the assistant tells you when it will be done. Anything you are waiting for or asked for now, reminders, and replies never wait.
 - Tools kept apart in both directions by a block list.
 
 ## Settings
 
 - **Plugins page** (shared by every assistant): worker models, compaction ratio, balance threshold and check interval, reminder wording, persona and profile limits, whether work that can wait goes in DeepSeek's off-peak hours, and the peak hours themselves (Beijing time, Monday to Friday; empty for none).
-- **Each assistant's Settings tab**: name and form of address, permission (also in the IM tab), the usual reminder lead for new items, daily brief time, heartbeat interval and idle wake, quiet hours, watchdog timeout, WeChat switch, message length, and how many days files from WeChat are kept. Its **Shared settings** button opens the Plugins page settings.
+- **Each assistant's Settings tab**: name, form of address, and persona, permission (also in the IM tab), the usual reminder lead for new items, daily brief time, heartbeat interval and idle wake, the birthday greeting, quiet hours, watchdog timeout, WeChat switch, message length, and how many days files from WeChat are kept. Its **Shared settings** button opens the Plugins page settings.
 
 Changes save themselves a moment after you make them; numbers and times save when you leave the field, after being corrected. Numbers can be cleared and retyped. **Restore defaults** (asked once more) puts the page back to its defaults; on an assistant's tab its name, form of address, and workspace stay.
+
+## Upgrading from 0.3.5 or earlier
+
+0.4.0 needs DeepSeek Harness 0.3.0 or 0.3.1; on 0.2.2 the app switches it off. At its first start every assistant's files move into the workspace's new `.assistant/` folder by themselves: the schedule, the task board, the profile, the persona, memos, lists, logs, the Markdown project records, the WeChat inbox `IM/`, and the pictures from `exports/`. Nothing is overwritten (a file whose name is already taken stays where it was, and the log says so), and the folders workers made under `projects/` stay where they are. Old messages that name a WeChat file by its earlier path still work.
 
 ## Upgrading from 0.3.3 or earlier
 
@@ -88,7 +94,8 @@ Next: single-window self-management for the assistant — its own context, model
 - Heartbeats stop while the app is closed or the computer sleeps; what is still ahead is given on waking.
 - Each start of the app and each day's tidying cost one model call per assistant, more when there is something to do.
 - Antigravity models from dsh-agy-link get neither the assistant's instructions nor its tools unless that plugin's `mcpBridge` and `forwardSystemPrompt` are on (both are off by default), so they cannot delegate, keep records, or plan heartbeats; their own file and shell tools are not limited by the assistant's permission.
-- The app keeps its own copy of every image and file shown in a conversation, even after `IM/WeChat/` has removed the original.
+- The app keeps its own copy of every image and file shown in a conversation, even after `.assistant/IM/WeChat/` has removed the original.
+- Deleting `.assistant/` deletes what the assistant had recorded; only the empty folders come back.
 - Only tools are isolated; global prompt contexts injected by other plugins are not filtered.
 - The block list names only tools known to clash with the assistant's design; a new plugin's tool that clashes (one that writes files or runs commands from the host process) reaches the assistant until it is added.
 - With billion-context installed, the host's own compaction is off in the assistant as everywhere: the auto-compaction setting does nothing, `/compact` is gone, and billion-context's prompts have the model compress its context itself.
@@ -96,7 +103,7 @@ Next: single-window self-management for the assistant — its own context, model
 - Chinese public holidays are not tracked: on one, work that can wait still waits for the usual peak hours to end. If your workers run a model that is not DeepSeek's, turn the off-peak switch off.
 - Choosing a model in an assistant's conversation also makes it the default for new conversations, as in any conversation.
 - Workers cannot modify anything outside their workspace.
-- Verified on macOS with Desktop 0.2.2-rc.1 and 0.2.2-rc.5, and with a mock model on the 0.2.2-rc.1 and 0.2.2-rc.5 hosts; other systems are untested.
+- Verified on macOS with a mock model on the 0.3.0-rc.1 host; not yet with the real app and model on 0.3.0. Other systems are untested.
 
 ## Development
 

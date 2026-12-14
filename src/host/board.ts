@@ -9,7 +9,7 @@
 import { TASKS_FILE } from '../shared/files.ts'
 import type { BoardRequest, Person } from '../shared/settings.ts'
 import { boardAction } from './records/tasks.ts'
-import { RecordStore } from './records/store.ts'
+import { workspaceStore } from './records/store.ts'
 
 /** What the requests need from the plugin. */
 export interface BoardRequestsDeps {
@@ -41,7 +41,7 @@ export class BoardRequests {
       this.deps.warn(`a task board request names an assistant without a folder (${request.personId})`)
       return
     }
-    const store = new RecordStore(person.cwd)
+    const store = workspaceStore(person.cwd)
     const next = boardAction(store.read(TASKS_FILE), request.action, request.taskId)
     if (next !== undefined) store.write(TASKS_FILE, next)
   }

@@ -109,14 +109,11 @@ export async function startChild(deps, request) {
         ...maxDepth === undefined ? {} : { maxDepth },
     };
     try {
-        // The task goes both ways: hosts from 0.2.2-rc.2 read it at the top level and those before under
-        // `request`, and neither reads the other's fields, so one call starts the child on every host.
         const started = await deps.subagents.startActivation({
             provider,
             label: args.description,
             childId,
             ...task,
-            request: task,
             signal,
             delivery: 'parent',
         });

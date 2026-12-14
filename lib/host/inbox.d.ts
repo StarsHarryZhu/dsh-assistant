@@ -1,18 +1,28 @@
 /**
- * The chat inbox: the workspace folder `IM/<app>/` where what the user sends
- * from a chat app lands (im-robot saves it there), kept for the days the
- * assistant's settings say and then removed. Nobody works on a file in place:
- * whoever needs one copies it out to a folder of their own first, so the inbox
- * can be cleared without losing work. Files from before the inbox existed are
- * in `temp/` and may be copied out the same way.
+ * The chat inbox: the folder `IM/<app>/` in the workspace's assistant folder
+ * (`.assistant/IM/WeChat/`), where what the user sends from a chat app lands
+ * (im-robot saves it there), kept for the days the assistant's settings say and
+ * then removed. Nobody works on a file in place: whoever needs one copies it out
+ * to a folder of the workspace first, so the inbox can be cleared without
+ * losing work. The assistant folder's `temp/` (pictures the assistant made, and
+ * chat files from before the inbox existed) is copied out the same way.
+ * Earlier versions kept the inbox in the workspace itself; their paths, which
+ * older messages still show, are read as the new ones.
  * @module dsh-assisstant/host/inbox
  */
-/** The inbox folder in a workspace. */
-export declare const INBOX_FOLDER = "IM";
-/** Where chat files landed before the inbox existed (dsh-assistant 0.2.0 development builds). */
-export declare const LEGACY_TEMP_FOLDER = "temp";
+import { INBOX_FOLDER } from '../shared/files.ts';
+export { INBOX_FOLDER };
 /** @returns WeChat's inbox folder in a workspace. */
 export declare function wechatFolder(cwd: string): string;
+/**
+ * Where a file named in a message is now: a path from the workspace or a full
+ * path, as the assistant folder has it or as an earlier version wrote it, or a
+ * bare name in WeChat's inbox.
+ * @param root - the workspace folder.
+ * @param file - the file as named.
+ * @returns its full path.
+ */
+export declare function inboxPath(root: string, file: string): string;
 /**
  * Remove the files in a chat folder older than `keepDays`, by when they were
  * saved. Only plain files directly in the folder go; links and folders stay.
@@ -35,11 +45,12 @@ export interface CopyOutcome {
     message: string;
 }
 /**
- * Copy a file out of the chat inbox (or the old `temp/`) into a folder of the
- * workspace, under a free name. The original stays for the inbox's own clean-up.
+ * Copy a file out of the chat inbox (or the assistant folder's `temp/`) into a
+ * folder of the workspace, under a free name. The original stays for the
+ * inbox's own clean-up.
  * @param root - the workspace folder.
  * @param file - the file: its path from the workspace, its full path, or its name in WeChat's inbox.
- * @param to - a folder inside the workspace and outside the inbox, created when missing.
+ * @param to - a folder inside the workspace and outside the assistant folder, created when missing.
  * @returns where the copy went, or why there is none.
  */
 export declare function copyFromInbox(root: string, file: string, to: string): CopyOutcome;

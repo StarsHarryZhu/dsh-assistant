@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RecordStore } from '../src/host/records/store.ts'
 import { datesPassed, pruneRecords, tidyView } from '../src/host/records/tidy.ts'
 import { ASSISTANT_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
+import { birthdayOn, birthdayText, parseBirthday, profileField } from '../src/host/records/profile.ts'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
 import type { SharedSettings } from '../src/host/service.ts'
@@ -264,6 +265,39 @@ describe('profile_set', () => {
     expect(file('profile.md')).not.toMatch(/passport/iu)
     expect(file('profile.md')).toContain('- Form of address:')
     expect(file('profile.md')).not.toMatch(/[\u4e00-\u9fff]/u)
+  })
+})
+
+describe('the birthday', () => {
+  it('is recorded as one real date, the year only when given, and can be removed', async () => {
+    const { call, file } = setup()
+    expect((await call('profile_set', { field: 'Birthday', value: '3-8' })).message).toBe('Birthday is now 03-08.')
+    expect(file('profile.md')).toContain('- Birthday: 03-08\n')
+    await call('profile_set', { field: 'Birthday', value: ' 1958-03-08 ', mode: 'add' })
+    expect(file('profile.md')).toContain('- Birthday: 1958-03-08\n')
+    for (const value of ['02-30', '13-01', 'March 8', '1958-02-29', '3000-03-08', '03/08']) {
+      const result = await call('profile_set', { field: 'Birthday', value })
+      expect(result.ok, value).toBe(false)
+      expect(result.message, value).toContain('is not a date')
+    }
+    expect(file('profile.md')).toContain('- Birthday: 1958-03-08\n')
+    expect((await call('profile_set', { field: 'Birthday', value: '02-29' })).ok).toBe(true)
+    expect((await call('profile_set', { field: 'Birthday', value: '' })).message).toBe('Birthday removed.')
+    expect(file('profile.md')).toMatch(/- Birthday:\n/u)
+  })
+
+  it('falls on its day, with the age when the year is known, and 29 February on the 28th without one', () => {
+    expect(parseBirthday('1958-3-8', 2026)).toEqual({ year: 1958, month: 3, day: 8 })
+    expect(parseBirthday('2027-03-08', 2026)).toBeUndefined()
+    expect(birthdayOn({ month: 3, day: 8, year: 1958 }, '2026-03-08')).toEqual({ age: 68 })
+    expect(birthdayOn({ month: 3, day: 8 }, '2026-03-08')).toEqual({})
+    expect(birthdayOn({ month: 3, day: 8 }, '2026-03-09')).toBe(false)
+    expect(birthdayOn({ month: 2, day: 29 }, '2027-02-28')).toEqual({})
+    expect(birthdayOn({ month: 2, day: 29 }, '2028-02-28')).toBe(false)
+    expect(birthdayOn({ month: 2, day: 29 }, '2028-02-29')).toEqual({})
+    expect(birthdayText({ month: 3, day: 8 })).toBe('03-08')
+    expect(profileField('# Profile\n\n- Birthday: 03-08\n- Likes:\n', 'Birthday')).toBe('03-08')
+    expect(profileField('# Profile\n\n- Birthday:\n', 'Birthday')).toBeUndefined()
   })
 })
 

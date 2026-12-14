@@ -11,7 +11,7 @@ import { REASONS } from '../src/host/wechat-link.ts'
 import type { AssistantService } from '../src/host/service.ts'
 import type { ImLoginState } from '../src/host/types.ts'
 import type { OwnWechatOptions } from '../src/host/own-wechat.ts'
-import { FakeContext, fakeAgent, fakeSession } from './helpers.ts'
+import { FakeContext, fakeAgent, fakeSession, own as ownPath } from './helpers.ts'
 import { parseTasks } from '../src/shared/tasks.ts'
 
 const own = vi.hoisted(() => ({
@@ -174,7 +174,7 @@ describe('the worker models', () => {
       await vi.advanceTimersByTimeAsync(61_000)
       expect(started).toHaveLength(1)
       expect(started[0]?.request.prompt).toContain('- deepseek-account/deepseek-flash')
-      const tasks = parseTasks(readFileSync(join(folder, 'tasks.md'), 'utf8'))
+      const tasks = parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))
       expect(tasks).toMatchObject([{ title: '更新模型信息：deepseek-flash', worker: 'research-1', status: 'working' }])
       // Its report goes to no one; any other worker's still reaches the assistant.
       registry.presets.set('s-mom', 'dsh-assisstant')
@@ -189,7 +189,7 @@ describe('the worker models', () => {
       agent.followup(settled('research-1'))
       agent.followup(settled('w-real'))
       expect(delivered).toEqual([settled('w-real')])
-      expect(parseTasks(readFileSync(join(folder, 'tasks.md'), 'utf8'))[0]?.status).toBe('done')
+      expect(parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))[0]?.status).toBe('done')
       expect(ctx.warnings).toEqual([])
     } finally {
       vi.useRealTimers()
@@ -198,14 +198,16 @@ describe('the worker models', () => {
 })
 
 describe('a schedule from ddl.md', () => {
-  it('joins schedule.json at start, beside what is there already, and rests as ddl.md.migrated', () => {
+  it('joins schedule.json at start, beside what is there already, and rests as ddl.md.migrated, all in the assistant folder', () => {
     const folder = mkdtempSync(join(tmpdir(), 'dsa-move-'))
     writeFileSync(join(folder, 'ddl.md'), '# DDL\n\n## 待完成\n\n- [ ] 2030-01-01T10:00Z · 日程 · 旧的\n- [x] 2030-01-02T10:00Z · 日程 · 做完的（完成 2029-12-01T10:00Z）\n')
+    // An assistant of 0.3: schedule.json in the workspace itself, which moves into .assistant/ first.
     writeFileSync(join(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '新的', kind: '日程', start: Date.parse('2030-01-03T10:00Z'), reminders: [] }]))
-    setup({ people: [{ id: 'mom', name: '妈妈', cwd: folder, sessionId: 's-mom' }] })
-    expect(parseSchedule(readFileSync(join(folder, 'schedule.json'), 'utf8')).map(item => item.title)).toEqual(['旧的', '新的'])
+    setup({ people: [{ id: 'mom-ddl', name: '妈妈', cwd: folder, sessionId: 's-mom' }] })
+    expect(parseSchedule(readFileSync(ownPath(folder, 'schedule.json'), 'utf8')).map(item => item.title)).toEqual(['旧的', '新的'])
     expect(existsSync(join(folder, 'ddl.md'))).toBe(false)
-    expect(readFileSync(join(folder, 'ddl.md.migrated'), 'utf8')).toContain('做完的')
+    expect(existsSync(join(folder, 'schedule.json'))).toBe(false)
+    expect(readFileSync(ownPath(folder, 'ddl.md.migrated'), 'utf8')).toContain('做完的')
   })
 })
 
@@ -337,7 +339,7 @@ describe('the settings row', () => {
       first.ctx.dispose()
       delete (globalThis as Record<symbol, unknown>)[LAUNCH]
 
-      writeFileSync(join(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '过去的', kind: '日程', start: Date.parse('2020-01-01T10:00Z'), reminders: [] }]))
+      writeFileSync(ownPath(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '过去的', kind: '日程', start: Date.parse('2020-01-01T10:00Z'), reminders: [] }]))
       const second = setup({ people })
       await vi.advanceTimersByTimeAsync(180_000)
       expect(second.prompts).toHaveLength(1)
@@ -346,7 +348,7 @@ describe('the settings row', () => {
       expect(second.prompts[0]?.text).toContain('- start-w1 "Find the train", at work since')
       expect(second.prompts[0]?.text).not.toContain('start-w2')
       expect(second.prompts[0]?.text).not.toContain('start-other')
-      expect(readFileSync(join(folder, 'schedule.json'), 'utf8')).not.toContain('过去的')
+      expect(readFileSync(ownPath(folder, 'schedule.json'), 'utf8')).not.toContain('过去的')
       expect(second.ctx.warnings).toEqual([])
     } finally {
       vi.useRealTimers()
@@ -410,12 +412,12 @@ describe('the settings row', () => {
       ],
       wechatState: { mom: { status: 'bound', updatedAt: 1 }, dad: { status: 'bound', updatedAt: 1 } },
     })
-    expect(robotCalls).toContain('binding-options:mom:{"enabled":true,"replyMaxChars":800,"mediaDir":"/w/IM/WeChat"}')
-    expect(robotCalls).toContain('binding-options:dad:{"enabled":false,"replyMaxChars":100,"mediaDir":"/d/IM/WeChat"}')
+    expect(robotCalls).toContain('binding-options:mom:{"enabled":true,"replyMaxChars":800,"mediaDir":"/w/.assistant/IM/WeChat"}')
+    expect(robotCalls).toContain('binding-options:dad:{"enabled":false,"replyMaxChars":100,"mediaDir":"/d/.assistant/IM/WeChat"}')
     expect(robotCalls.some(call => call.startsWith('binding-options:kid'))).toBe(false)
     robotCalls.length = 0
     await update({ wechatState: { mom: { status: 'bound', updatedAt: 1 }, dad: { status: 'bound', updatedAt: 1 }, kid: { status: 'bound', updatedAt: 2 } } })
-    expect(robotCalls).toContain('binding-options:kid:{"enabled":true,"replyMaxChars":100,"mediaDir":"/k/IM/WeChat"}')
+    expect(robotCalls).toContain('binding-options:kid:{"enabled":true,"replyMaxChars":100,"mediaDir":"/k/.assistant/IM/WeChat"}')
   })
 
   it('has the assistant introduce itself on WeChat after each binding, even in quiet hours', async () => {
@@ -427,7 +429,7 @@ describe('the settings row', () => {
     await settle()
     expect(prompts.at(-1)?.sessionId).toBe('s-mom')
     expect(prompts.at(-1)?.text).toContain('just connected their WeChat')
-    expect(robotCalls.some(call => call.startsWith('binding-options:mom:') && call.includes('"mediaDir":"/w/IM/WeChat"'))).toBe(true)
+    expect(robotCalls.some(call => call.startsWith('binding-options:mom:') && call.includes('"mediaDir":"/w/.assistant/IM/WeChat"'))).toBe(true)
     const person = service.people()[0]!
     expect(service.routeChat(person, 's-mom', true)).toEqual({ status: 'routed' })
     expect(robotCalls).toContain('route:mom:true')
@@ -443,7 +445,7 @@ describe('the settings row', () => {
 
   it('routes a reply to the chat app, held in quiet hours unless the user is talking now, and says when nothing is connected', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsa-chat-'))
-    writeFileSync(join(root, 'profile.md'), '# Profile\n\n- Time zone: UTC\n')
+    writeFileSync(ownPath(root, 'profile.md'), '# Profile\n\n- Time zone: UTC\n')
     const registry = new Registry()
     const hour = new Date().getUTCHours()
     const pad = (value: number) => String(value % 24).padStart(2, '0')

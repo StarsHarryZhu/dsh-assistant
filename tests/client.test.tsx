@@ -14,6 +14,7 @@ import * as ReactDom from 'react-dom'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encode } from '../src/client/qr.tsx'
+import { picturePath } from '../src/client/image-row.tsx'
 import type { PathOp } from '../src/client/host.ts'
 
 type Component = (props: Record<string, unknown>) => React.ReactNode
@@ -317,6 +318,29 @@ describe('the browser half', () => {
     expect((peopleOf(form)[0] as { name: string }).name).toBe('大福')
   })
 
+  it('picks the persona and switches on the birthday greeting, each saved by itself', async () => {
+    const { form, mutations } = fakeForm({ people: [{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }] })
+    const fake = fakeSessions()
+    const { find } = loadClient(form, { sessions: fake.sessions })
+    fake.show('s-a1')
+    const Tab = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Tab sessionId="s-a1" />)
+    const persona = screen.getByLabelText('对话语气（persona）') as HTMLSelectElement
+    expect(persona.value).toBe('assistant')
+    expect([...persona.options].map(option => option.textContent)).toEqual(['助理'])
+    expect(screen.getByText('温和、耐心、简短，用大白话')).toBeTruthy()
+    const birthday = screen.getByLabelText('在生日凌晨发送祝福（助理要先记下你的生日；勿扰时间也会发）') as HTMLInputElement
+    expect(birthday.checked).toBe(false)
+    fireEvent.click(birthday)
+    await autosave()
+    expect(mutations).toHaveLength(1)
+    expect(peopleOf(form)).toEqual([{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1', settings: { birthdayGreeting: true } }])
+    // The default persona is never stored.
+    fireEvent.change(persona, { target: { value: 'assistant' } })
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1', settings: { birthdayGreeting: true } }])
+  })
+
   it('keeps what the host stores meanwhile, and saves what waits when the tab closes', async () => {
     const person = { id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }
     const { form } = fakeForm({ people: [person] })
@@ -432,6 +456,12 @@ describe('the browser half', () => {
     preparing.unmount()
   })
 
+  it('finds the picture a result names, and where an earlier version\'s picture moved', () => {
+    expect(picturePath([{ type: 'text', text: 'Saved .assistant/temp/日程-2026-12-12.png: …' }])).toBe('.assistant/temp/日程-2026-12-12.png')
+    expect(picturePath([{ type: 'text', text: 'Saved exports/日程-2026-12-01.png: …' }])).toBe('.assistant/temp/日程-2026-12-01.png')
+    expect(picturePath([{ type: 'text', text: 'nothing here' }])).toBeUndefined()
+  })
+
   it('shows the schedule picture under its title, read from the conversation\'s workspace, and opens it on a click', async () => {
     const reads: string[] = []
     const workspaceFiles = {
@@ -454,16 +484,16 @@ describe('the browser half', () => {
     expect(preparing.container.querySelector('img')).toBeNull()
     preparing.unmount()
     const done = render(<Row toolName="schedule_image" phase="result" cwd="/w" openFile={(path: string) => { opened.push(path) }}
-      block={{ isError: false, content: [{ type: 'text', text: '{"ok":true,"message":"Saved exports/日程-2026-12-12.png: their schedule …"}' }] }} />)
+      block={{ isError: false, content: [{ type: 'text', text: '{"ok":true,"message":"Saved .assistant/temp/日程-2026-12-12.png: their schedule …"}' }] }} />)
     const image = await waitFor(() => {
       const found = done.container.querySelector('img')
       expect(found).not.toBeNull()
       return found as HTMLImageElement
     })
     expect(image.getAttribute('src')).toBe('blob:1')
-    expect(reads).toEqual(['s-mom:exports/日程-2026-12-12.png'])
+    expect(reads).toEqual(['s-mom:.assistant/temp/日程-2026-12-12.png'])
     fireEvent.click(image)
-    expect(opened).toEqual(['/w/exports/日程-2026-12-12.png'])
+    expect(opened).toEqual(['/w/.assistant/temp/日程-2026-12-12.png'])
     done.unmount()
     expect(revoke).toHaveBeenCalledWith('blob:1')
     create.mockRestore()
@@ -919,7 +949,8 @@ describe('the task board', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
     const { form, mutations } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
-    const files = fakeFiles(initial)
+    // The board reads the assistant folder; the specs name its files by their names there.
+    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
     const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: files.workspaceFiles }, 'remote.workspaceFiles': {}, ...extra })
     fake.show('s-mom')
     const Board = find('conversation.view', 'dsh-assisstant-board')
@@ -930,7 +961,7 @@ describe('the task board', () => {
   it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
     const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
     expect(await screen.findByText('2026年12月')).toBeTruthy()
-    expect(files.reads).toEqual(['s-mom:schedule.json', 's-mom:tasks.md', 's-mom:profile.md'])
+    expect(files.reads).toEqual(['s-mom:.assistant/schedule.json', 's-mom:.assistant/tasks.md', 's-mom:.assistant/profile.md'])
     expect(screen.getByText('14:00 看牙医')).toBeTruthy()
     expect(screen.getAllByText('19:00 钢琴课').length).toBeGreaterThan(0)
     expect(screen.getByText('12月7日 周一')).toBeTruthy()
@@ -1061,7 +1092,7 @@ describe('the task board', () => {
     const { files } = await openBoard({ 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     expect(screen.getByText('还没有任务。助理把事情交给员工时，会记在这里。')).toBeTruthy()
-    files.files['tasks.md'] = TASKS
+    files.files['.assistant/tasks.md'] = TASKS
     await act(async () => { vi.advanceTimersByTime(5000) })
     expect(await screen.findByText('查一月去东京的机票')).toBeTruthy()
   })

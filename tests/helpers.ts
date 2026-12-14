@@ -4,6 +4,8 @@
  * and a `dshAssisstant` service over plain settings.
  */
 
+import { mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import type { Person } from '../src/shared/settings.ts'
 import type { BalanceState } from '../src/host/balance.ts'
@@ -18,7 +20,8 @@ export class FakeContext {
   readonly disposers: (() => void)[] = []
   readonly provided = new Map<string, unknown>()
   readonly warnings: string[] = []
-  readonly logger = { warn: (message: string) => { this.warnings.push(message) } }
+  readonly infos: string[] = []
+  readonly logger = { warn: (message: string) => { this.warnings.push(message) }, info: (message: string) => { this.infos.push(message) } }
 
   constructor(readonly services: Record<string, unknown> = {}) {
     for (const [name, value] of Object.entries(services)) (this as Record<string, unknown>)[name] = value
@@ -73,7 +76,11 @@ export class FakeTools {
   }
 
   restrict(filter: { deny?: readonly string[]; allow?: readonly string[] }): () => void {
+    // From 0.3.0 `deny` takes any name, so a scope can deny a tool before anything offers it; `allow` must be inherited.
     for (const name of [...filter.deny ?? [], ...filter.allow ?? []]) {
+      if (name === 'run_code') throw new Error('run_code cannot be restricted')
+    }
+    for (const name of filter.allow ?? []) {
       if (!this.globals.has(name)) throw new Error(`unknown global tool ${name}`)
     }
     this.restrictions.push(filter)
@@ -85,8 +92,8 @@ export class FakeTools {
     }
   }
 
-  schemas(): { name: string }[] {
-    return [...this.globals].map(name => ({ name }))
+  names(): { restrictable: Set<string>; known: Set<string> } {
+    return { restrictable: new Set(this.globals), known: new Set(this.globals) }
   }
 
   /** A tool as an agent of the preset sees it: a global one the preset's fence lets through, or one registered in the preset's scope. */
@@ -159,4 +166,16 @@ export function fakeService(overrides: Partial<SharedSettings> = {}, people: Per
     setBalance: (state) => { balance = state },
   }
   return service
+}
+
+/**
+ * A path in a workspace's assistant folder, whose folder is made first, for specs that put files where the host keeps them.
+ * @param cwd - the workspace.
+ * @param parts - the path inside `.assistant/`.
+ * @returns the full path.
+ */
+export function own(cwd: string, ...parts: string[]): string {
+  const path = join(cwd, '.assistant', ...parts)
+  mkdirSync(dirname(path), { recursive: true })
+  return path
 }

@@ -61,6 +61,13 @@ describe('settings readers', () => {
     expect(ASSISTANT_DEFAULTS).toMatchObject({ heartbeatMinutes: 60, heartbeatIdleWake: true, quietStart: '22:00', quietEnd: '08:00', dailyBriefTime: '08:00' })
   })
 
+  it('reads the birthday greeting, off by default, and a persona it knows, the default for any other', () => {
+    expect(ASSISTANT_DEFAULTS).toMatchObject({ birthdayGreeting: false, persona: 'assistant' })
+    expect(readAssistantSettings({ birthdayGreeting: true, persona: 'assistant' })).toEqual({ birthdayGreeting: true, persona: 'assistant' })
+    expect(readAssistantSettings({ birthdayGreeting: 'yes', persona: 'pirate' })).toBeUndefined()
+    expect(assistantSettings({ settings: readAssistantSettings({ persona: 'pirate' }) }).persona).toBe('assistant')
+  })
+
   it('keeps where the user said they are', () => {
     expect(readPeople([{ id: 'a', name: '阿福', zoneHint: ' 上海 ' }])).toEqual([{ id: 'a', name: '阿福', zoneHint: '上海' }])
     expect(readPeople([{ id: 'a', name: '阿福', zoneHint: ' ' }])).toEqual([{ id: 'a', name: '阿福' }])

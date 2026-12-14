@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DELEGATION_TOOLS } from '../src/host/own-subagents.ts'
-import { DENIED_TOOLS, NO_DELEGATION, SECTION, apply, balanceText, channelText, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
+import { DENIED_TOOLS, NO_DELEGATION, PERSONA_SECTION, SECTION, apply, balanceText, channelText, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
+import { DEFAULT_PERSONA, PERSONAS, personaOf } from '../src/shared/personas.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { apply as applyCompactor, due } from '../src/compactor.ts'
 import type { SharedSettings } from '../src/host/service.ts'
 import type { Person, SandboxMode } from '../src/shared/settings.ts'
 import { WAIT_TOOL } from '../src/host/nested-workers.ts'
-import { FakeContext, FakeTools, fakeAgent, fakeService, fakeSession } from './helpers.ts'
+import { FakeContext, FakeTools, fakeAgent, fakeService, fakeSession, own } from './helpers.ts'
 
 /** Global tools seen on the user's Desktop plugin set (2026-11-30), plus host tools a profile could make global. */
 const GLOBALS = [
@@ -22,7 +23,7 @@ const GLOBALS = [
 ]
 
 function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode; people?: Person[]; services?: Record<string, unknown> } = {}) {
-  const sections: { name: string; text: string }[] = []
+  const sections: { name: string; order: number; text: string | ((assembly: unknown) => string) }[] = []
   const contexts: { name: string; text: (assembly: unknown) => string }[] = []
   const commands: { name: string; handler: (input: { agent: unknown }) => { kind: string; text: string } }[] = []
   const tools = new FakeTools()
@@ -35,7 +36,7 @@ function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?:
   const agents = new Map<string, ReturnType<typeof fakeAgent>>()
   const ctx = new FakeContext({
     systemPrompt: {
-      section: (entry: { name: string; text: string }) => { sections.push(entry); return () => undefined },
+      section: (entry: (typeof sections)[number]) => { sections.push(entry); return () => undefined },
       context: (entry: { name: string; text: (assembly: unknown) => string }) => { contexts.push(entry); return () => undefined },
     },
     tools,
@@ -52,7 +53,7 @@ function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?:
 describe('the assistant policy', () => {
   it('installs the complete prompt, its contexts, its tools, and /ddl', () => {
     const { sections, contexts, tools, commands } = mount('assistant')
-    expect(sections.map(section => section.name)).toEqual([SECTION.assistant])
+    expect(sections.map(section => section.name)).toEqual([SECTION.assistant, PERSONA_SECTION])
     expect(sections[0]?.text).toContain('records yourself, everything else to workers')
     expect(contexts.map(context => context.name)).toEqual([
       'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
@@ -154,7 +155,7 @@ describe('the assistant policy', () => {
 
   it('shows the schedule from schedule.json and prints its week on /ddl', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-policy-'))
-    writeFileSync(join(cwd, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '测试日程', kind: '日程', start: Date.now() + 3_600_000, reminders: [] }]))
+    writeFileSync(own(cwd, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '测试日程', kind: '日程', start: Date.now() + 3_600_000, reminders: [] }]))
     const { contexts, commands } = mount('assistant', { cwd })
     const agent = fakeAgent(fakeSession('r1', { cwd }))
     const schedule = contexts.find(context => context.name === 'dsh-assisstant:schedule')?.text({ agent }) ?? ''
@@ -173,7 +174,7 @@ describe('the assistant policy', () => {
     const { contexts } = mount('assistant', { cwd })
     const board = (): string => contexts.find(context => context.name === 'dsh-assisstant:tasks')?.text({ agent }) ?? 'missing'
     expect(board()).toContain('No task on the board is open.')
-    writeFileSync(join(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
+    writeFileSync(own(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
     expect(board()).toContain('#a1b2 working "查机票" (worker w1)')
     expect(board()).not.toContain('订酒店')
     expect(board()).toContain('1 done task stays for the user to archive.')
@@ -194,12 +195,12 @@ describe('the assistant policy', () => {
     const call = (tools: FakeTools, name: string, args: unknown, agent: unknown) =>
       (tools.scoped.find(tool => tool.name === name) as unknown as { execute(args: unknown, exec: unknown): Promise<{ ok: boolean }> }).execute(args, { agent })
     expect((await call(assistant.tools, 'memo_set', { key: '钥匙', value: '鞋柜' }, fakeAgent(session))).ok).toBe(true)
-    expect(readFileSync(join(cwd, 'memo.md'), 'utf8')).toContain('钥匙：鞋柜')
+    expect(readFileSync(own(cwd, 'memo.md'), 'utf8')).toContain('钥匙：鞋柜')
     const workers = mount('worker', { cwd })
     workers.agents.set('r1', fakeAgent(session))
     const child = fakeAgent(fakeSession('w1', { parentSession: 'r1', cwd: join(cwd, 'projects', '装修') }))
     expect((await call(workers.tools, 'memo_set', { key: '师傅', value: '老李' }, child)).ok).toBe(true)
-    expect(readFileSync(join(cwd, 'memo.md'), 'utf8')).toContain('师傅：老李')
+    expect(readFileSync(own(cwd, 'memo.md'), 'utf8')).toContain('师傅：老李')
     const lost = fakeAgent(fakeSession('w2', { parentSession: 'gone', cwd: '/elsewhere' }))
     expect((await call(workers.tools, 'memo_set', { key: 'x', value: 'y' }, lost)).ok).toBe(false)
   })
@@ -311,8 +312,32 @@ describe('the assistant policy', () => {
     expect((await hook!({ agent }, pass)).messages?.[0]?.content[0]?.text).toContain('(Asia/Tokyo,')
   })
 
-  it('keeps only its own prompt section', () => {
-    expect(settleSections({ sections: [{ name: 'persona' }, { name: SECTION.assistant }] }, 'assistant').sections).toEqual([{ name: SECTION.assistant }])
+  it('keeps only its own prompt sections: its persona and its prompt', () => {
+    expect(settleSections({ sections: [{ name: 'persona' }, { name: PERSONA_SECTION }, { name: SECTION.assistant }] }, 'assistant').sections).toEqual([{ name: PERSONA_SECTION }, { name: SECTION.assistant }])
+    expect(settleSections({ sections: [{ name: PERSONA_SECTION }, { name: SECTION.worker }] }, 'worker').sections).toEqual([{ name: SECTION.worker }])
+  })
+
+  it('talks in the persona its settings picked, ahead of its prompt, and in the default one for any other id', () => {
+    const people: Person[] = [
+      { id: 'mom', name: '阿福', cwd: '/w1', sessionId: 'r1', settings: { persona: 'assistant' } },
+      { id: 'dad', name: '小新', cwd: '/w2', sessionId: 'r2', settings: { persona: 'gone' as never } },
+    ]
+    const { sections } = mount('assistant', { people })
+    const persona = sections.find(section => section.name === PERSONA_SECTION)
+    expect(persona?.order).toBeLessThan(sections.find(section => section.name === SECTION.assistant)?.order as number)
+    const text = (sessionId: string | undefined) => (persona?.text as (assembly: unknown) => string)(sessionId === undefined ? undefined : { agent: fakeAgent(fakeSession(sessionId)) })
+    for (const id of ['r1', 'r2', undefined]) {
+      expect(text(id)).toContain('# Persona: assistant (助理)')
+      expect(text(id)).toContain('warm, patient, and brief')
+    }
+    expect(PERSONAS.map(entry => entry.id)).toContain(DEFAULT_PERSONA)
+    for (const entry of PERSONAS) expect(readFileSync(new URL(`../src/host/personas/${entry.id}.md`, import.meta.url), 'utf8')).toMatch(/^# Persona: /u)
+    expect(personaOf('gone').id).toBe(DEFAULT_PERSONA)
+  })
+
+  it('gives a worker no persona', () => {
+    const { sections } = mount('worker')
+    expect(sections.map(section => section.name)).toEqual([SECTION.worker])
   })
 })
 

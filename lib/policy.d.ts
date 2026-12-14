@@ -3,9 +3,10 @@
  *
  * `role: assistant` (the `dsh-assisstant` preset, each user's own
  * conversation):
- * - assistant.md as the whole system prompt;
+ * - the persona its settings picked (`host/personas/<id>.md`) and
+ *   assistant.md as the whole system prompt;
  * - contexts: the calendar, the workspace (who it is, profile, persona,
- *   projects), this week's schedule parsed from `ddl.md`, the balance
+ *   projects), the schedule from `.assistant/schedule.json`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
  *   it is not the default, and the heartbeat with the quiet hours;
  * - the clock, every few minutes, in the user's own time zone;
@@ -18,7 +19,7 @@
  * - the delegation tools of the assistant's own complete-subagent;
  * - the record tools, its own tools (routing a reply to the chat app, wake-ups
  *   and notes for later heartbeats, quiet hours, the brief's time, copying files
- *   out of the chat inbox `IM/`), the `balance_check` tool, and the `/ddl`
+ *   out of the chat inbox `.assistant/IM/`), the `balance_check` tool, and the `/ddl`
  *   command, which prints the week view itself.
  *
  * `role: worker` (the `dsh-assisstant-worker` preset every `delegate` child
@@ -66,6 +67,8 @@ export declare const CLOCK_REFRESH_MS: number;
  * @returns the presentation with only this role's section.
  */
 export declare function settleSections<T extends PresentationLike>(assembly: T, role: Role): T;
+/** The assistant's persona section: the tone its settings picked, before its own prompt. */
+export declare const PERSONA_SECTION = "dsh-assisstant:persona";
 /** @returns the assistant's text for the low-balance reminder, or an empty string. */
 export declare function balanceText(service: AssistantService): string;
 /** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */

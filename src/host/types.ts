@@ -121,8 +121,8 @@ export interface ToolsLike {
   register(definition: unknown): () => void
   /** Mask global tools for the calling scope; the scope's own tools stay visible. */
   restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
-  /** Called without a scope: every global tool, as the model would see it. */
-  schemas(): readonly { readonly name: string }[]
+  /** Called without a scope: the global tools' names (`restrictable`), before any restriction. */
+  names(): { readonly restrictable: ReadonlySet<string> | readonly string[]; readonly known: ReadonlySet<string> | readonly string[] }
   /** The tool of that name as the scope (an agent) sees it. */
   get?(name: string, scope?: object): unknown
 }
@@ -144,7 +144,8 @@ export interface PresentationLike {
 
 /** `ctx.systemPrompt` (`SystemPromptService`). */
 export interface SystemPromptLike {
-  section(entry: { name: string; order: number; text: string; interpolate: false }): () => void
+  /** A section's text may be given per assembly, from the agent it is for. */
+  section(entry: { name: string; order: number; text: string | ((assembly: AssemblyLike | undefined) => string); interpolate: false }): () => void
   context(entry: { name: string; order: number; required?: boolean; interpolate: false; text: (assembly: AssemblyLike | undefined) => string }): () => void
 }
 

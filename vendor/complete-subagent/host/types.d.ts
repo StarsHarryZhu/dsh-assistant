@@ -120,12 +120,7 @@ export interface StartRequestLike {
     readonly agentOptions?: RouteLike;
     readonly maxDepth?: number;
 }
-/**
- * `SubagentActivationSpec` with a reserved child id, as this plugin fills it.
- * Hosts from 0.2.2-rc.2 read the task at the top level; older ones read it
- * under `request` and ignore the top-level copy, and newer ones the reverse,
- * so the plugin sends both.
- */
+/** `SubagentActivationSpec` with a reserved child id, as this plugin fills it. */
 export interface ActivationSpecLike extends StartRequestLike {
     /** Registered backend: `spawn` (fresh child) or `fork` (inherits the conversation). */
     readonly provider: string;
@@ -133,8 +128,6 @@ export interface ActivationSpecLike extends StartRequestLike {
     readonly label: string;
     /** Reserved child session id, so the child is bound before it exists. */
     readonly childId: string;
-    /** The same task, for hosts before 0.2.2-rc.2. */
-    readonly request: StartRequestLike;
     readonly signal: AbortSignal;
     /** `parent`: the runtime notifies the parent model when the child finishes. */
     readonly delivery: 'parent';

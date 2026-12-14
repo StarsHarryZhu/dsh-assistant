@@ -6,8 +6,8 @@
  * @module dsh-assisstant/host/week-image
  */
 import type { WeekLayout } from '../shared/week-layout.ts';
-/** How many days a picture stays in the exports folder. */
-export declare const EXPORTS_DAYS = 7;
+/** How many days a picture stays in the assistant folder's `temp/`. */
+export declare const TEMP_DAYS = 7;
 /** The picture's side, in pixels. Quick Look draws a square SVG at exactly this size. */
 export declare const IMAGE_SIZE = 1200;
 /**

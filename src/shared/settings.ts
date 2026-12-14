@@ -8,6 +8,7 @@
  */
 
 import { DEFAULT_PEAK_HOURS } from './peak.ts'
+import { DEFAULT_PERSONA, PERSONAS } from './personas.ts'
 
 /** The npm package name: the browser bundle's registration id and the Plugins page key for this bundle. */
 export const PACKAGE_NAME = '@starsharryzhu/dsh-assistant'
@@ -71,6 +72,8 @@ export const ASSISTANT_DEFAULTS = {
   wechatEnabled: true,
   wechatReplyMaxChars: 100,
   wechatMediaDays: 30,
+  birthdayGreeting: false,
+  persona: DEFAULT_PERSONA,
 } as const
 
 /** The settings each assistant has for itself. */
@@ -95,8 +98,12 @@ export interface AssistantSettings {
   readonly watchdogStallMinutes: number
   readonly wechatEnabled: boolean
   readonly wechatReplyMaxChars: number
-  /** Days the files sent from WeChat stay in the workspace's `IM/WeChat/`; 0 keeps them for good. */
+  /** Days the files sent from WeChat stay in the inbox `.assistant/IM/WeChat/`; 0 keeps them for good. */
   readonly wechatMediaDays: number
+  /** Whether the heartbeat wakes the assistant at 00:00 on the user's birthday to write them a greeting, through quiet hours. */
+  readonly birthdayGreeting: boolean
+  /** The tone the assistant talks in: a persona id (`personas.ts`). */
+  readonly persona: string
 }
 
 /** The shortest WeChat message the settings allow (im-robot's own minimum). */
@@ -291,6 +298,8 @@ export function readAssistantSettings(value: unknown): Partial<AssistantSettings
     ...fieldOf('wechatEnabled', typeof record.wechatEnabled === 'boolean' ? record.wechatEnabled : undefined),
     ...fieldOf('wechatReplyMaxChars', atLeast(record.wechatReplyMaxChars, MIN_WECHAT_REPLY_CHARS)),
     ...fieldOf('wechatMediaDays', mediaDays(record.wechatMediaDays)),
+    ...fieldOf('birthdayGreeting', typeof record.birthdayGreeting === 'boolean' ? record.birthdayGreeting : undefined),
+    ...fieldOf('persona', PERSONAS.some(persona => persona.id === record.persona) ? record.persona as string : undefined),
   }
   return Object.keys(fields).length === 0 ? undefined : fields
 }
