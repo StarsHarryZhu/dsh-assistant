@@ -11,7 +11,9 @@
  * - while the host's conversation view shows an assistant conversation: the header
  *   menu that switches assistants or creates one, the task board, the IM tab,
  *   and the assistant's own settings tab among its view tabs, and a root attribute
- *   that hides the composer's permission picker (the host pins it anyway).
+ *   that hides the composer's permission picker (the host pins it anyway);
+ * - the task board's tasks as a section of the host's Session panel, above its
+ *   subagents.
  *
  * Assistant conversations use the host's own conversation view, so plugins that
  * change that view reach them too; the tools stay isolated on the host side.
@@ -29,6 +31,7 @@ import type {
   LayoutLike,
   LocaleLike,
   ModelDirectoriesLike,
+  PanelActivitiesLike,
   PluginNavigationLike,
   RemoteSessionLike,
   SessionsLike,
@@ -48,6 +51,7 @@ import { RecordRow } from './record-row.tsx'
 import { createAssistantSettings, createSettings } from './settings.tsx'
 import { watchSilentTurns } from './silent-turns.ts'
 import { createSwitcher } from './switcher.tsx'
+import { registerTaskActivity } from './task-activity.ts'
 import css from './styles.css'
 
 declare const require: (request: string) => unknown
@@ -203,6 +207,13 @@ export function apply(ctx: ClientContextLike): void {
           if (typeof disposeIcon === 'function') (disposeIcon as () => void)()
           disposePage()
         }
+      })
+
+      guard('session panel tasks', () => {
+        scope.inject?.(['sessionPanelActivities'], (inner) => {
+          const activities = inner.get?.('sessionPanelActivities') as PanelActivitiesLike | undefined
+          if (activities !== undefined) inner.effect?.(() => registerTaskActivity(activities, { form, files: () => files }), `${PLUGIN_ID}: session panel tasks`)
+        })
       })
 
       const BoardView = createBoardView({ form, files: () => files })

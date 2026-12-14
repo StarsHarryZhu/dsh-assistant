@@ -30,6 +30,7 @@ export const zh: Record<string, string> = {
   'switcher.create': '新建助理',
   'delete.confirm': '删除助理「{name}」后，它的对话不再出现在菜单里，工作区里的文件会保留。确定删除吗？',
   'view.board': '任务看板',
+  'panel.tasks': '任务',
   'view.im': 'IM',
   'board.part.schedule': '日程',
   'board.part.tasks': '任务',

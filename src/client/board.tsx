@@ -86,7 +86,7 @@ export function createBoardView(deps: BoardDeps) {
  * Read one file; a missing one reads as undefined.
  * @throws Error with the service's reason when it cannot be read.
  */
-async function readFile(files: WorkspaceFilesLike, sessionId: string, path: string): Promise<string | undefined> {
+export async function readFile(files: WorkspaceFilesLike, sessionId: string, path: string): Promise<string | undefined> {
   const result = await files.read(sessionId, path, {})
   if (result.ok) return result.value?.text
   if (result.error?.code === 'workspace-file/not-found') return undefined

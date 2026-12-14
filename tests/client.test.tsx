@@ -1112,3 +1112,86 @@ describe('the task board', () => {
     expect(await screen.findByText('读不到工作区里的文件。原因：not allowed')).toBeTruthy()
   })
 })
+
+describe('the tasks in the host\'s Session panel', () => {
+  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 员工 session-worker-0001 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 报错\n\n- [#e1e2] 下载发票 · 员工 session-w2 · 报错 2026-12-07T02:00Z\n  Error: 403\n\n## 已完成\n\n- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
+
+  type Activity = { id: string; order: number; showOnIsland: boolean; title: () => string; observe: (sessionId: string) => { getSnapshot(): readonly Record<string, unknown>[]; subscribe(listener: () => void): () => void } }
+
+  afterEach(() => { vi.useRealTimers() })
+
+  /** @returns the section the client registered, and the files it reads. */
+  function panel(initial: Record<string, string>) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
+    const registered: Activity[] = []
+    loadClient(form, {
+      sessions: fakeSessions().sessions,
+      remote: { workspaceFiles: files.workspaceFiles },
+      'remote.workspaceFiles': {},
+      sessionPanelActivities: { register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } } },
+    })
+    expect(registered).toHaveLength(1)
+    return { activity: registered[0] as Activity, files }
+  }
+
+  it('sits right above the host\'s subagents (order 200) and off the header\'s island', () => {
+    const { activity } = panel({})
+    expect(activity.id).toBe('dsh-assisstant-tasks')
+    expect(activity.order).toBe(190)
+    expect(activity.showOnIsland).toBe(false)
+    expect(activity.title()).toBe('任务')
+  })
+
+  it('shows the board\'s tasks, archived ones left out, with the board\'s status words', async () => {
+    const { activity, files } = panel({ 'tasks.md': TASKS })
+    const observed = activity.observe('s-mom')
+    const seen = vi.fn()
+    observed.subscribe(seen)
+    await vi.waitFor(() => { expect(observed.getSnapshot()).toHaveLength(4) })
+    expect(files.reads).toEqual(['s-mom:.assistant/tasks.md'])
+    expect(seen).toHaveBeenCalled()
+    const rows = Object.fromEntries(observed.getSnapshot().map(item => [item.id, item]))
+    expect(rows.a1b2).toEqual({
+      id: 'a1b2',
+      status: 'running',
+      text: '查一月去东京的机票',
+      time: Date.parse('2026-12-07T03:05Z'),
+      details: { title: '查一月去东京的机票', statusText: '工作中', description: ['比较三家航司的直飞价格。', '员工 session-worker…'] },
+    })
+    expect(rows.k3f9).toMatchObject({ status: 'waiting', time: null, details: { statusText: '未开始', description: [] } })
+    expect(rows.e1e2).toMatchObject({ status: 'failed', details: { statusText: '报错', description: ['Error: 403', '员工 session-w2'] } })
+    expect(rows.c7d8).toMatchObject({ status: 'done', details: { statusText: '完成' } })
+    expect(rows.z9y8).toBeUndefined()
+  })
+
+  it('follows the file while the panel holds the session, and stops reading when it lets go', async () => {
+    const { activity, files } = panel({ 'tasks.md': TASKS })
+    const observed = activity.observe('s-mom')
+    const stop = observed.subscribe(() => undefined)
+    await vi.waitFor(() => { expect(observed.getSnapshot()).toHaveLength(4) })
+    const before = observed.getSnapshot()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(observed.getSnapshot()).toBe(before)
+    files.files['.assistant/tasks.md'] = '# 任务\n\n## 工作中\n\n- [#n1n2] 新的活 · 更新 2026-12-07T04:00Z\n'
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(observed.getSnapshot().map(item => item.id)).toEqual(['n1n2'])
+    stop()
+    const reads = files.reads.length
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(files.reads).toHaveLength(reads)
+  })
+
+  it('reports nothing for any other session, or before there is a task, so the panel draws no section', async () => {
+    const { activity, files } = panel({})
+    const other = activity.observe('s-someone-else')
+    other.subscribe(() => undefined)
+    const mine = activity.observe('s-mom')
+    mine.subscribe(() => undefined)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(other.getSnapshot()).toEqual([])
+    expect(mine.getSnapshot()).toEqual([])
+    expect(files.reads.every(read => read.startsWith('s-mom:'))).toBe(true)
+  })
+})

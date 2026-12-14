@@ -146,6 +146,31 @@ export interface SlotsLike {
   register(options: Record<string, unknown>, component: unknown): () => void
 }
 
+/** Where an item of a Session panel activity is in its life (`SessionPanelActivityItemStatus`). */
+export type PanelActivityStatus = 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+
+/** One row of a Session panel activity (`SessionPanelActivityItem`, the fields this plugin uses). */
+export interface PanelActivityItem {
+  readonly id: string
+  readonly status: PanelActivityStatus
+  readonly text: string
+  /** Epoch ms the item entered its status, or null for no time. */
+  readonly time?: number | null
+  /** The hover card: title, the status word, and lines under it. */
+  readonly details?: { readonly title?: string; readonly statusText?: string; readonly description?: readonly string[] }
+}
+
+/** `ctx.sessionPanelActivities` of the host's Session panel (0.3.0 and later). */
+export interface PanelActivitiesLike {
+  register(activity: {
+    readonly id: string
+    readonly title: () => string
+    readonly order?: number
+    readonly showOnIsland?: boolean
+    readonly observe: (sessionId: string) => Observable<readonly PanelActivityItem[]>
+  }): () => void
+}
+
 /** The locale service. */
 export interface LocaleLike {
   register(namespace: string, dictionaries: Record<string, Record<string, string>>): () => void
