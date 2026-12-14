@@ -8,7 +8,7 @@ The assistant is the conversation: it plans, delegates, and approves. Workers do
 
 ## Requirements
 
-**DeepSeek Harness Desktop 0.3.0 or 0.3.1 (`>=0.3.0-rc.1 <0.3.2`).** Only the Desktop app is supported; the web app and other hosts are not.
+**DeepSeek Harness Desktop 0.3.0 (`>=0.3.0-rc.1 <0.3.1`).** Only the Desktop app is supported; the web app and other hosts are not.
 
 ## Install
 
@@ -64,7 +64,7 @@ Changes save themselves a moment after you make them; numbers and times save whe
 
 ## Upgrading from 0.3.5 or earlier
 
-0.4.0 needs DeepSeek Harness 0.3.0 or 0.3.1; on 0.2.2 the app switches it off. At its first start every assistant's files move into the workspace's new `.assistant/` folder by themselves: the schedule, the task board, the profile, the persona, memos, lists, logs, the Markdown project records, the WeChat inbox `IM/`, and the pictures from `exports/`. Nothing is overwritten (a file whose name is already taken stays where it was, and the log says so), and the folders workers made under `projects/` stay where they are. Old messages that name a WeChat file by its earlier path still work.
+0.3.6 needs DeepSeek Harness 0.3.0; on 0.2.2 the app switches it off. At its first start every assistant's files move into the workspace's new `.assistant/` folder by themselves: the schedule, the task board, the profile, the persona, memos, lists, logs, the Markdown project records, the WeChat inbox `IM/`, and the pictures from `exports/`. Nothing is overwritten (a file whose name is already taken stays where it was, and the log says so), and the folders workers made under `projects/` stay where they are. Old messages that name a WeChat file by its earlier path still work.
 
 ## Upgrading from 0.3.3 or earlier
 

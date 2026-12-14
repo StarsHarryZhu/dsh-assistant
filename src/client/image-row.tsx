@@ -10,7 +10,7 @@ import { recordToolTitle } from '../shared/record-tools.ts'
 import type { WorkspaceFilesLike } from './host.ts'
 import { TEMP_FOLDER, inAssistantFolder } from '../shared/files.ts'
 
-/** The picture's path in the tool's result: ".assistant/temp/日程-2026-12-12.png", or "exports/日程-2026-12-12.png" before 0.4.0. */
+/** The picture's path in the tool's result: ".assistant/temp/日程-2026-12-12.png", or "exports/日程-2026-12-12.png" before 0.3.6. */
 const PICTURE = /(?:\.assistant\/temp|exports)\/[^\s"'`:,]+\.png/u
 
 /** Where an earlier version's pictures moved: from `exports/` into the assistant folder's `temp/`. */
