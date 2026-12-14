@@ -1114,13 +1114,14 @@ describe('the task board', () => {
 })
 
 describe('the tasks in the host\'s Session panel', () => {
-  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 员工 session-worker-0001 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 报错\n\n- [#e1e2] 下载发票 · 员工 session-w2 · 报错 2026-12-07T02:00Z\n  Error: 403\n\n## 已完成\n\n- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
+  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 员工 session-worker-0001 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n- [#b2c3] 比较保险 · 员工 session-w4 · 更新 2026-12-07T03:01Z\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 报错\n\n- [#e1e2] 下载发票 · 员工 session-w2 · 报错 2026-12-07T02:00Z\n  Error: 403\n\n## 已完成\n\n- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
 
-  type Activity = { id: string; order: number; showOnIsland: boolean; title: () => string; observe: (sessionId: string) => { getSnapshot(): readonly Record<string, unknown>[]; subscribe(listener: () => void): () => void } }
+  type Observed = { getSnapshot(): readonly Record<string, unknown>[]; subscribe(listener: () => void): () => void }
+  type Activity = { id: string; order: number; showOnIsland: boolean; title: () => string; observe: (sessionId: string) => Observed }
 
   afterEach(() => { vi.useRealTimers() })
 
-  /** @returns the section the client registered, and the files it reads. */
+  /** @returns the sections the client registered, by id, and the files they read. */
   function panel(initial: Record<string, string>) {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
@@ -1132,51 +1133,58 @@ describe('the tasks in the host\'s Session panel', () => {
       'remote.workspaceFiles': {},
       sessionPanelActivities: { register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } } },
     })
-    expect(registered).toHaveLength(1)
-    return { activity: registered[0] as Activity, files }
+    return { registered, files }
   }
 
-  it('sits right above the host\'s subagents (order 200) and off the header\'s island', () => {
-    const { activity } = panel({})
-    expect(activity.id).toBe('dsh-assisstant-tasks')
-    expect(activity.order).toBe(190)
-    expect(activity.showOnIsland).toBe(false)
-    expect(activity.title()).toBe('任务')
+  /** @returns each section observed for one session and subscribed, by its status. */
+  function observeAll(registered: readonly Activity[], sessionId: string) {
+    const observed = Object.fromEntries(registered.map(activity => [activity.id.replace('dsh-assisstant-tasks-', ''), activity.observe(sessionId)])) as Record<string, Observed>
+    const stops = Object.values(observed).map(each => each.subscribe(() => undefined))
+    return { observed, stop: () => { for (const stop of stops) stop() } }
+  }
+
+  it('is one section for each of the board\'s statuses, in its order, right above the host\'s subagents (order 200) and off the header\'s island', () => {
+    const { registered } = panel({})
+    expect(registered.map(activity => [activity.id, activity.order, activity.title()])).toEqual([
+      ['dsh-assisstant-tasks-working', 190, '工作中的任务'],
+      ['dsh-assisstant-tasks-todo', 191, '未开始的任务'],
+      ['dsh-assisstant-tasks-error', 192, '报错的任务'],
+      ['dsh-assisstant-tasks-done', 193, '已完成的任务'],
+    ])
+    expect(registered.every(activity => activity.showOnIsland === false)).toBe(true)
   })
 
-  it('shows the board\'s tasks, archived ones left out, with the board\'s status words', async () => {
-    const { activity, files } = panel({ 'tasks.md': TASKS })
-    const observed = activity.observe('s-mom')
-    const seen = vi.fn()
-    observed.subscribe(seen)
-    await vi.waitFor(() => { expect(observed.getSnapshot()).toHaveLength(4) })
+  it('puts each task in its status\'s section, archived ones in none, from one reading of the file', async () => {
+    const { registered, files } = panel({ 'tasks.md': TASKS })
+    const { observed } = observeAll(registered, 's-mom')
+    await vi.waitFor(() => { expect(observed.working?.getSnapshot()).toHaveLength(2) })
     expect(files.reads).toEqual(['s-mom:.assistant/tasks.md'])
-    expect(seen).toHaveBeenCalled()
-    const rows = Object.fromEntries(observed.getSnapshot().map(item => [item.id, item]))
-    expect(rows.a1b2).toEqual({
+    const ids = (status: string) => observed[status]?.getSnapshot().map(item => item.id)
+    expect([ids('working'), ids('todo'), ids('error'), ids('done')]).toEqual([['a1b2', 'b2c3'], ['k3f9'], ['e1e2'], ['c7d8']])
+    expect(observed.working?.getSnapshot()[0]).toEqual({
       id: 'a1b2',
       status: 'running',
       text: '查一月去东京的机票',
       time: Date.parse('2026-12-07T03:05Z'),
       details: { title: '查一月去东京的机票', statusText: '工作中', description: ['比较三家航司的直飞价格。', '员工 session-worker…'] },
     })
-    expect(rows.k3f9).toMatchObject({ status: 'waiting', time: null, details: { statusText: '未开始', description: [] } })
-    expect(rows.e1e2).toMatchObject({ status: 'failed', details: { statusText: '报错', description: ['Error: 403', '员工 session-w2'] } })
-    expect(rows.c7d8).toMatchObject({ status: 'done', details: { statusText: '完成' } })
-    expect(rows.z9y8).toBeUndefined()
+    expect(observed.todo?.getSnapshot()[0]).toMatchObject({ status: 'waiting', time: null, details: { statusText: '未开始', description: [] } })
+    expect(observed.error?.getSnapshot()[0]).toMatchObject({ status: 'failed', details: { statusText: '报错', description: ['Error: 403', '员工 session-w2'] } })
+    expect(observed.done?.getSnapshot()[0]).toMatchObject({ status: 'done', details: { statusText: '完成' } })
   })
 
   it('follows the file while the panel holds the session, and stops reading when it lets go', async () => {
-    const { activity, files } = panel({ 'tasks.md': TASKS })
-    const observed = activity.observe('s-mom')
-    const stop = observed.subscribe(() => undefined)
-    await vi.waitFor(() => { expect(observed.getSnapshot()).toHaveLength(4) })
-    const before = observed.getSnapshot()
+    const { registered, files } = panel({ 'tasks.md': TASKS })
+    const { observed, stop } = observeAll(registered, 's-mom')
+    await vi.waitFor(() => { expect(observed.working?.getSnapshot()).toHaveLength(2) })
+    const before = observed.working?.getSnapshot()
     await vi.advanceTimersByTimeAsync(5000)
-    expect(observed.getSnapshot()).toBe(before)
+    expect(observed.working?.getSnapshot()).toBe(before)
+    expect(files.reads).toHaveLength(2)
     files.files['.assistant/tasks.md'] = '# 任务\n\n## 工作中\n\n- [#n1n2] 新的活 · 更新 2026-12-07T04:00Z\n'
     await vi.advanceTimersByTimeAsync(5000)
-    expect(observed.getSnapshot().map(item => item.id)).toEqual(['n1n2'])
+    expect(observed.working?.getSnapshot().map(item => item.id)).toEqual(['n1n2'])
+    expect(observed.done?.getSnapshot()).toEqual([])
     stop()
     const reads = files.reads.length
     await vi.advanceTimersByTimeAsync(20000)
@@ -1184,14 +1192,11 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('reports nothing for any other session, or before there is a task, so the panel draws no section', async () => {
-    const { activity, files } = panel({})
-    const other = activity.observe('s-someone-else')
-    other.subscribe(() => undefined)
-    const mine = activity.observe('s-mom')
-    mine.subscribe(() => undefined)
+    const { registered, files } = panel({})
+    const other = observeAll(registered, 's-someone-else').observed
+    const mine = observeAll(registered, 's-mom').observed
     await vi.advanceTimersByTimeAsync(5000)
-    expect(other.getSnapshot()).toEqual([])
-    expect(mine.getSnapshot()).toEqual([])
+    for (const each of [...Object.values(other), ...Object.values(mine)]) expect(each.getSnapshot()).toEqual([])
     expect(files.reads.every(read => read.startsWith('s-mom:'))).toBe(true)
   })
 })

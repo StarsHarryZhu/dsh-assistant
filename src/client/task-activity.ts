@@ -1,16 +1,18 @@
 /**
  * The task board's tasks in the host's Session panel (the user's request,
- * 2026-12-13): a 任务 section right above the host's 子智能体, through the
- * panel's own `sessionPanelActivities` service, for assistant conversations
- * only; any other session reports nothing, so the panel draws no section.
+ * 2026-12-13): right above the host's 子智能体, one section for each of the
+ * board's statuses (工作中, 未开始, 报错, 已完成), so each folds on its own
+ * title (the user's choice, the same day), through the panel's own
+ * `sessionPanelActivities` service. A section with no task is not drawn, and
+ * any session but an assistant conversation reports none.
  *
- * The section reads `tasks.md` as the task board does, through the host's
- * workspace file service, again every few seconds while the panel holds the
- * session. Archived tasks stay out. Each status takes the panel's nearest one:
- * working runs, not started waits, failed fails, done is done; the hover card
- * names the board's own status word, the detail, and the worker. The panel puts
- * the ongoing ones first and folds the rest, and the section stays off the
- * header's island, whose 子智能体 part already counts the same workers.
+ * The sections share one reading of `tasks.md`, done as the task board does it,
+ * through the host's workspace file service, again every few seconds while the
+ * panel holds the session. Archived tasks stay out. Each status takes the
+ * panel's nearest one for its icon: working runs, not started waits, failed
+ * fails, done is done; the hover card names the board's own status word, the
+ * detail, and the worker. The sections stay off the header's island, whose
+ * 子智能体 part already counts the same workers.
  * @module dsh-assisstant/client/task-activity
  */
 
@@ -22,112 +24,145 @@ import { BOARD_REFRESH_MS, readFile } from './board.tsx'
 import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, WorkspaceFilesLike } from './host.ts'
 import { fallbackT } from './locales.ts'
 
-/** The section's id and place: the host's 上下文 card is 10, 子智能体 200. */
-export const TASK_ACTIVITY = { id: 'dsh-assisstant-tasks', order: 190 } as const
+/** A status the panel shows a section for. */
+type GroupStatus = Exclude<TaskStatus, 'archived'>
 
-/** The panel's status for each of the board's, archived left out. */
-const STATUS: Readonly<Record<Exclude<TaskStatus, 'archived'>, PanelActivityStatus>> = {
-  working: 'running',
-  todo: 'waiting',
-  error: 'failed',
-  done: 'done',
-}
+/**
+ * The sections, in the board's order, each with its id, its place (the host's
+ * 上下文 card is 10, 子智能体 200), and the panel status of its rows.
+ */
+export const TASK_GROUPS: readonly { readonly status: GroupStatus; readonly id: string; readonly order: number; readonly panel: PanelActivityStatus }[] = [
+  { status: 'working', id: 'dsh-assisstant-tasks-working', order: 190, panel: 'running' },
+  { status: 'todo', id: 'dsh-assisstant-tasks-todo', order: 191, panel: 'waiting' },
+  { status: 'error', id: 'dsh-assisstant-tasks-error', order: 192, panel: 'failed' },
+  { status: 'done', id: 'dsh-assisstant-tasks-done', order: 193, panel: 'done' },
+]
 
 const NONE: readonly PanelActivityItem[] = []
 
 /**
- * The panel's rows for `tasks.md`.
+ * The panel's rows for one status of `tasks.md`.
  * @param text - the file, or undefined when there is none.
- * @returns a row for every task not archived.
+ * @param status - the section's status.
+ * @returns a row for every task with that status.
  */
-export function taskItems(text: string | undefined): readonly PanelActivityItem[] {
-  const items = parseTasks(text).flatMap((task): PanelActivityItem[] => {
-    if (task.status === 'archived') return []
+export function taskItems(text: string | undefined, status: GroupStatus): readonly PanelActivityItem[] {
+  const panel = TASK_GROUPS.find(group => group.status === status)?.panel ?? 'inactive'
+  const items = parseTasks(text).filter(task => task.status === status).map((task): PanelActivityItem => {
     const worker = task.worker === undefined ? [] : [fallbackT('board.tasks.worker', { id: task.worker.length > 14 ? `${task.worker.slice(0, 14)}…` : task.worker })]
-    return [{
+    return {
       id: task.id,
-      status: STATUS[task.status],
+      status: panel,
       text: task.title,
       // Not started has no time worth counting; the others count from their last change.
-      time: task.status === 'todo' ? null : task.at,
+      time: status === 'todo' ? null : task.at,
       details: {
         title: task.title,
-        statusText: fallbackT(`board.status.${task.status}`),
+        statusText: fallbackT(`board.status.${status}`),
         description: [...(task.detail === '' ? [] : task.detail.split('\n')), ...worker],
       },
-    }]
+    }
   })
   return items.length === 0 ? NONE : items
 }
 
-/** What the section reads. */
+/** What the sections read. */
 export interface TaskActivityDeps {
   readonly form: ConfigFormLike
   /** The live `ctx.remote.workspaceFiles`. */
   files(): WorkspaceFilesLike | undefined
 }
 
+/** One session's `tasks.md` as last read, shared by the sections. */
+interface Reader {
+  /** Whether a reading has finished; until then the sections show nothing. */
+  loaded: boolean
+  text: string | undefined
+  busy: boolean
+  readonly listeners: Set<() => void>
+  timer?: ReturnType<typeof setInterval>
+}
+
 /**
- * Register the section.
+ * Register the sections.
  * @param activities - the host's `sessionPanelActivities`.
  * @param deps - the assistant list and the file service.
  * @returns the disposer.
  */
 export function registerTaskActivity(activities: PanelActivitiesLike, deps: TaskActivityDeps): () => void {
-  return activities.register({
-    id: TASK_ACTIVITY.id,
-    order: TASK_ACTIVITY.order,
+  const readers = new Map<string, Reader>()
+
+  const read = async (sessionId: string, reader: Reader): Promise<void> => {
+    const show = (text: string | undefined): void => {
+      if (reader.loaded && text === reader.text) return
+      reader.loaded = true
+      reader.text = text
+      for (const listener of reader.listeners) listener()
+    }
+    const service = deps.files()
+    const assistant = readPeople(deps.form.getSnapshot().value?.people).some(person => person.sessionId === sessionId)
+    if (!assistant || service === undefined) {
+      show(undefined)
+      return
+    }
+    if (reader.busy) return
+    reader.busy = true
+    try {
+      show(await readFile(service, sessionId, inAssistantFolder(TASKS_FILE)))
+    } catch {
+      // Keep what was shown; the next reading may succeed.
+    } finally {
+      reader.busy = false
+    }
+  }
+
+  const subscribe = (sessionId: string, listener: () => void): (() => void) => {
+    let reader = readers.get(sessionId)
+    if (reader === undefined) {
+      const created: Reader = { loaded: false, text: undefined, busy: false, listeners: new Set() }
+      reader = created
+      readers.set(sessionId, created)
+      void read(sessionId, created)
+      created.timer = setInterval(() => { void read(sessionId, created) }, BOARD_REFRESH_MS)
+    }
+    const held = reader
+    held.listeners.add(listener)
+    return () => {
+      held.listeners.delete(listener)
+      if (held.listeners.size > 0 || readers.get(sessionId) !== held) return
+      clearInterval(held.timer)
+      readers.delete(sessionId)
+    }
+  }
+
+  const disposers = TASK_GROUPS.map(group => activities.register({
+    id: group.id,
+    order: group.order,
     showOnIsland: false,
-    title: () => fallbackT('panel.tasks'),
+    title: () => fallbackT(`panel.tasks.${group.status}`),
     observe: (sessionId: string) => {
+      let computed = false
+      let seen: string | undefined
       let items = NONE
-      let text: string | undefined
-      let busy = false
-      let timer: ReturnType<typeof setInterval> | undefined
-      const listeners = new Set<() => void>()
-      const show = (next: readonly PanelActivityItem[]): void => {
-        if (next === items) return
-        items = next
-        for (const listener of listeners) listener()
-      }
-      const read = async (): Promise<void> => {
-        const service = deps.files()
-        const assistant = readPeople(deps.form.getSnapshot().value?.people).some(person => person.sessionId === sessionId)
-        if (!assistant || service === undefined) {
-          text = undefined
-          show(NONE)
-          return
-        }
-        if (busy) return
-        busy = true
-        try {
-          const next = await readFile(service, sessionId, inAssistantFolder(TASKS_FILE))
-          if (next !== text || items === NONE) {
-            text = next
-            show(taskItems(next))
-          }
-        } catch {
-          // Keep what was shown; the next read may succeed.
-        } finally {
-          busy = false
-        }
-      }
       return {
-        getSnapshot: () => items,
-        subscribe: (listener: () => void) => {
-          listeners.add(listener)
-          if (timer === undefined) {
-            void read()
-            timer = setInterval(() => { void read() }, BOARD_REFRESH_MS)
+        getSnapshot: () => {
+          const reader = readers.get(sessionId)
+          if (reader === undefined || !reader.loaded) return NONE
+          if (!computed || reader.text !== seen) {
+            computed = true
+            seen = reader.text
+            items = taskItems(seen, group.status)
           }
-          return () => {
-            listeners.delete(listener)
-            if (listeners.size > 0 || timer === undefined) return
-            clearInterval(timer)
-            timer = undefined
-          }
+          return items
         },
+        subscribe: (listener: () => void) => subscribe(sessionId, listener),
       }
     },
-  })
+  }))
+
+  return () => {
+    for (const dispose of disposers) dispose()
+    for (const reader of readers.values()) clearInterval(reader.timer)
+    readers.clear()
+  }
 }

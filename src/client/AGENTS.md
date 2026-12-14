@@ -33,7 +33,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - `switcher.tsx` — the assistant's name in the conversation header, as the menu that switches assistants or creates one.
 - `menu.tsx` — the dropdown both menus use.
 - `im.tsx` — the IM tab: QR binding, then the account, the conversation's model and effort, the assistant's permission (also used by the settings tab), send mode, commands, the fixed settings disabled, diagnosis, reconnect, removal.
-- `task-activity.ts` — the task board's tasks as a section of the host's Session panel, right above its subagents.
+- `task-activity.ts` — the task board's tasks in the host's Session panel, right above its subagents, a section per status.
 - `board.tsx` — the task board tab: the schedule as a week or a month with the chosen day (each item with its end when it ends that day) and the undated items, and the tasks by status, failed ones in red, with archive, restore, and delete.
 - `image-row.tsx` — `schedule_image`'s call in the conversation: its title, and the picture once drawn (in `.assistant/temp/`, or `exports/` for a call from an earlier version), opened in the host's preview on a click.
 - `record-row.tsx` — the plain title a record tool's call shows in the conversation.
@@ -78,3 +78,4 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - Removed (2026-12-03, the user's decision): the settings tab's complex-task planner.
 - Done (2026-12-03): in a host-note turn that did something, such as tidying the records, the row that says nothing but the silent reply is hidden and the rest stays in view.
 - Done (2026-12-13, user request): `task-activity.ts` puts the task board's tasks in the host's Session panel, read from `tasks.md` every few seconds while the panel holds an assistant conversation and empty for any other session; specs cover the rows, the polling and its stop, and other sessions.
+- Done (2026-12-13, user request): the panel's tasks are a section per status, each folding on its own title, all four sharing one reading of the file per session.
