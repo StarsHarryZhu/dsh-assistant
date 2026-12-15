@@ -457,8 +457,17 @@ function TakeoverSetting(props: {
   const { view, person, mode, store, form, t } = props
   const snapshot = useSyncExternalStore(store?.subscribe === undefined ? NO_LISTENER : listener => store.subscribe!(listener), () => store?.getSnapshot())
   const [failed, setFailed] = useState(false)
+  // The list folds away; it opens on its own when the user picks the mode that needs ticking.
+  const [open, setOpen] = useState(false)
   const ticked = new Set(assistantSettings(person).takeoverPaths ?? [])
-  const workspaces = (snapshot?.items ?? []).flatMap(item => (typeof item.path === 'string' ? [{ path: item.path, title: item.title ?? item.path }] : []))
+  const workspaces = (snapshot?.items ?? []).flatMap((item) => {
+    if (typeof item.path !== 'string') return []
+    const path = item.path
+    // A workspace holding an assistant's folder would hand that assistant's records to workers.
+    const blocked = view.people.some(entry => entry.cwd !== undefined && holds(path, entry.cwd))
+    return [{ path, title: item.title ?? path, blocked, checked: !blocked && (mode === 'all' || (mode === 'some' && ticked.has(path))) }]
+  })
+  const taken = workspaces.filter(workspace => workspace.checked).length
   const toggle = (path: string, on: boolean): void => {
     setFailed(false)
     // Over what is stored at this moment, so two quick ticks both stay.
@@ -477,25 +486,30 @@ function TakeoverSetting(props: {
   }
   return (
     <>
-      <FieldInput field={field} value={mode} label={t('settings.takeover')} onChange={(value) => { props.onMode(String(value)) }} />
+      <FieldInput field={field} value={mode} label={t('settings.takeover')} onChange={(value) => {
+        if (value === 'some') setOpen(true)
+        props.onMode(String(value))
+      }} />
       {workspaces.length === 0
         ? <p className="dsa-note">{t('settings.takeover.empty')}</p>
         : (
-          <div className="dsa-takeover-list">
-            {workspaces.map((workspace) => {
-              // A workspace holding an assistant's folder would hand that assistant's records to workers.
-              const blocked = view.people.some(entry => entry.cwd !== undefined && holds(workspace.path, entry.cwd))
-              const checked = !blocked && (mode === 'all' || (mode === 'some' && ticked.has(workspace.path)))
-              return (
-                <label key={workspace.path} className="dsa-check" title={workspace.path}>
-                  <input type="checkbox" checked={checked} disabled={blocked || mode !== 'some' || !view.writable}
-                    onChange={(event) => { toggle(workspace.path, event.target.checked) }} />
-                  <span>{workspace.title}</span>
-                  <span className="dsa-takeover-path">{blocked ? t('settings.takeover.holdsAssistant') : workspace.path}</span>
-                </label>
-              )
-            })}
-          </div>
+          <>
+            <button type="button" className="dsa-disclosure" aria-expanded={open} onClick={() => { setOpen(!open) }}>
+              {t('settings.takeover.list', { taken, total: workspaces.length })}
+            </button>
+            {open && (
+              <div className="dsa-takeover-list">
+                {workspaces.map(workspace => (
+                  <label key={workspace.path} className="dsa-check" title={workspace.path}>
+                    <input type="checkbox" checked={workspace.checked} disabled={workspace.blocked || mode !== 'some' || !view.writable}
+                      onChange={(event) => { toggle(workspace.path, event.target.checked) }} />
+                    <span>{workspace.title}</span>
+                    <span className="dsa-takeover-path">{workspace.blocked ? t('settings.takeover.holdsAssistant') : workspace.path}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </>
         )}
       <p className="dsa-note">{t('settings.takeover.note')}</p>
       {failed && <p className="dsa-error">{t('im.failed')}</p>}

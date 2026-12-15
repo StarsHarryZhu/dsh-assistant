@@ -402,7 +402,7 @@ describe('the browser half', () => {
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 30, sandboxMode: 'read-only' } }])
   })
 
-  it('takes over none, the ticked, or all standard workspaces from the settings tab, never one holding an assistant\'s folder', async () => {
+  it('takes over none, the ticked, or all standard workspaces from the settings tab, never one holding an assistant\'s folder, from a list that folds', async () => {
     const person = { id: 'a1', name: '阿福', cwd: '/u/Documents/assistant', sessionId: 's-a1' }
     const { form, mutations } = fakeForm({ people: [person] })
     const fake = fakeSessions()
@@ -420,26 +420,40 @@ describe('the browser half', () => {
     expect(screen.getByRole('heading', { name: '标准工作区' })).toBeTruthy()
     const box = (path: string) => screen.getByTitle(path).querySelector('input') as HTMLInputElement
     const states = () => ['/u/SBU/CSE220', '/u/projects/site', '/u/Documents'].map(path => [box(path).checked, box(path).disabled])
+    const fold = () => screen.getByRole('button', { name: /^工作区列表/ })
     expect(screen.getByDisplayValue('不接管')).toBeTruthy()
     expect(screen.getByText('员工只在助理自己的工作区里干活。')).toBeTruthy()
+    // Folded at first, with the count in its title.
+    expect(fold().textContent).toBe('工作区列表（接管 0 个，共 3 个）')
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByTitle('/u/SBU/CSE220')).toBeNull()
+    fireEvent.click(fold())
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
     expect(states()).toEqual([[false, true], [false, true], [false, true]])
     expect(screen.getByText('含有助理的文件夹，不能接管')).toBeTruthy()
+    fireEvent.click(fold())
+    expect(screen.queryByTitle('/u/SBU/CSE220')).toBeNull()
+    // Picking the mode that needs ticking opens it.
     fireEvent.change(screen.getByDisplayValue('不接管'), { target: { value: 'some' } })
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
     expect(states()).toEqual([[false, false], [false, false], [false, true]])
     await act(async () => { fireEvent.click(box('/u/SBU/CSE220')) })
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { takeoverPaths: ['/u/SBU/CSE220'] } }])
     await autosave()
     expect(peopleOf(form)).toEqual([{ ...person, settings: { takeoverPaths: ['/u/SBU/CSE220'], takeover: 'some' } }])
     expect(states()).toEqual([[true, false], [false, false], [false, true]])
+    expect(fold().textContent).toBe('工作区列表（接管 1 个，共 3 个）')
     await act(async () => { fireEvent.click(box('/u/SBU/CSE220')) })
     expect(peopleOf(form)).toEqual([{ ...person, settings: { takeover: 'some' } }])
     fireEvent.change(screen.getByDisplayValue('部分接管（勾选）'), { target: { value: 'all' } })
     expect(states()).toEqual([[true, true], [true, true], [false, true]])
+    expect(fold().textContent).toBe('工作区列表（接管 2 个，共 3 个）')
     await autosave()
     expect(peopleOf(form)).toEqual([{ ...person, settings: { takeover: 'all' } }])
     // A workspace registered later shows at once.
     act(() => { list.set({ items: [...list.getSnapshot().items, { workspaceId: 'w4', path: '/u/AMS310', title: 'AMS310', sessionIds: [] }] }) })
     expect(box('/u/AMS310').checked).toBe(true)
+    expect(fold().textContent).toBe('工作区列表（接管 3 个，共 4 个）')
   })
 
   it('deletes an assistant from its settings tab after an inline confirmation, and leaves its conversation', async () => {

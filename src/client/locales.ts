@@ -147,6 +147,7 @@ export const zh: Record<string, string> = {
   'settings.takeover.some.hint': '员工还能在下面勾选的工作区里干活。',
   'settings.takeover.all.hint': '员工还能在所有标准工作区里干活，以后登记的也算。',
   'settings.takeover.empty': '还没有登记的标准工作区。',
+  'settings.takeover.list': '工作区列表（接管 {taken} 个，共 {total} 个）',
   'settings.takeover.holdsAssistant': '含有助理的文件夹，不能接管',
   'settings.takeover.note': '只管文件，不碰那些工作区里的对话；只在「工作区写入」权限下起作用。你在普通对话里也可能同时在改这些文件夹。',
   'settings.group.model': '模型',
