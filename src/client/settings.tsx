@@ -2,7 +2,7 @@
  * The settings pages, laid out alike: the settings every assistant shares on
  * the Plugins screen (worker models, compaction, the balance reminder, persona
  * and profile limits, and DeepSeek's peak hours), and each assistant's own in its conversation's settings
- * tab (its name, form of address, and persona, its permission, the standard workspaces it takes over, schedule, heartbeat and birthday greeting, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
+ * tab (its name, form of address, and persona, its permission, the standard workspaces it takes over, schedule, heartbeat, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
  * through the host's settings form of the row, and offers to put its settings
  * back to the defaults.
  * @module dsh-assisstant/client/settings
@@ -62,7 +62,6 @@ export const ASSISTANT_FIELDS: readonly Field[] = [
   { key: 'dailyBriefTime', kind: 'time', group: 'schedule' },
   { key: 'heartbeatMinutes', kind: 'number', group: 'heartbeat', min: MIN_HEARTBEAT_MINUTES, max: MAX_HEARTBEAT_MINUTES, zeroIsOff: true },
   { key: 'heartbeatIdleWake', kind: 'boolean', group: 'heartbeat' },
-  { key: 'birthdayGreeting', kind: 'boolean', group: 'heartbeat' },
   { key: 'quietStart', kind: 'time', group: 'quiet' },
   { key: 'quietEnd', kind: 'time', group: 'quiet' },
   { key: 'watchdogStallMinutes', kind: 'number', group: 'watchdog', min: MIN_WATCHDOG_MINUTES },

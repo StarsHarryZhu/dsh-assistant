@@ -10,12 +10,14 @@ import type { Reminder, ScheduleItem } from '../../shared/schedule-store.ts';
 import type { QuietSettings } from '../quiet.ts';
 /** The longest reminder text, in characters. */
 export declare const MAX_REMINDER_TEXT = 1000;
+/** The longest an item's description may be, in characters. */
+export declare const MAX_DESCRIPTION_CHARS = 500;
 export type RepeatName = RepeatRule['kind'];
 /** A new item, in the user's local time. */
 export interface CalendarItem {
     readonly title: string;
     readonly kind: string;
-    readonly note?: string | undefined;
+    readonly description?: string | undefined;
     readonly date?: string | undefined;
     readonly time?: string | undefined;
     readonly endDate?: string | undefined;
@@ -55,7 +57,7 @@ export type ScheduleResult = {
 };
 /** @returns the first thing wrong with the given dates and times, if any. */
 export declare function invalidTiming(item: Partial<CalendarItem>): string | undefined;
-/** @returns the item's line for the model: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — 带医保卡". */
+/** @returns the item's line for the model, title and description: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — Description: 带医保卡，二楼 203". */
 export declare function itemLine(item: ScheduleItem, zone: string): string;
 /** One reminder whose time has come. */
 export interface DueReminder {

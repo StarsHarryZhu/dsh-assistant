@@ -61,9 +61,10 @@ describe('settings readers', () => {
     expect(ASSISTANT_DEFAULTS).toMatchObject({ heartbeatMinutes: 60, heartbeatIdleWake: true, quietStart: '22:00', quietEnd: '08:00', dailyBriefTime: '08:00' })
   })
 
-  it('reads the birthday greeting, off by default, and a persona it knows, the default for any other', () => {
-    expect(ASSISTANT_DEFAULTS).toMatchObject({ birthdayGreeting: false, persona: 'assistant' })
-    expect(readAssistantSettings({ birthdayGreeting: true, persona: 'assistant' })).toEqual({ birthdayGreeting: true, persona: 'assistant' })
+  it('reads a persona it knows, the default for any other, and drops the birthday greeting it no longer has', () => {
+    expect(ASSISTANT_DEFAULTS).toMatchObject({ persona: 'assistant' })
+    expect(ASSISTANT_DEFAULTS).not.toHaveProperty('birthdayGreeting')
+    expect(readAssistantSettings({ birthdayGreeting: true, persona: 'assistant' })).toEqual({ persona: 'assistant' })
     expect(readAssistantSettings({ birthdayGreeting: 'yes', persona: 'pirate' })).toBeUndefined()
     expect(assistantSettings({ settings: readAssistantSettings({ persona: 'pirate' }) }).persona).toBe('assistant')
   })

@@ -22,7 +22,7 @@
  * @module dsh-assisstant
  */
 
-import { readFileSync, renameSync } from 'node:fs'
+import { renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -47,7 +47,7 @@ import type { DueReminder } from './host/records/calendar.ts'
 import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
 import { editTasks, taskLine } from './host/records/tasks.ts'
-import { workspaceStore } from './host/records/store.ts'
+import { RecordStore, readText, workspaceStore } from './host/records/store.ts'
 import { FolderLayout, ensureAssistantFolder, moveIntoAssistantFolder } from './host/assistant-folder.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { TaskTracker, settledState, watchSettlements } from './host/task-status.ts'
@@ -236,15 +236,8 @@ export function apply(ctx: Context, config: Config): void {
   const userTurns = new Set<string>()
   /** Sessions whose next turn may reach the user in quiet hours: a wake-up they asked for, or their own new binding. */
   const quietPasses = new Set<string>()
-  const readText = (path: string): string | undefined => {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return undefined
-    }
-  }
   const zoneOfFolder = (cwd: string | undefined): string =>
-    (cwd === undefined ? undefined : readProfileZone(readText(join(cwd, ASSISTANT_FOLDER, PROFILE_FILE)))) ?? processZone()
+    (cwd === undefined ? undefined : readProfileZone(workspaceStore(cwd).read(PROFILE_FILE))) ?? processZone()
   const chatConnected = (person: Person): boolean =>
     assistantSettings(person).wechatEnabled
     && wechatStates()[person.id]?.status === 'bound'
@@ -540,7 +533,7 @@ export function apply(ctx: Context, config: Config): void {
   // written to, then rests beside it as .migrated.
   const migrateSchedule = (person: Person): boolean => {
     if (person.cwd === undefined) return false
-    const old = readText(join(person.cwd, OLD_CALENDAR_FILE))
+    const old = new RecordStore(person.cwd).read(OLD_CALENDAR_FILE)
     if (old === undefined) return false
     const store = workspaceStore(person.cwd)
     const kept = parseSchedule(store.read(CALENDAR_FILE))
@@ -653,7 +646,7 @@ export function apply(ctx: Context, config: Config): void {
     start: (person) => {
       const report = person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)
       if (report === undefined || person.cwd === undefined) return report
-      const working = parseTasks(readText(join(person.cwd, ASSISTANT_FOLDER, TASKS_FILE))).filter(task => task.status === 'working').map(taskLine)
+      const working = parseTasks(workspaceStore(person.cwd).read(TASKS_FILE)).filter(task => task.status === 'working').map(taskLine)
       return working.length === 0 ? report : { ...report, working }
     },
     startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },

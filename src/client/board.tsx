@@ -291,6 +291,7 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
               {day.items.map((item, index) => (
                 <li key={index} className={[item.past ? 'dsa-past' : '', item.done ? 'dsa-done' : ''].filter(Boolean).join(' ')}>
                   <span aria-hidden="true">{mark(item.kind)} </span>{itemText(item, t)}
+                  {item.description !== undefined && <span className="dsa-item-description">{item.description}</span>}
                 </li>
               ))}
             </ul>
@@ -301,7 +302,10 @@ function Schedule(props: { text: string | undefined; zone: string; t: Translate 
           <h4>{t('board.undated')}</h4>
           <ul className="dsa-list">
             {undated.map((entry, index) => (
-              <li key={index} className={entry.done ? 'dsa-done' : ''}><span aria-hidden="true">{mark(entry.kind)} </span>{entry.title}</li>
+              <li key={index} className={entry.done ? 'dsa-done' : ''}>
+                <span aria-hidden="true">{mark(entry.kind)} </span>{entry.title}
+                {entry.description !== undefined && <span className="dsa-item-description">{entry.description}</span>}
+              </li>
             ))}
           </ul>
         </section>

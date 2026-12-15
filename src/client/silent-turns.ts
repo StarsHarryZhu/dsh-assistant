@@ -29,15 +29,15 @@ const QUIET_KINDS = new Set(['turn-trigger', 'turn-process', 'turn-tail', 'assis
 const REPLY_BODY = '[data-text-interaction-source]'
 
 /** @returns what a row says to the user; undefined when it is no reply row. */
-function replyOf(row: Element): string | undefined {
-  const bodies = [...row.querySelectorAll(REPLY_BODY)]
-  const reply = bodies.map(body => body.textContent ?? '').join('').trim()
-  return row.getAttribute('data-chat-flow-kind') === 'assistant-step' ? reply : undefined
+function replyOf(row: Element, kind: string): string | undefined {
+  if (kind !== 'assistant-step') return undefined
+  let reply = ''
+  for (const body of row.querySelectorAll(REPLY_BODY)) reply += body.textContent ?? ''
+  return reply.trim()
 }
 
-/** @returns whether a row says something to the user: a reply that is not only the silent reply. */
-function speaks(row: Element): boolean {
-  const reply = replyOf(row)
+/** @returns whether a reply says something to the user: one that is not only the silent reply. */
+function speaks(reply: string | undefined): boolean {
   return reply !== undefined && reply !== '' && reply !== SILENT_REPLY
 }
 
@@ -60,9 +60,11 @@ export function markSilentTurns(root: ParentNode): void {
     const kinds = rows.map(row => row.getAttribute('data-chat-flow-kind') as string)
     // No `user` row, which is not quiet: a person's turn stays. The trigger row is not required, since the
     // oldest turn on screen may have it above the loaded page.
-    const silent = kinds.every(kind => QUIET_KINDS.has(kind)) && !rows.some(speaks)
+    const quiet = kinds.every(kind => QUIET_KINDS.has(kind))
+    const replies = rows.map((row, index) => replyOf(row, kinds[index] as string))
+    const silent = quiet && !replies.some(speaks)
     const fromUser = kinds.includes('user')
-    for (const row of rows) row.toggleAttribute(SILENT_ATTRIBUTE, silent || (!fromUser && replyOf(row) === SILENT_REPLY))
+    rows.forEach((row, index) => { row.toggleAttribute(SILENT_ATTRIBUTE, silent || (!fromUser && replies[index] === SILENT_REPLY)) })
   }
 }
 

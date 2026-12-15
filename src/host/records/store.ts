@@ -21,6 +21,15 @@ export function namedFile(folder: string, name: string): string {
   return join(folder, `${folderName(name.trim().slice(0, MAX_NAME_CHARS))}.md`)
 }
 
+/** @returns a file's text, or undefined when it cannot be read (absent, a folder, no permission). */
+export function readText(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
 /** @returns the record files of a workspace: those in its assistant folder. */
 export function workspaceStore(cwd: string): RecordStore {
   return new RecordStore(join(cwd, ASSISTANT_FOLDER))
@@ -32,11 +41,7 @@ export class RecordStore {
 
   /** @returns the file's text, or undefined when it cannot be read. */
   read(path: string): string | undefined {
-    try {
-      return readFileSync(join(this.root, path), 'utf8')
-    } catch {
-      return undefined
-    }
+    return readText(join(this.root, path))
   }
 
   /** Replace the file, creating its folder. */

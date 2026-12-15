@@ -35,7 +35,8 @@ export interface ScheduleItem {
   readonly title: string
   /** `日程`, `DDL`, or `项目`. */
   readonly kind: string
-  readonly note?: string
+  /** What the short title leaves out: place, people, what to bring. One line. */
+  readonly description?: string
   /** Start (or the only time), UTC ms. */
   readonly start?: number
   /** End of a span, UTC ms. */
@@ -114,7 +115,8 @@ function readItem(value: unknown): ScheduleItem | undefined {
     id: record.id,
     title: record.title,
     kind: record.kind,
-    ...(isText(record.note) ? { note: record.note } : {}),
+    // `note` is what earlier versions called it.
+    ...(isText(record.description) ? { description: record.description } : isText(record.note) ? { description: record.note } : {}),
     ...(start === undefined ? {} : { start }),
     ...(end === undefined ? {} : { end }),
     ...(repeat === undefined ? {} : { repeat }),

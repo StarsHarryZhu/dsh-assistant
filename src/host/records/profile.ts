@@ -3,7 +3,7 @@
  * user, one line per field, read in full on every turn and therefore
  * held to a length limit. The model writes it for itself, so it is in English.
  * Its time zone line is what every time the host handles is converted with, and
- * its birthday line is the day the heartbeat brings the birthday greeting on.
+ * its birthday line holds one date, in one form.
  * @module dsh-assisstant/host/records/profile
  */
 
@@ -23,7 +23,7 @@ function template(): string {
 /** The field every time the host handles comes from. */
 export const ZONE_FIELD: ProfileField = 'Time zone'
 
-/** The field the birthday greeting goes by. */
+/** The field the user's birthday goes in, as one date. */
 export const BIRTHDAY_FIELD: ProfileField = 'Birthday'
 
 /** A birthday: its month and day, and the year when it is known. */
@@ -58,31 +58,6 @@ export function parseBirthday(value: string, thisYear = new Date().getUTCFullYea
 export function birthdayText(birthday: Birthday): string {
   const date = `${String(birthday.month).padStart(2, '0')}-${String(birthday.day).padStart(2, '0')}`
   return birthday.year === undefined ? date : `${birthday.year}-${date}`
-}
-
-/** @returns a profile field's value, undefined when it is absent or empty. */
-export function profileField(text: string | undefined, field: ProfileField): string | undefined {
-  const prefix = `- ${field}:`
-  const line = linesOf(text ?? '').find(entry => entry.trim().startsWith(prefix))
-  const value = line?.trim().slice(prefix.length).trim()
-  return value === undefined || value === '' ? undefined : value
-}
-
-/**
- * Whether a birthday falls on a local date, and the age it brings: 29 February
- * falls on 28 February in a year without it.
- * @param birthday - the birthday.
- * @param iso - the local date, `YYYY-MM-DD`.
- * @returns the age turned that day (undefined without a year), or false when it is not the birthday.
- */
-export function birthdayOn(birthday: Birthday, iso: string): { age?: number } | false {
-  const [year, month, day] = iso.split('-').map(Number) as [number, number, number]
-  const leap = new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1
-  const on = birthday.month === 2 && birthday.day === 29 && !leap
-    ? month === 2 && day === 28
-    : month === birthday.month && day === birthday.day
-  if (!on) return false
-  return birthday.year === undefined || birthday.year >= year ? {} : { age: year - birthday.year }
 }
 
 /**

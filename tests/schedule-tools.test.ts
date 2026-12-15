@@ -37,15 +37,33 @@ afterEach(() => { vi.useRealTimers() })
 describe('add_schedule', () => {
   it('stores a local time as UTC, with the reminders given and when each is sent', async () => {
     const { call, items } = setup()
-    const result = await call('add_schedule', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30', note: '带医保卡', reminders: [{ minutes_before: 30, text: '半小时后看牙医，记得带医保卡。', wechat: true }, { date: '2026-11-04', time: '20:00', text: '明天下午看牙医。' }] })
+    const result = await call('add_schedule', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30', description: '带医保卡', reminders: [{ minutes_before: 30, text: '半小时后看牙医，记得带医保卡。', wechat: true }, { date: '2026-11-04', time: '20:00', text: '明天下午看牙医。' }] })
     expect(result.ok).toBe(true)
-    expect(result.message).toMatch(/^Recorded: #[a-z0-9]{4} 11\/05 周四 14:30 · 日程 · 看牙医 — 带医保卡\./u)
+    expect(result.message).toMatch(/^Recorded: #[a-z0-9]{4} 11\/05 周四 14:30 · 日程 · 看牙医 — Description: 带医保卡\./u)
     expect(result.message).toMatch(/Reminder #[a-z0-9]{4}: It will be sent at 11\/05 周四 14:00, in the app and on WeChat\./u)
     expect(result.message).toContain('It will be sent at 11/04 周三 20:00, in the app only.')
     const [item] = items()
-    expect(item).toMatchObject({ title: '看牙医', kind: '日程', note: '带医保卡', start: Date.parse('2026-11-05T19:30Z') })
+    expect(item).toMatchObject({ title: '看牙医', kind: '日程', description: '带医保卡', start: Date.parse('2026-11-05T19:30Z') })
     expect(item?.reminders.map(reminder => [reminder.minutesBefore, reminder.at, reminder.wechat])).toEqual([[30, undefined, true], [undefined, Date.parse('2026-11-05T01:00Z'), false]])
     expect(new Set([item?.id, ...item?.reminders.map(reminder => reminder.id) ?? []]).size).toBe(3)
+  })
+
+  it('keeps the details in one line of description apart from the short title, and gives both back', async () => {
+    const { call, items } = setup()
+    const added = await call('add_schedule', { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30', description: ' XX 口腔二楼 203\n带医保卡和上次的片子 ', reminders: [] })
+    expect(added.message).toContain('· 看牙医 — Description: XX 口腔二楼 203 带医保卡和上次的片子.')
+    const [item] = items()
+    expect(item?.title).toBe('看牙医')
+    expect(item?.description).toBe('XX 口腔二楼 203 带医保卡和上次的片子')
+    expect((await call('recall', { query: '片子' })).message).toContain('看牙医 — Description: XX 口腔二楼 203 带医保卡和上次的片子')
+    expect((await call('delete_schedule', { match: `#${item?.id}` })).message).toContain('— Description: XX 口腔二楼 203 带医保卡和上次的片子')
+    // An empty one is left out, and one too long records nothing.
+    await call('add_schedule', { title: '交房租', kind: 'DDL', date: '2026-11-06', description: '   ' })
+    expect(items()[0]).not.toHaveProperty('description')
+    const long = await call('add_schedule', { title: '搬家', kind: '日程', date: '2026-11-07', description: '箱'.repeat(501) })
+    expect(long.ok).toBe(false)
+    expect(long.message).toContain('at most 500 characters')
+    expect(items().map(entry => entry.title)).toEqual(['交房租'])
   })
 
   it('asks for the usual reminder of a timed item that has none, and not of one without a time', async () => {
@@ -216,6 +234,9 @@ describe('the schedule file', () => {
     expect(items.map(entry => entry.id)).toEqual(['a', 'd'])
     expect(items[0]?.reminders.map(reminder => reminder.id)).toEqual(['r'])
     expect(items[1]?.reminders).toEqual([])
+    // What earlier versions wrote as a note reads as the description.
+    const old = parseSchedule(JSON.stringify({ version: 1, items: [{ id: 'e', title: '看牙医', kind: '日程', note: '带医保卡', reminders: [] }, { id: 'f', title: '交房租', kind: 'DDL', description: '转给房东', note: '旧的', reminders: [] }] }))
+    expect(old.map(entry => [entry.description, 'note' in entry])).toEqual([['带医保卡', false], ['转给房东', false]])
     expect(parseSchedule('not json')).toEqual([])
     expect(parseSchedule(undefined)).toEqual([])
   })
@@ -237,12 +258,12 @@ describe('the schedule file', () => {
   it('is shown to the assistant with every item\'s id and reminders', () => {
     const view = scheduleView([
       { id: 'a1b2', title: '钢琴课', kind: '日程', repeat: { rule: { kind: 'weekly', weekdays: [3] }, time: '19:00' }, reminders: [{ id: 'r1c2', minutesBefore: 30, text: '钢琴课半小时后开始。', wechat: true }] },
-      { id: 'c3d4', title: '看牙医', kind: '日程', note: '带医保卡', start: Date.parse('2026-11-05T19:30Z'), reminders: [] },
+      { id: 'c3d4', title: '看牙医', kind: '日程', description: '带医保卡', start: Date.parse('2026-11-05T19:30Z'), reminders: [] },
       { id: 'e5f6', title: '体检', kind: '日程', start: Date.parse('2026-10-20T14:00Z'), reminders: [] },
       { id: 'g7h8', title: '买新眼镜', kind: 'DDL', reminders: [{ id: 'r3c4', at: Date.parse('2026-11-03T23:00Z'), text: '配眼镜', wechat: false, sentAt: NOW }] },
     ], NOW, ZONE)
     expect(view).toContain('Repeating:\n- #a1b2 每周三 19:00 · 日程 · 钢琴课\n  Reminders:\n  - #r1c2 30 min before each time · app + WeChat: "钢琴课半小时后开始。"')
-    expect(view).toContain('From today on:\n- #c3d4 11/05 周四 14:30 · 日程 · 看牙医 — 带医保卡\n  Reminders: none')
+    expect(view).toContain('From today on:\n- #c3d4 11/05 周四 14:30 · 日程 · 看牙医 — Description: 带医保卡\n  Reminders: none')
     expect(view).toContain('To do, with no date:\n- #g7h8 未定日期 · DDL · 买新眼镜\n  Reminders:\n  - #r3c4 11/03 周二 18:00 · app only · sent 11/02 周一 07:00: "配眼镜"')
     expect(view).toContain('1 past item stays for the task board\'s calendar')
     expect(view).not.toContain('体检')

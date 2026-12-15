@@ -318,7 +318,7 @@ describe('the browser half', () => {
     expect((peopleOf(form)[0] as { name: string }).name).toBe('大福')
   })
 
-  it('picks the persona and switches on the birthday greeting, each saved by itself', async () => {
+  it('picks the persona, the default never stored, and offers no birthday greeting', async () => {
     const { form, mutations } = fakeForm({ people: [{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }] })
     const fake = fakeSessions()
     const { find } = loadClient(form, { sessions: fake.sessions })
@@ -329,16 +329,11 @@ describe('the browser half', () => {
     expect(persona.value).toBe('assistant')
     expect([...persona.options].map(option => option.textContent)).toEqual(['助理'])
     expect(screen.getByText('温和、耐心、简短，用大白话')).toBeTruthy()
-    const birthday = screen.getByLabelText('在生日凌晨发送祝福（助理要先记下你的生日；勿扰时间也会发）') as HTMLInputElement
-    expect(birthday.checked).toBe(false)
-    fireEvent.click(birthday)
-    await autosave()
-    expect(mutations).toHaveLength(1)
-    expect(peopleOf(form)).toEqual([{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1', settings: { birthdayGreeting: true } }])
-    // The default persona is never stored.
+    expect(screen.queryByText(/生日/u)).toBeNull()
     fireEvent.change(persona, { target: { value: 'assistant' } })
     await autosave()
-    expect(peopleOf(form)).toEqual([{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1', settings: { birthdayGreeting: true } }])
+    expect(mutations).toHaveLength(0)
+    expect(peopleOf(form)).toEqual([{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }])
   })
 
   it('keeps what the host stores meanwhile, and saves what waits when the tab closes', async () => {
@@ -988,8 +983,8 @@ describe('the task board', () => {
   const SCHEDULE = writeSchedule([
     { id: 'a1b2', title: '钢琴课', kind: '日程', repeat: { rule: { kind: 'weekly', weekdays: [3] }, time: '19:00' }, reminders: [{ id: 'r1c2', minutesBefore: 30, text: '提醒的话不画在日历上', wechat: false }] },
     { id: 'c3d4', title: '上个月的体检', kind: '日程', start: Date.parse('2026-11-20T02:00Z'), reminders: [] },
-    { id: 'e5f6', title: '看牙医', kind: '日程', start: Date.parse('2026-12-10T06:00Z'), reminders: [] },
-    { id: 'g7h8', title: '买新眼镜', kind: 'DDL', reminders: [] },
+    { id: 'e5f6', title: '看牙医', kind: '日程', description: 'XX 口腔二楼 203，带医保卡', start: Date.parse('2026-12-10T06:00Z'), reminders: [] },
+    { id: 'g7h8', title: '买新眼镜', kind: 'DDL', description: '先去验光', reminders: [] },
   ])
   const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 小帮手 session-w1 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 已完成\n\n- [#c7d8] 订酒店 · 小帮手 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
 
@@ -1026,6 +1021,13 @@ describe('the task board', () => {
     fireEvent.click(wednesday)
     expect(screen.getByText('12月9日 周三')).toBeTruthy()
     expect(screen.getByText('19:00 钢琴课（每周三）')).toBeTruthy()
+    // A description shows under its title in the day's list and the undated one, never in the grid.
+    expect(screen.getByText('先去验光')).toBeTruthy()
+    expect(screen.queryByText('XX 口腔二楼 203，带医保卡')).toBeNull()
+    const thursday = screen.getAllByRole('gridcell').find(cell => cell.textContent?.startsWith('10') && !(cell as HTMLButtonElement).disabled) as HTMLElement
+    fireEvent.click(thursday)
+    expect(screen.getAllByText('14:00 看牙医')).toHaveLength(2)
+    expect(screen.getByText('XX 口腔二楼 203，带医保卡').className).toBe('dsa-item-description')
   })
 
   it('has no composer under the task board, IM, or settings tab: each view carries the class the stylesheet hides the composer\'s seat by', () => {

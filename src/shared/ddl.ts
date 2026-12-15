@@ -53,6 +53,8 @@ export interface DdlEntry {
   /** `DDL`, `日程`, or `项目` (anything else is read as DDL). */
   readonly kind: string
   readonly title: string
+  /** What the title leaves out; only `schedule.json` has it. */
+  readonly description?: string
 }
 
 const UTC_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})Z$/u

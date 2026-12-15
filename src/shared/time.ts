@@ -34,12 +34,29 @@ export interface LocalDay {
  */
 export function validZone(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length === 0) return undefined
-  try {
-    return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone === value ? value : undefined
-  } catch {
-    return undefined
+  let valid = checkedZones.get(value)
+  if (valid === undefined) {
+    try {
+      valid = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone === value
+    } catch {
+      valid = false
+    }
+    // Names come from the user's profiles, so the map stays small; a bound keeps a stream of bad names from growing it.
+    if (checkedZones.size >= MAX_CHECKED_ZONES) checkedZones.clear()
+    checkedZones.set(value, valid)
   }
+  return valid ? value : undefined
 }
+
+/**
+ * What {@link validZone} found for each name: the answer never changes in a
+ * process, and building the formatter that finds it costs tens of microseconds,
+ * while every model step reads the zone several times.
+ */
+const checkedZones = new Map<string, boolean>()
+
+/** How many names {@link checkedZones} holds before it starts over. */
+const MAX_CHECKED_ZONES = 64
 
 /** @returns the host process time zone: only a stand-in until the user's zone is recorded. */
 export function processZone(): string {
@@ -77,10 +94,28 @@ function partsAt(ms: number, zone: string): Record<string, string> {
   return Object.fromEntries(formatter.formatToParts(new Date(ms)).map(part => [part.type, part.value]))
 }
 
+/**
+ * Readings already made, by zone and instant: one schedule view, week, or
+ * calendar month reads the same few instants many times over (an item's start
+ * for its line, for whether it is all day, for the day it falls on), and the
+ * answer never changes in a process.
+ */
+const readings = new Map<string, LocalTime>()
+
+/** How many readings {@link readings} keeps before it starts over: more than a year of the task board's days. */
+const MAX_READINGS = 2048
+
 /** @returns the zone's date and 24-hour time at that instant. */
 export function local(ms: number, zone: string): LocalTime {
-  const parts = partsAt(ms, zone)
-  return { iso: `${parts.year}-${parts.month}-${parts.day}`, short: `${parts.month}/${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+  const key = `${zone} ${ms}`
+  let reading = readings.get(key)
+  if (reading === undefined) {
+    const parts = partsAt(ms, zone)
+    reading = { iso: `${parts.year}-${parts.month}-${parts.day}`, short: `${parts.month}/${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+    if (readings.size >= MAX_READINGS) readings.clear()
+    readings.set(key, reading)
+  }
+  return reading
 }
 
 /** @returns the zone's offset from UTC at that instant, in milliseconds. */
@@ -117,10 +152,17 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10)
 }
 
+/** One offset formatter per zone, for the same reason as {@link formatters}: the calendar asks for twenty-odd offsets at a time. */
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>()
+
 /** @returns the zone's UTC offset at that instant, as "UTC-04:00". */
 function offsetAt(date: Date, zone: string): string {
-  const label = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
-    .formatToParts(date).find(part => part.type === 'timeZoneName')?.value ?? 'GMT'
+  let formatter = offsetFormatters.get(zone)
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+    offsetFormatters.set(zone, formatter)
+  }
+  const label = formatter.formatToParts(date).find(part => part.type === 'timeZoneName')?.value ?? 'GMT'
   return label === 'GMT' ? 'UTC+00:00' : label.replace('GMT', 'UTC')
 }
 

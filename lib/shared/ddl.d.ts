@@ -55,6 +55,8 @@ export interface DdlEntry {
     /** `DDL`, `日程`, or `项目` (anything else is read as DDL). */
     readonly kind: string;
     readonly title: string;
+    /** What the title leaves out; only `schedule.json` has it. */
+    readonly description?: string;
 }
 /** @returns how a repeat rule reads in the file and to the user: "每周一三". */
 export declare function ruleText(rule: RepeatRule): string;

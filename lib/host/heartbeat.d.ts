@@ -15,10 +15,6 @@
  *   unfinished.ts);
  * - once a day, with a heartbeat of its own, the tidying of the records (see
  *   records/tidy.ts);
- * - on the user's birthday, when the assistant's birthday greeting is on, once
- *   at the first look from 00:00, with nothing else: the greeting the model
- *   writes from what it knows of them. It is no heartbeat, and neither quiet
- *   hours nor peak hours hold it back, since the user asked for it at midnight.
  *
  * Inside quiet hours nothing fires but a wake-up the user asked to come through
  * them and the one after a start, which puts work back on its way and tells the
@@ -142,21 +138,6 @@ export interface NoteParts {
  * @returns the system note.
  */
 export declare function heartbeatText(parts: NoteParts): string;
-/** What the birthday note says. */
-export interface BirthdayParts {
-    readonly now: number;
-    readonly zone: string;
-    /** The age they turn, when the profile has the year. */
-    readonly age?: number | undefined;
-    /** Whether a chat app is connected. */
-    readonly chat: boolean;
-}
-/**
- * The note that has the assistant write the birthday greeting. In English: only the model reads it.
- * @param parts - the moment, and what is known.
- * @returns the system note.
- */
-export declare function birthdayNote(parts: BirthdayParts): string;
 /** Decides, per assistant and per minute, whether to wake it. */
 export declare class Heartbeat {
     private readonly deps;
@@ -198,8 +179,6 @@ export declare class Heartbeat {
      */
     tick(): string[];
     private tickOne;
-    /** @returns the age turned today (none without a year) when today is the user's birthday and they have had no greeting this year yet. */
-    private birthdayToday;
     /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */
     private migrate;
     /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */

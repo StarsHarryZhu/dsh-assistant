@@ -68,4 +68,5 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - Removed (2026-12-03): the complex-task specs, with the code they covered.
 - Done (2026-12-03): specs for unfinished work after a start, notes for later heartbeats, and tidying the records.
 - Done (2026-12-14): specs for taking over the host's standard workspaces.
+- Done (2026-12-15): the fake host no longer offers the projection service, which nothing reads since 0.2.1-rc.5 support ended. The birthday greeting's specs are gone with it; specs for a schedule item's description (the tool, the model's lines, `recall`, the old `note`, the task board).
 - Goal later: nothing planned.

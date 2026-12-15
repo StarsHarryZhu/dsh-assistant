@@ -14,6 +14,8 @@ export interface DayItem {
   /** `DDL`, `日程`, or `项目`. */
   readonly kind: string
   readonly title: string
+  /** What the title leaves out, when the item has it. */
+  readonly description?: string
   /** Its local `HH:MM` on this day; undefined when it takes the whole day, or goes on from an earlier one. */
   readonly time?: string
   /** Its local `HH:MM` end, when it starts on this day and ends later the same day. */
@@ -87,6 +89,7 @@ export function monthGrid(entries: readonly DdlEntry[], month: string, window: {
         shown(iso)?.push({
           kind: entry.kind,
           title: entry.title,
+          ...(entry.description === undefined ? {} : { description: entry.description }),
           ...(time === undefined ? {} : { time }),
           ...(sameDay ? { end: endTime } : {}),
           repeat: repeatText(entry.repeat),
@@ -107,6 +110,7 @@ export function monthGrid(entries: readonly DdlEntry[], month: string, window: {
       shown(iso)?.push({
         kind: entry.kind,
         title: entry.title,
+        ...(entry.description === undefined ? {} : { description: entry.description }),
         ...(allDay || continued ? {} : { time: from.time }),
         ...(!allDay && !continued && entry.end !== undefined && to.iso === from.iso && to.time > from.time ? { end: to.time } : {}),
         ...(!continued && to.iso !== from.iso ? { until: allDay ? to.short : `${to.short} ${to.time}` } : {}),

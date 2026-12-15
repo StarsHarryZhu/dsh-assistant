@@ -177,7 +177,6 @@ export const zh: Record<string, string> = {
   'settings.dailyBriefTime': '早上提示时间（如 08:00，留空关闭）',
   'settings.heartbeatMinutes': '每隔几分钟唤醒一次助理（0 表示关闭）',
   'settings.heartbeatIdleWake': '没有到期的事时也唤醒模型（更主动，也更费钱）',
-  'settings.birthdayGreeting': '在生日凌晨发送祝福（助理要先记下你的生日；勿扰时间也会发）',
   'settings.persona': '对话语气（persona）',
   'settings.quietStart': '勿扰开始（如 22:00，留空关闭）',
   'settings.quietEnd': '勿扰结束（如 08:00）',

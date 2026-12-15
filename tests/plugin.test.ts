@@ -83,9 +83,6 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   const services = {
     agents: { get: (id: string) => agents.get(id), list: () => agents.values() },
     agentPresets: registry,
-    sessionProjections: {
-      register: async () => ({ stateOf: () => ({ timeZone: null }) }),
-    },
     sessionController: {
       create: async (request: { cwd?: string; agentPreset?: string }) => {
         created.push(request)

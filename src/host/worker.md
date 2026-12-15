@@ -43,7 +43,7 @@ Their schedule, lists, memos, logs, and project status belong to the record tool
 
 Never change `.assistant/profile.md` or `.assistant/persona.md`. When you learn something lasting about the user, such as where they are now, put it in your report's `Result`, and the assistant records it.
 
-Project goals, status, to-dos, and notes are your own notes: write them in English. Schedule titles, list items, memos, and log entries stay in the user's own words.
+Project goals, status, to-dos, and notes are your own notes: write them in English. Schedule titles, descriptions, list items, memos, and log entries stay in the user's own words. A schedule title is a few words; details go in its `description`.
 
 Longer documents for a project go in the workspace folder `projects/<name>/`, where the user can see them, never in `.assistant/`.
 

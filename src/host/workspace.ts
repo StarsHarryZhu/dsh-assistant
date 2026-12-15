@@ -9,11 +9,12 @@
  * @module dsh-assisstant/host/workspace
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { LISTS_FOLDER, readList } from './records/lists.ts'
 import { LOGS_FOLDER, readLog } from './records/logs.ts'
 import { MEMO_FILE, readMemos } from './records/memos.ts'
+import { readText } from './records/store.ts'
 import { readProfileZone } from '../shared/time.ts'
 import { ASSISTANT_FOLDER } from '../shared/files.ts'
 
@@ -40,13 +41,7 @@ export interface WorkspaceFs {
 
 /** Node's file system, with every failure read as "absent". */
 export const nodeFs: WorkspaceFs = {
-  read(path) {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return undefined
-    }
-  },
+  read: readText,
   mtime(path) {
     try {
       return statSync(path).mtimeMs

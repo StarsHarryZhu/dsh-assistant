@@ -85,7 +85,6 @@ export const ASSISTANT_DEFAULTS = {
   wechatEnabled: true,
   wechatReplyMaxChars: 100,
   wechatMediaDays: 30,
-  birthdayGreeting: false,
   persona: DEFAULT_PERSONA,
   takeover: 'none',
 } as const
@@ -114,8 +113,6 @@ export interface AssistantSettings {
   readonly wechatReplyMaxChars: number
   /** Days the files sent from WeChat stay in the inbox `.assistant/IM/WeChat/`; 0 keeps them for good. */
   readonly wechatMediaDays: number
-  /** Whether the heartbeat wakes the assistant at 00:00 on the user's birthday to write them a greeting, through quiet hours. */
-  readonly birthdayGreeting: boolean
   /** The tone the assistant talks in: a persona id (`personas.ts`). */
   readonly persona: string
   /** Which standard workspaces the assistant's workers may work in besides its own folder. */
@@ -329,7 +326,6 @@ export function readAssistantSettings(value: unknown): Partial<AssistantSettings
     ...fieldOf('wechatEnabled', typeof record.wechatEnabled === 'boolean' ? record.wechatEnabled : undefined),
     ...fieldOf('wechatReplyMaxChars', atLeast(record.wechatReplyMaxChars, MIN_WECHAT_REPLY_CHARS)),
     ...fieldOf('wechatMediaDays', mediaDays(record.wechatMediaDays)),
-    ...fieldOf('birthdayGreeting', typeof record.birthdayGreeting === 'boolean' ? record.birthdayGreeting : undefined),
     ...fieldOf('persona', PERSONAS.some(persona => persona.id === record.persona) ? record.persona as string : undefined),
     ...fieldOf('takeover', TAKEOVER_MODES.includes(record.takeover as TakeoverMode) ? record.takeover as TakeoverMode : undefined),
     ...fieldOf('takeoverPaths', folders(record.takeoverPaths)),

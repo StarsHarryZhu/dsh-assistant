@@ -31,7 +31,8 @@ export interface ScheduleItem {
     readonly title: string;
     /** `日程`, `DDL`, or `项目`. */
     readonly kind: string;
-    readonly note?: string;
+    /** What the short title leaves out: place, people, what to bring. One line. */
+    readonly description?: string;
     /** Start (or the only time), UTC ms. */
     readonly start?: number;
     /** End of a span, UTC ms. */

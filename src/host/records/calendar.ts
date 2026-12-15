@@ -28,6 +28,9 @@ const MAX_VIEW_ITEMS = 80
 /** The longest reminder text, in characters. */
 export const MAX_REMINDER_TEXT = 1000
 
+/** The longest an item's description may be, in characters. */
+export const MAX_DESCRIPTION_CHARS = 500
+
 /** The longest a reminder may come before its item: 30 days, in minutes. */
 const MAX_MINUTES_BEFORE = 30 * 1440
 
@@ -43,7 +46,7 @@ export type RepeatName = RepeatRule['kind']
 export interface CalendarItem {
   readonly title: string
   readonly kind: string
-  readonly note?: string | undefined
+  readonly description?: string | undefined
   readonly date?: string | undefined
   readonly time?: string | undefined
   readonly endDate?: string | undefined
@@ -144,9 +147,9 @@ function freshId(items: readonly ScheduleItem[], random: () => number): string {
   return newTaskId(scheduleIds(items), random)
 }
 
-/** @returns the item's line for the model: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — 带医保卡". */
+/** @returns the item's line for the model, title and description: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — Description: 带医保卡，二楼 203". */
 export function itemLine(item: ScheduleItem, zone: string): string {
-  return `#${item.id} ${describeEntry(item, zone)}${item.note === undefined ? '' : ` — ${item.note}`}`
+  return `#${item.id} ${describeEntry(item, zone)}${item.description === undefined ? '' : ` — Description: ${item.description}`}`
 }
 
 /** @returns the instant an item's reminder is meant for, before quiet hours move it; for a repeating item, at that occurrence. */
@@ -314,8 +317,9 @@ export function addSchedule(text: string | undefined, item: CalendarItem, remind
   const title = oneLine(item.title)
   if (title === '') return { ok: false, message: 'The title is empty.' }
   const items = parseSchedule(text)
-  const note = item.note === undefined ? '' : oneLine(item.note)
-  const base = { id: freshId(items, random), title, kind: item.kind, ...(note === '' ? {} : { note }) }
+  const description = item.description === undefined ? '' : oneLine(item.description)
+  if ([...description].length > MAX_DESCRIPTION_CHARS) return { ok: false, message: `A description holds at most ${MAX_DESCRIPTION_CHARS} characters, so nothing was recorded. Keep what matters for the item; longer material goes in a memo or a project.` }
+  const base = { id: freshId(items, random), title, kind: item.kind, ...(description === '' ? {} : { description }) }
   let made: ScheduleItem
   if (item.repeat !== undefined) {
     const repeat = repeatOf(item, local(ctx.now, ctx.zone).iso)
@@ -467,12 +471,13 @@ export function scheduleView(items: readonly ScheduleItem[], now: number, zone: 
       lines.push(item.reminders.length === 0 ? '  Reminders: none' : `  Reminders:\n${item.reminders.map(reminder => `  - ${reminderLine(item, reminder, zone)}`).join('\n')}`)
     }
   }
-  const ahead = items.filter(item => item.start !== undefined && !passed(item, now, zone))
-  block('Repeating:', items.filter(item => item.repeat !== undefined && !passed(item, now, zone)))
+  const gone = new Set(items.filter(item => passed(item, now, zone)))
+  const ahead = items.filter(item => item.start !== undefined && !gone.has(item))
+  block('Repeating:', items.filter(item => item.repeat !== undefined && !gone.has(item)))
   block('From today on:', ahead.slice(0, MAX_VIEW_ITEMS))
   if (ahead.length > MAX_VIEW_ITEMS) lines.push(`(${ahead.length - MAX_VIEW_ITEMS} more later: recall finds them.)`)
   block('To do, with no date:', items.filter(item => item.start === undefined && item.repeat === undefined))
-  const over = items.filter(item => passed(item, now, zone)).length
+  const over = gone.size
   if (over > 0) lines.push('', `${over} past item${over === 1 ? ' stays' : 's stay'} for the task board's calendar until last month is over; they need nothing from you.`)
   if (items.length === 0) lines.push('', 'Nothing is recorded yet.')
   return lines.join('\n')

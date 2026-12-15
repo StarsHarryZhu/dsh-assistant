@@ -68,7 +68,6 @@ export declare const ASSISTANT_DEFAULTS: {
     readonly wechatEnabled: true;
     readonly wechatReplyMaxChars: 100;
     readonly wechatMediaDays: 30;
-    readonly birthdayGreeting: false;
     readonly persona: "assistant";
     readonly takeover: "none";
 };
@@ -96,8 +95,6 @@ export interface AssistantSettings {
     readonly wechatReplyMaxChars: number;
     /** Days the files sent from WeChat stay in the inbox `.assistant/IM/WeChat/`; 0 keeps them for good. */
     readonly wechatMediaDays: number;
-    /** Whether the heartbeat wakes the assistant at 00:00 on the user's birthday to write them a greeting, through quiet hours. */
-    readonly birthdayGreeting: boolean;
     /** The tone the assistant talks in: a persona id (`personas.ts`). */
     readonly persona: string;
     /** Which standard workspaces the assistant's workers may work in besides its own folder. */

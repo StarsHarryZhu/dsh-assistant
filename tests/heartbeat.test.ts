@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Heartbeat, WINDOW_NUDGE, birthdayNote, clearAutomationTasks, heartbeatText } from '../src/host/heartbeat.ts'
+import { Heartbeat, WINDOW_NUDGE, clearAutomationTasks, heartbeatText } from '../src/host/heartbeat.ts'
 import { parsePeakHours, peakSpanAt } from '../src/shared/peak.ts'
 import type { PeakWindow } from '../src/shared/peak.ts'
 import type { AssistantSettings, Person } from '../src/shared/settings.ts'
@@ -776,82 +776,5 @@ describe('the schedule moved from ddl.md', () => {
     expect(world.notes[0]).toContain('their usual is 45 minutes before')
     until('2026-11-06T12:00', later)
     expect(world.notes).toHaveLength(1)
-  })
-})
-
-describe('the birthday greeting', () => {
-  const profile = (birthday: string): string => `# Profile\n\n- Time zone: Asia/Shanghai\n- Birthday: ${birthday}\n`
-
-  it('is off unless switched on', () => {
-    const { world, until } = setup({ heartbeatMinutes: 0, dailyBriefTime: '' }, { now: '2026-03-07T23:50' })
-    world.profile = profile('1958-03-08')
-    until('2026-03-08T12:00')
-    expect(world.notes).toEqual([])
-  })
-
-  it('comes at 00:00 through quiet hours, alone and once a year, with the age', () => {
-    const { world, beat, until, make } = setup({ birthdayGreeting: true, dailyBriefTime: '' }, { now: '2026-03-07T23:50' })
-    world.profile = profile('1958-03-08')
-    until('2026-03-07T23:59')
-    expect(world.notes).toEqual([])
-    until('2026-03-08T00:00')
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).toContain('Birthday. Local time 2026-03-08')
-    expect(world.notes[0]).toContain('they turn 68')
-    expect(world.notes[0]).not.toContain('Heartbeat')
-    expect(world.reach).toEqual([true])
-    until('2026-03-08T23:59')
-    // Remembered across a restart: one greeting a year.
-    const again = make()
-    world.now += MINUTE
-    again.tick()
-    expect(world.notes.filter(note => note.includes('Birthday.'))).toHaveLength(1)
-    world.now = at('2027-03-07T23:59')
-    beat.tick()
-    world.now = at('2027-03-08T00:00')
-    beat.tick()
-    expect(world.notes.filter(note => note.includes('Birthday.'))).toHaveLength(2)
-    expect(world.notes.at(-1)).toContain('they turn 69')
-  })
-
-  it('comes later that day when the app was closed at midnight, never the day after, and waits for a running turn', () => {
-    const { world, beat } = setup({ birthdayGreeting: true, heartbeatMinutes: 0, dailyBriefTime: '' }, { now: '2026-03-07T20:00' })
-    world.profile = profile('03-08')
-    world.now = at('2026-03-08T09:30')
-    world.running = true
-    beat.tick()
-    expect(world.notes).toEqual([])
-    world.running = false
-    world.now += MINUTE
-    beat.tick()
-    expect(world.notes).toHaveLength(1)
-    expect(world.notes[0]).not.toContain('they turn')
-    expect(world.reach).toEqual([false])
-
-    const late = setup({ birthdayGreeting: true, heartbeatMinutes: 0, dailyBriefTime: '' }, { now: '2026-03-07T20:00' })
-    late.world.profile = profile('03-08')
-    late.world.now = at('2026-03-09T00:05')
-    late.beat.tick()
-    expect(late.world.notes).toEqual([])
-  })
-
-  it('needs a recorded birthday, and falls on 28 February for 29 February in other years', () => {
-    const { world, until } = setup({ birthdayGreeting: true, heartbeatMinutes: 0, dailyBriefTime: '' }, { now: '2027-02-27T23:58' })
-    until('2027-02-28T00:05')
-    expect(world.notes).toEqual([])
-    world.profile = profile('02-29')
-    until('2027-02-28T00:06')
-    expect(world.notes).toHaveLength(1)
-    world.profile = profile('not a date')
-    until('2027-03-01T01:00')
-    expect(world.notes).toHaveLength(1)
-  })
-
-  it('asks for a greeting drawn from what is known, routed to WeChat when it is connected', () => {
-    const chat = birthdayNote({ now: at('2026-03-08T00:00'), zone: ZONE, age: 68, chat: true })
-    expect(chat).toContain('`recall`')
-    expect(chat).toContain('Never invent anything')
-    expect(chat).toContain('`im_route` with send true')
-    expect(birthdayNote({ now: at('2026-03-08T00:00'), zone: ZONE, chat: false })).toContain('stays in the app')
   })
 })

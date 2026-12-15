@@ -18,9 +18,9 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.
 - `files.ts` — the assistant folder `.assistant/` and the names of the files in it that both halves read.
 - `personas.ts` — the personas an assistant can talk in (for now only `assistant`), the default, and the persona a stored id names.
-- `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window.
+- `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window. Its formatters, the zones it has checked, and the readings it has made are kept per zone, since every model step and every board refresh asks for the same few again.
 - `ddl.ts` — the schedule's item shape and repeats (rule, each time's start and end, first and last date), the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
-- `schedule-store.ts` — `schedule.json`: items with their reminders, read tolerantly and written in order.
+- `schedule-store.ts` — `schedule.json`: items (a short title, a description, their times) with their reminders, read tolerantly and written in order.
 - `tasks.ts` — `tasks.md`, the task board: its sections (failed ones included), line format, reading and writing, and task ids.
 - `week-layout.ts` — one week of the schedule on a time grid in the user's zone, for the board's week view and the schedule picture.
 - `schedule.ts` — the task board's calendar: the schedule placed on the days of a month, Monday first, within the calendar's window, and the undated items.
@@ -39,4 +39,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - Done (2026-12-13, user request): `.assistant/`, the folder that holds every file the assistant keeps; each assistant's `birthdayGreeting` (off by default) and `persona` (`assistant` by default), with the persona list.
 - Open: nothing.
 - Removed (2026-12-03): each assistant's planner settings; the readers drop those an older version stored.
+- Done (2026-12-15, refactor): `time.ts` keeps one offset formatter per zone, remembers which zone names are valid, and memoizes `local()` readings (bounded); the calendar context went from about 0.5 ms to 0.05 ms and reading the profile's zone from 31 µs to 10 µs, with the same text.
+- Removed (2026-12-15, the user's decision): `birthdayGreeting`; the reader drops one an older version stored.
+- Done (2026-12-15, user request): a schedule item's `description`, read also from the `note` earlier versions wrote, and carried into the task board's day items.
 - Goal later: nothing planned.

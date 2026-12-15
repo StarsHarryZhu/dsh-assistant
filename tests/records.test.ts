@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RecordStore } from '../src/host/records/store.ts'
 import { datesPassed, pruneRecords, tidyView } from '../src/host/records/tidy.ts'
 import { ASSISTANT_ONLY_TOOLS, recordTools } from '../src/host/records/tools.ts'
-import { birthdayOn, birthdayText, parseBirthday, profileField } from '../src/host/records/profile.ts'
+import { birthdayText, parseBirthday } from '../src/host/records/profile.ts'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
 import type { SharedSettings } from '../src/host/service.ts'
@@ -286,18 +286,11 @@ describe('the birthday', () => {
     expect(file('profile.md')).toMatch(/- Birthday:\n/u)
   })
 
-  it('falls on its day, with the age when the year is known, and 29 February on the 28th without one', () => {
+  it('reads the year only when it is past, and writes one form', () => {
     expect(parseBirthday('1958-3-8', 2026)).toEqual({ year: 1958, month: 3, day: 8 })
     expect(parseBirthday('2027-03-08', 2026)).toBeUndefined()
-    expect(birthdayOn({ month: 3, day: 8, year: 1958 }, '2026-03-08')).toEqual({ age: 68 })
-    expect(birthdayOn({ month: 3, day: 8 }, '2026-03-08')).toEqual({})
-    expect(birthdayOn({ month: 3, day: 8 }, '2026-03-09')).toBe(false)
-    expect(birthdayOn({ month: 2, day: 29 }, '2027-02-28')).toEqual({})
-    expect(birthdayOn({ month: 2, day: 29 }, '2028-02-28')).toBe(false)
-    expect(birthdayOn({ month: 2, day: 29 }, '2028-02-29')).toEqual({})
     expect(birthdayText({ month: 3, day: 8 })).toBe('03-08')
-    expect(profileField('# Profile\n\n- Birthday: 03-08\n- Likes:\n', 'Birthday')).toBe('03-08')
-    expect(profileField('# Profile\n\n- Birthday:\n', 'Birthday')).toBeUndefined()
+    expect(birthdayText({ month: 3, day: 8, year: 1958 })).toBe('1958-03-08')
   })
 })
 

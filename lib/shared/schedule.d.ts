@@ -10,6 +10,8 @@ export interface DayItem {
     /** `DDL`, `日程`, or `项目`. */
     readonly kind: string;
     readonly title: string;
+    /** What the title leaves out, when the item has it. */
+    readonly description?: string;
     /** Its local `HH:MM` on this day; undefined when it takes the whole day, or goes on from an earlier one. */
     readonly time?: string;
     /** Its local `HH:MM` end, when it starts on this day and ends later the same day. */

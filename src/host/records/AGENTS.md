@@ -11,12 +11,12 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Format modules are pure, text in and text out; only `store.ts` touches files. A format edits line by line, so hand-written lines survive.
 - A tool call reads, edits, and writes without yielding, so calls in this process cannot overwrite each other; writes go through a temporary file.
 - Tool results are `{ ok, message }` in English, since only the model reads them; a refusal is a normal result the model can act on, not a thrown error.
-- What the model keeps for itself is in English: `profile.md`, `persona.md`, and project goals, status, to-dos, and notes. Schedule titles, list items, memos, and log entries stay in the user's own words, because they are shown or read back to them; the formats of `ddl.md` and of list lines are unchanged for the same reason, and so is a reminder's prompt, which the automation page shows.
+- What the model keeps for itself is in English: `profile.md`, `persona.md`, and project goals, status, to-dos, and notes. Schedule titles and descriptions, list items, memos, and log entries stay in the user's own words, because they are shown or read back to them; the formats of `ddl.md` and of list lines are unchanged for the same reason, and so is a reminder's prompt, which the automation page shows.
 - The profile has no member list. Its form of address holds only what the user asked for in chat: the assistant's settings are the starting point, and this overrides them.
 - Times in tool arguments and results are the user's own; the host converts them. Repeating items stay in local time in the file, one-off items in UTC. For a repeat, `date` and `end_date` are the first and last day it may fall on, and `time` and `end_time` each time's start and end, an earlier end being on the next day (the user's request, 2026-12-12).
 - A reminder is text the model writes on one item: before each time it happens, or at a fixed moment for an item that does not repeat; the heartbeat sends it word for word, so a tool only checks it (WeChat connected, `<keep>` paired, `through_quiet` only in a turn holding the user's message, not already past) and says when it will go out, quiet hours included. An item gets no reminder unless one is written.
 - A call may give a time in another zone (`time_zone`); the file holds UTC either way, and results show the user's own time. A repeating item follows the user's clock wherever they are.
-- The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it. Its `Birthday` holds one real date, `MM-DD` or `YYYY-MM-DD` (no year after this one), which `profile_set` checks and writes in that form, since the heartbeat reads it for the birthday greeting; an empty value removes it.
+- The profile's `Time zone` holds one IANA name, which `profile_set` checks: every time the host handles follows it. Its `Birthday` holds one real date, `MM-DD` or `YYYY-MM-DD` (no year after this one), which `profile_set` checks and writes in that form; an empty value removes it.
 - The persona's fixed core has no way in: its fields are a closed list and its values one line. The host, not the prompt, enforces the setting, the cooldown, and the length limit; a change the user asked for passes the cooldown.
 - What is over is deleted for good, never archived (the user's rule, 2026-12-03). `tidy.ts` deletes only what a date decides and changes no file that holds nothing over; everything that takes judgment is the model's, by the assistant prompt's "Keeping the records tidy"; the view names first the memos, lists, and projects without open to-dos whose every date has passed (`datesPassed`), a hint that never deletes anything by itself.
 - Passwords, PINs, card numbers, and ID numbers are kept out by the assistant prompt's rule; no format detects them.
@@ -24,14 +24,14 @@ The record tools and the file formats behind them: quick reads and writes of fix
 ## 3. Contents
 
 - `tools.ts` — the fourteen tool definitions: `add_schedule`, `delete_schedule`, `add_schedule_reminder`, `update_schedule_reminder`, `delete_schedule_reminder`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
-- `store.ts` — one user's files: reads, atomic writes, name-safe paths.
+- `store.ts` — one user's files: reads, atomic writes, name-safe paths; `readText`, the one reader of a file that may be absent, which the host modules share.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
 - `calendar.ts` — edits of `schedule.json` (its shapes belong to `shared/schedule-store.ts`): add an item with its reminders, delete one, add, change, or delete a reminder, mark reminders sent, prune (dated items stay until they ended before the first of last month, repeating ones until they stopped before it); the reminders due at a look, the view the assistant reads, and the items of an old `ddl.md`.
 - `lists.ts` — `lists/<name>.md`: groups of things ticked off.
 - `memos.ts` — `memo.md`: named facts, a new value replacing the old.
 - `logs.ts` — `logs/<name>.md`: dated entries that keep their history.
 - `projects.ts` — `projects/<name>.md`: goal, status, to-dos, notes.
-- `profile.ts` — `profile.md`: lasting facts, one line per field, and the birthday: reading it, its stored form, and the day it falls on.
+- `profile.ts` — `profile.md`: lasting facts, one line per field, and the birthday: reading it and its stored form.
 - `persona.ts` — `persona.md`: the adjustable lines and their change log.
 - `recall.ts` — looks up all of the above by kind, name, dates, or keywords.
 - `tidy.ts` — deletes what its date says is over, and shows the model the rest to tidy.
@@ -46,5 +46,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Done (2026-12-07, user choice for the task board's calendar): a dated schedule item is pruned only once it ended before the first of last month, not as soon as its time passes; `recall` marks a past one `(past)`.
 - Done (2026-12-07, user request): `task_set`, the assistant's tool over `tasks.md`, the task board; a finished task stays until the user archives or deletes it on the board (the user's choice).
 - Done (2026-12-12, user request): a repeating item with each time's end and the days it repeats between; reminders come only for its times in that range, the assistant's view leaves out a repeat that has stopped, and the daily pruning removes it once it stopped before the first of last month.
+- Done (2026-12-15, refactor): `scheduleView` decides once per item whether it is over, which with the shared time readings took an 80-item view from 0.30 ms to 0.11 ms; `readText` replaced the copies of the same reader in the settings row, the policy, and the workspace context.
+- Done (2026-12-15, user request): a schedule item's `description` (one line, at most 500 characters), given to `add_schedule` and shown after the title in every line the model reads (`itemLine`).
 - Open: try the tools with the real model and measure what their schemas add to each request.
 - Goal later: a page or tab that shows these records to the user.

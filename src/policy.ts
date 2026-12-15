@@ -52,7 +52,7 @@ import { OwnFailures, ownFailureText } from './host/failure.ts'
 import { assistantSettings } from './shared/settings.ts'
 import { PERSONAS, personaOf } from './shared/personas.ts'
 import type { Person, SandboxMode } from './shared/settings.ts'
-import { ASSISTANT_FOLDER, CALENDAR_FILE, TASKS_FILE, inAssistantFolder } from './shared/files.ts'
+import { CALENDAR_FILE, TASKS_FILE, inAssistantFolder } from './shared/files.ts'
 import { workspaceStore } from './host/records/store.ts'
 import { ensureAssistantFolder } from './host/assistant-folder.ts'
 import { openTasksText } from './host/records/tasks.ts'
@@ -286,12 +286,7 @@ export function apply(ctx: Context, config: Config): void {
   /** @returns one of that folder's record files (in its assistant folder), or undefined while there is none. */
   const fileOf = (agent: AgentLike | undefined, name: string): string | undefined => {
     const cwd = folderOf(agent)
-    if (cwd === undefined) return undefined
-    try {
-      return readFileSync(join(cwd, ASSISTANT_FOLDER, name), 'utf8')
-    } catch {
-      return undefined
-    }
+    return cwd === undefined ? undefined : workspaceStore(cwd).read(name)
   }
   const scheduleOf = (agent: AgentLike | undefined): string | undefined => fileOf(agent, CALENDAR_FILE)
   /** Add one context to the prompt; an empty text leaves it out. */

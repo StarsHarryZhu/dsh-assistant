@@ -188,14 +188,6 @@ export interface CommandsLike {
         }>;
     }): () => void;
 }
-/** A session projection registration (`ProjectionHandle`). */
-export interface ProjectionHandleLike<S> {
-    stateOf(session: SessionLike): S;
-}
-/** `ctx.sessionProjections` (`SessionProjections`); a registration lives as long as the registering context. */
-export interface SessionProjectionsLike {
-    register<S>(definition: unknown): Promise<ProjectionHandleLike<S>> | ProjectionHandleLike<S>;
-}
 /** A session's context pressure; fields stay absent until the host has recorded them. */
 export interface PressureLike {
     readonly pressureTokens?: number | undefined;
