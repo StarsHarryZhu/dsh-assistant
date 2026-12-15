@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { LISTS_FOLDER, readList } from './records/lists.ts'
 import { LOGS_FOLDER, readLog } from './records/logs.ts'
 import { MEMO_FILE, readMemos } from './records/memos.ts'
-import { readText } from './records/store.ts'
+import { readText } from './files.ts'
 import { readProfileZone } from '../shared/time.ts'
 import { ASSISTANT_FOLDER } from '../shared/files.ts'
 

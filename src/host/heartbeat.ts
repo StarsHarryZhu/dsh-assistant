@@ -32,8 +32,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { readJson, writeJson } from './files.ts'
 import { assistantSettings, folderName } from '../shared/settings.ts'
 import type { AssistantSettings, Person } from '../shared/settings.ts'
 import { CLOCK_TIME, addDays, local, weekdayOf, whenText } from '../shared/time.ts'
@@ -280,24 +281,15 @@ export class Heartbeat {
   private stateOf(personId: string): HeartbeatState {
     const known = this.states.get(personId)
     if (known !== undefined) return known
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(readFileSync(this.pathOf(personId), 'utf8'))
-    } catch {
-      // No file yet, or one nobody can read: start over.
-    }
-    const state = readState(parsed)
+    // No file yet, or one nobody can read: start over.
+    const state = readState(readJson(this.pathOf(personId)))
     this.states.set(personId, state)
     return state
   }
 
   private save(personId: string): void {
     try {
-      mkdirSync(this.deps.directory, { recursive: true })
-      const target = this.pathOf(personId)
-      const temporary = `${target}.tmp`
-      writeFileSync(temporary, `${JSON.stringify(this.stateOf(personId), null, 2)}\n`)
-      renameSync(temporary, target)
+      writeJson(this.pathOf(personId), this.stateOf(personId))
     } catch (error) {
       this.deps.warn(`could not store the heartbeat of ${personId}: ${String(error)}`)
     }

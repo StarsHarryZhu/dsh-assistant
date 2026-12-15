@@ -12,8 +12,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { readJson, writeJson } from './files.ts'
 import { folderName } from '../shared/settings.ts'
 import { whenText } from '../shared/time.ts'
 
@@ -125,12 +126,8 @@ export class WorkLedger {
    * @param assistant - the assistant conversation.
    */
   open(assistant: string): void {
-    let stored: Record<string, unknown> | undefined
-    try {
-      stored = JSON.parse(readFileSync(this.pathOf(assistant), 'utf8')) as Record<string, unknown>
-    } catch {
-      // No file yet, or one nobody can read: nothing is known to be cut off.
-    }
+    // No file yet, or one nobody can read: nothing is known to be cut off.
+    const stored = readJson(this.pathOf(assistant)) as Record<string, unknown> | null | undefined
     const list = (value: unknown): WorkEntry[] => (Array.isArray(value) ? value.flatMap(readEntry) : [])
     // A turn cut off twice is the same turn: the latest entry stands for it.
     const left = [...new Map([...list(stored?.left), ...list(stored?.work)].map(entry => [entry.id, entry])).values()]
@@ -157,11 +154,7 @@ export class WorkLedger {
     const book = this.books.get(assistant)
     if (book === undefined) return
     try {
-      mkdirSync(this.deps.directory, { recursive: true })
-      const target = this.pathOf(assistant)
-      const temporary = `${target}.tmp`
-      writeFileSync(temporary, `${JSON.stringify({ launch: this.deps.launch, aliveAt: this.deps.now(), owed: book.owed, left: book.left, work: [...book.work.values()] }, null, 2)}\n`)
-      renameSync(temporary, target)
+      writeJson(this.pathOf(assistant), { launch: this.deps.launch, aliveAt: this.deps.now(), owed: book.owed, left: book.left, work: [...book.work.values()] })
     } catch (error) {
       this.deps.warn(`could not write down what is running: ${String(error)}`)
     }

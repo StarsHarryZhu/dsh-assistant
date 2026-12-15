@@ -47,7 +47,8 @@ import type { DueReminder } from './host/records/calendar.ts'
 import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
 import { editTasks, taskLine } from './host/records/tasks.ts'
-import { RecordStore, readText, workspaceStore } from './host/records/store.ts'
+import { RecordStore, workspaceStore } from './host/records/store.ts'
+import { readText } from './host/files.ts'
 import { FolderLayout, ensureAssistantFolder, moveIntoAssistantFolder } from './host/assistant-folder.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { TaskTracker, settledState, watchSettlements } from './host/task-status.ts'
@@ -600,6 +601,22 @@ export function apply(ctx: Context, config: Config): void {
     if (preset === PRESET_ID) {
       watchdog.observe(session.id, 'assistant', session.id, event.type)
       follow(session, session.id, event)
+      if (event.type === 'session/title' && session.header.parentSession === undefined) {
+        titles.observe(session, (event as { data?: { title?: string; source?: { kind?: string } } }).data)
+      } else if (event.type === 'user/message') {
+        const source = (event as { data?: { source?: { kind?: unknown; clientTimeZone?: unknown } } }).data?.source
+        if (typeof source?.clientTimeZone === 'string') service.markInput(session.id, 'web')
+        if (source?.kind === 'user') {
+          userTurns.add(session.id)
+          const person = service.personForSession(session.id)
+          if (person !== undefined) research.used(person.id)
+        }
+      } else if (event.type === 'turn/start') {
+        userTurns.delete(session.id)
+      } else if (event.type === 'turn/end') {
+        userTurns.delete(session.id)
+        quietPasses.delete(session.id)
+      }
     } else if (preset === WORKER_PRESET_ID) {
       const parent = session.header.parentSession
       if (parent === undefined) watchdog.observe(session.id, 'worker', session.id, event.type)
@@ -612,23 +629,6 @@ export function apply(ctx: Context, config: Config): void {
       }
       // Only a running worker needs its parent; one keeps it while its nested workers may still be running.
       if (event.type === 'turn/end' && !hasWorkers(session.id)) parents.delete(session.id)
-    }
-    if (preset === PRESET_ID && event.type === 'session/title' && session.header.parentSession === undefined) {
-      titles.observe(session, (event as { data?: { title?: string; source?: { kind?: string } } }).data)
-    }
-    if (preset === PRESET_ID && event.type === 'user/message') {
-      const source = (event as { data?: { source?: { kind?: unknown; clientTimeZone?: unknown } } }).data?.source
-      if (typeof source?.clientTimeZone === 'string') service.markInput(session.id, 'web')
-      if (source?.kind === 'user') {
-        userTurns.add(session.id)
-        const person = service.personForSession(session.id)
-        if (person !== undefined) research.used(person.id)
-      }
-    }
-    if (preset === PRESET_ID && event.type === 'turn/start') userTurns.delete(session.id)
-    if (preset === PRESET_ID && event.type === 'turn/end') {
-      userTurns.delete(session.id)
-      quietPasses.delete(session.id)
     }
   }) as never)
   const heartbeat = new Heartbeat({

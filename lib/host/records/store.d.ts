@@ -11,8 +11,6 @@
 export declare const MAX_NAME_CHARS = 60;
 /** @returns the workspace-relative file of a named record: `lists/买菜.md`. */
 export declare function namedFile(folder: string, name: string): string;
-/** @returns a file's text, or undefined when it cannot be read (absent, a folder, no permission). */
-export declare function readText(path: string): string | undefined;
 /** @returns the record files of a workspace: those in its assistant folder. */
 export declare function workspaceStore(cwd: string): RecordStore;
 /** One user's record files, under a root folder (a workspace's assistant folder; tests pass their own). */

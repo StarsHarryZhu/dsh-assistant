@@ -12,7 +12,8 @@
  */
 
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { within } from './files.ts'
 import { ASSISTANT_FOLDER, INBOX_FOLDER, TEMP_FOLDER } from '../shared/files.ts'
 import { WECHAT_FOLDER } from './assistant-folder.ts'
 
@@ -122,7 +123,7 @@ export function copyFromInbox(root: string, file: string, to: string, others: re
   mkdirSync(folder, { recursive: true })
   // A link inside the workspace may point out of it.
   const real = realpathSync(folder)
-  if (![realpathSync(root), ...others].some(base => real === base || real.startsWith(`${base}${sep}`))) return { ok: false, message: `The target must be a folder inside ${where}.` }
+  if (![realpathSync(root), ...others].some(base => within(base, real))) return { ok: false, message: `The target must be a folder inside ${where}.` }
   const name = copyName(basename(source))
   const extension = extname(name)
   const base = name.slice(0, name.length - extension.length)

@@ -24,7 +24,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 ## 3. Contents
 
 - `tools.ts` — the fourteen tool definitions: `add_schedule`, `delete_schedule`, `add_schedule_reminder`, `update_schedule_reminder`, `delete_schedule_reminder`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
-- `store.ts` — one user's files: reads, atomic writes, name-safe paths; `readText`, the one reader of a file that may be absent, which the host modules share.
+- `store.ts` — one user's files: reads, atomic writes, name-safe paths, through the host's `files.ts`.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
 - `calendar.ts` — edits of `schedule.json` (its shapes belong to `shared/schedule-store.ts`): add an item with its reminders, delete one, add, change, or delete a reminder, mark reminders sent, prune (dated items stay until they ended before the first of last month, repeating ones until they stopped before it); the reminders due at a look, the view the assistant reads, and the items of an old `ddl.md`.
 - `lists.ts` — `lists/<name>.md`: groups of things ticked off.
@@ -46,7 +46,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Done (2026-12-07, user choice for the task board's calendar): a dated schedule item is pruned only once it ended before the first of last month, not as soon as its time passes; `recall` marks a past one `(past)`.
 - Done (2026-12-07, user request): `task_set`, the assistant's tool over `tasks.md`, the task board; a finished task stays until the user archives or deletes it on the board (the user's choice).
 - Done (2026-12-12, user request): a repeating item with each time's end and the days it repeats between; reminders come only for its times in that range, the assistant's view leaves out a repeat that has stopped, and the daily pruning removes it once it stopped before the first of last month.
-- Done (2026-12-15, refactor): `scheduleView` decides once per item whether it is over, which with the shared time readings took an 80-item view from 0.30 ms to 0.11 ms; `readText` replaced the copies of the same reader in the settings row, the policy, and the workspace context.
+- Done (2026-12-15, refactor): `scheduleView` decides once per item whether it is over, which with the shared time readings took an 80-item view from 0.30 ms to 0.11 ms; `readText` (now in the host's `files.ts`) replaced the copies of the same reader in the settings row, the policy, and the workspace context.
 - Done (2026-12-15, user request): a schedule item's `description` (one line, at most 500 characters), given to `add_schedule` and shown after the title in every line the model reads (`itemLine`).
 - Open: try the tools with the real model and measure what their schemas add to each request.
 - Goal later: a page or tab that shows these records to the user.

@@ -10,8 +10,9 @@
  * @module dsh-assisstant/host/own-subagents
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
+import { readJson } from './files.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { embed, inject } from '../../vendor/complete-subagent/index.js'
 import type { EmbeddedSubagents, WorkerRequest } from '../../vendor/complete-subagent/index.js'
@@ -130,12 +131,10 @@ export class OwnSubagents {
 
 /** One stored binding's child and parent, or undefined for a file that is not one. */
 function readBinding(path: string): { child: string; parent: string } | undefined {
-  try {
-    const { child, parent } = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-    return typeof child === 'string' && typeof parent === 'string' ? { child, parent } : undefined
-  } catch {
-    return undefined
-  }
+  const value = readJson(path) as Record<string, unknown> | null | undefined
+  const child = value?.child
+  const parent = value?.parent
+  return typeof child === 'string' && typeof parent === 'string' ? { child, parent } : undefined
 }
 
 /**

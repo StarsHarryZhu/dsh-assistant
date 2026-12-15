@@ -10,7 +10,8 @@
  */
 
 import { realpathSync, statSync } from 'node:fs'
-import { basename, isAbsolute, sep } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
+import { within } from './files.ts'
 import type { AssistantSettings, SandboxMode } from '../shared/settings.ts'
 import type { SandboxPolicyLike, SessionLike, WorkspaceRegistryLike } from './types.ts'
 
@@ -30,11 +31,6 @@ function realFolder(path: string): string | undefined {
   } catch {
     return undefined
   }
-}
-
-/** @returns whether a path is a folder or inside it. */
-export function within(folder: string, path: string): boolean {
-  return path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`)
 }
 
 /**

@@ -19,8 +19,7 @@
  * @module dsh-assisstant/host/model-research
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readJson, writeJson } from './files.ts'
 import type { WorkerModel } from '../shared/settings.ts'
 import type { WorkState } from './records/tasks.ts'
 
@@ -254,18 +253,15 @@ export class ModelResearch {
   private load(): ResearchState {
     if (this.state !== undefined) return this.state
     let state: ResearchState = { fingerprints: {}, failed: {} }
-    try {
-      const value = JSON.parse(readFileSync(this.deps.file, 'utf8')) as Partial<ResearchState> & { version?: unknown }
-      if (value.version === 1) {
-        state = {
-          fingerprints: { ...value.fingerprints },
-          failed: { ...value.failed },
-          ...(typeof value.lastAssistant === 'string' ? { lastAssistant: value.lastAssistant } : {}),
-          ...(value.running !== undefined && typeof value.running.worker === 'string' && Array.isArray(value.running.models) ? { running: value.running } : {}),
-        }
+    // No file yet, or a damaged one: start afresh.
+    const value = readJson(this.deps.file) as (Partial<ResearchState> & { version?: unknown }) | null | undefined
+    if (value?.version === 1) {
+      state = {
+        fingerprints: { ...value.fingerprints },
+        failed: { ...value.failed },
+        ...(typeof value.lastAssistant === 'string' ? { lastAssistant: value.lastAssistant } : {}),
+        ...(value.running !== undefined && value.running !== null && typeof value.running.worker === 'string' && Array.isArray(value.running.models) ? { running: value.running } : {}),
       }
-    } catch {
-      // No file yet, or a damaged one: start afresh.
     }
     this.state = state
     return state
@@ -273,10 +269,7 @@ export class ModelResearch {
 
   private save(): void {
     try {
-      mkdirSync(dirname(this.deps.file), { recursive: true })
-      const temp = `${this.deps.file}.${process.pid}.tmp`
-      writeFileSync(temp, `${JSON.stringify({ version: 1, ...this.state }, null, 2)}\n`)
-      renameSync(temp, this.deps.file)
+      writeJson(this.deps.file, { version: 1, ...this.state })
     } catch (error) {
       this.deps.warn(`model research: could not save its state: ${String(error)}`)
     }

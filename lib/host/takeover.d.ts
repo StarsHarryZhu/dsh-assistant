@@ -17,8 +17,6 @@ export interface StandardWorkspace {
     /** Its name in the host's sidebar. */
     readonly title: string;
 }
-/** @returns whether a path is a folder or inside it. */
-export declare function within(folder: string, path: string): boolean;
 /**
  * The standard workspaces an assistant has taken over. A workspace whose folder
  * is gone is left out, and so is one that holds an assistant's own folder (this

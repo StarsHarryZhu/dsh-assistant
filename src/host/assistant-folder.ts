@@ -12,8 +12,9 @@
  * @module dsh-assisstant/host/assistant-folder
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { readJson, writeJson } from './files.ts'
 import { ASSISTANT_FOLDER, CALENDAR_FILE, INBOX_FOLDER, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from '../shared/files.ts'
 import { LISTS_FOLDER } from './records/lists.ts'
 import { LOGS_FOLDER } from './records/logs.ts'
@@ -159,13 +160,7 @@ export class FolderLayout {
 
   /** @param file - the JSON file that remembers the assistants. */
   constructor(private readonly file: string) {
-    let stored: unknown
-    try {
-      stored = JSON.parse(readFileSync(file, 'utf8'))
-    } catch {
-      stored = undefined
-    }
-    const ids = (stored as { laidOut?: unknown } | undefined)?.laidOut
+    const ids = (readJson(file) as { laidOut?: unknown } | null | undefined)?.laidOut
     this.done = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
   }
 
@@ -178,7 +173,6 @@ export class FolderLayout {
   mark(id: string): void {
     if (this.done.has(id)) return
     this.done.add(id)
-    mkdirSync(dirname(this.file), { recursive: true })
-    writeFileSync(this.file, `${JSON.stringify({ laidOut: [...this.done].sort() }, null, 2)}\n`)
+    writeJson(this.file, { laidOut: [...this.done].sort() })
   }
 }
