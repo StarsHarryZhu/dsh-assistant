@@ -8,7 +8,10 @@
  * - contexts: the calendar, the workspace (who it is, profile, persona,
  *   projects), the schedule from `.assistant/schedule.json`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
- *   it is not the default, and the heartbeat with the quiet hours;
+ *   it is not the default, the standard workspaces it took over, and the
+ *   heartbeat with the quiet hours;
+ * - the standard workspaces it took over, registered as writable folders of its
+ *   conversation (`host/takeover.ts`);
  * - the clock, every few minutes, in the user's own time zone;
  * - the permission pin (the sandbox mode the assistant's IM tab chose, never
  *   ask); the model and effort are whatever the composer chose for this

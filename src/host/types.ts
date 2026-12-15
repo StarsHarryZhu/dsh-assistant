@@ -184,6 +184,28 @@ export interface CompactionLike {
   compactNow(agent: AgentLike, signal: AbortSignal): Promise<unknown>
 }
 
+/** `ctx.sandboxPolicy` (`SandboxPolicyService` of `@deepseek-ai/dsh-sandbox-policy`). */
+export interface SandboxPolicyLike {
+  /**
+   * Let one live session's `workspace-write` calls also modify a folder.
+   * @returns the disposer of this registration alone; registrations are not saved and end with the registering context.
+   */
+  registerWritableRoot(session: SessionLike, directory: string): () => void
+}
+
+/** One registered workspace (`Workspace` of `@deepseek-ai/dsh-workspace`). */
+export interface WorkspaceRecordLike {
+  /** Canonical folder: the real path given when it was registered. */
+  readonly path: string
+  readonly title: string
+}
+
+/** `ctx.workspaceRegistry` (`WorkspaceRegistry` of `@deepseek-ai/dsh-workspace`): the host's standard workspaces. */
+export interface WorkspaceRegistryLike {
+  /** The registered workspaces, in the sidebar's order. */
+  list(): readonly WorkspaceRecordLike[]
+}
+
 /** What the assistant's own im-robot (`own-wechat.ts`) reports and takes; its types come from the vendored copy. */
 export type { BindingStatus as ImBindingStatus, LoginState as ImLoginState } from '../../vendor/im-robot/types.js'
 

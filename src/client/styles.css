@@ -82,6 +82,12 @@
 .dsa-field { display: flex; flex-direction: column; gap: 4px; max-width: 360px; font-size: 13px; }
 .dsa-field > span:first-child { font-weight: 500; }
 .dsa-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+/* The standard workspaces: always drawn, whichever takeover is chosen, so nothing below moves; long lists scroll. */
+.dsa-takeover-list { display: flex; flex-direction: column; gap: 6px; max-width: 360px; max-height: 240px; overflow-y: auto; }
+.dsa-takeover-list .dsa-check { display: flex; min-width: 0; }
+.dsa-takeover-list .dsa-check > span { flex: none; }
+.dsa-takeover-list .dsa-check > .dsa-takeover-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary, #666); font-size: 12px; }
+.dsa-takeover-list .dsa-check:has(input:disabled) { cursor: default; }
 .dsa-text {
   box-sizing: border-box;
   width: 100%;

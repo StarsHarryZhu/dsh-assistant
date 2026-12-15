@@ -248,7 +248,7 @@ describe('the assistant prompt', () => {
     expect(assistant).toContain('**WeChat writes its built-in emoji as their names in brackets**')
     expect(assistant).toContain('`[Onlooker]`')
     expect(assistant).toContain('**Sending files**: to send them a picture, a video, or a document, call `im_route` with send true and `files`')
-    expect(assistant).toContain('Only files inside the workspace can go')
+    expect(assistant).toContain('Only files inside the workspace (the inbox `IM/WeChat/` included) or a standard workspace you took over can go')
     expect(assistant).toContain('Voice messages cannot be sent; an audio file goes as a file.')
   })
 
@@ -260,7 +260,15 @@ describe('the assistant prompt', () => {
   it('keeps its own files in .assistant/ and workers\' work out of it', () => {
     expect(assistant).toContain('**Everything you keep is in the workspace\'s `.assistant/` folder**')
     expect(assistant).toContain('Never start a worker in it or have a worker write there.')
-    expect(assistant).toContain('What a worker makes for the user goes in the workspace, where they can see it, never in `.assistant/`.')
+    expect(assistant).toContain('What a worker makes for the user goes in the workspace, or in that standard workspace, where they can see it, never in `.assistant/`.')
+  })
+
+  it('works in the standard workspaces it took over as in its own folder, and nowhere else', () => {
+    expect(assistant).toContain('for work in one of the standard workspaces you took over (the context lists them when you have any), give that folder, or a folder inside it.')
+    expect(assistant).toContain('You can only ever grant paths inside this user\'s workspace folder and the standard workspaces you took over')
+    expect(assistant).toContain('- **Allow** a path inside the workspace folder (or a standard workspace you took over) that the task plainly needs.')
+    expect(assistant).toContain('You serve only this user, only in this workspace and the standard workspaces you took over.')
+    expect(worker).toContain('Your folder may be one the user also works in at the same time, in other conversations of this app: change only what the task needs, and never delete, move, or reorganize their files unasked.')
   })
 
   it('copies a chat app\'s files out of the inbox before anyone works on them, as outside content', () => {

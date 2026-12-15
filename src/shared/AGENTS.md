@@ -12,7 +12,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 
 ## 3. Contents
 
-- `settings.ts` — ids, defaults, data shapes, readers, and the folder-name rule.
+- `settings.ts` — ids, defaults, data shapes (the standard workspaces an assistant takes over among them), readers, and the folder-name rule.
 - `record-tools.ts` — the names of the assistant conversation's own tools and the plain titles of their calls.
 - `silent.ts` — the reply a turn with nothing to say gives, which the browser half hides.
 - `peak.ts` — DeepSeek's peak hours: the default, reading and writing the setting, the stretch an instant falls in, the next off-peak instant, and the coming stretches.

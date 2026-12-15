@@ -156,7 +156,7 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
         files: {
           type: 'array',
           items: { type: 'string' },
-          description: `Only with send true: up to ${MAX_OUTBOUND_FILES} files in the workspace to send after the reply, by their path in the workspace. `
+          description: `Only with send true: up to ${MAX_OUTBOUND_FILES} files in the workspace to send after the reply, by their path in the workspace (or by their full path in a standard workspace you took over). `
             + 'Pictures (png, jpg, gif, webp, bmp) show as pictures, mp4 and mov as videos, anything else as a file to open; at most 100 MB each. Voice messages cannot be sent.',
         },
       },
@@ -168,7 +168,7 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
         let paths: readonly string[] = []
         if (files.length > 0) {
           if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace, so no file can be sent.' }
-          const checked = outboundFiles(person.cwd, files)
+          const checked = outboundFiles(person.cwd, files, deps.service.takenOver(person).map(workspace => workspace.path))
           if (!checked.ok) return { ok: false, message: `${checked.message} Nothing was routed; call again with the files that can go.` }
           paths = checked.paths
         }
@@ -350,13 +350,13 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
       description: `Copy a file the user sent from a chat app out of ${inAssistantFolder(INBOX_FOLDER)}/ (or a picture from ${inAssistantFolder(TEMP_FOLDER)}/) into a folder of the workspace, before you or a worker use it. Files there are removed after some days, so nobody works on them there.`,
       parameters: {
         file: { type: 'string', required: true, description: 'The file: the path their message gave, or its name in the WeChat inbox.' },
-        to: { type: 'string', required: true, description: 'The folder, relative to the workspace, such as projects/装修 or files. Created when missing; never inside .assistant/.' },
+        to: { type: 'string', required: true, description: 'The folder, relative to the workspace, such as projects/装修 or files, or the full path of a folder in a standard workspace you took over. Created when missing; never inside .assistant/.' },
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('media_copy', args)),
       execute: (args, exec) => run(exec, (person) => {
         if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace.' }
-        return copyFromInbox(person.cwd, args.file, args.to)
+        return copyFromInbox(person.cwd, args.file, args.to, deps.service.takenOver(person).map(workspace => workspace.path))
       }),
     }),
     defineTool({

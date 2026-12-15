@@ -46,6 +46,16 @@ export declare const DEFAULT_WORKER_MODELS: readonly WorkerModel[];
 export declare const SANDBOX_MODES: readonly ["read-only", "workspace-write", "danger-full-access"];
 /** One of `SANDBOX_MODES`. */
 export type SandboxMode = typeof SANDBOX_MODES[number];
+/**
+ * How much of the host's standard workspaces (the folders registered for its
+ * ordinary conversations) an assistant takes over: none, the ones ticked in its
+ * settings tab, or every one, those registered later included.
+ */
+export declare const TAKEOVER_MODES: readonly ["none", "some", "all"];
+/** One of `TAKEOVER_MODES`. */
+export type TakeoverMode = typeof TAKEOVER_MODES[number];
+/** The most standard workspaces an assistant keeps ticked. */
+export declare const MAX_TAKEOVER_PATHS = 500;
 export declare const ASSISTANT_DEFAULTS: {
     readonly sandboxMode: "workspace-write";
     readonly reminderLeadMinutes: 30;
@@ -60,6 +70,7 @@ export declare const ASSISTANT_DEFAULTS: {
     readonly wechatMediaDays: 30;
     readonly birthdayGreeting: false;
     readonly persona: "assistant";
+    readonly takeover: "none";
 };
 /** The settings each assistant has for itself. */
 export interface AssistantSettings {
@@ -89,6 +100,10 @@ export interface AssistantSettings {
     readonly birthdayGreeting: boolean;
     /** The tone the assistant talks in: a persona id (`personas.ts`). */
     readonly persona: string;
+    /** Which standard workspaces the assistant's workers may work in besides its own folder. */
+    readonly takeover: TakeoverMode;
+    /** The standard workspaces ticked for `takeover: 'some'`, by their folder; absent when none is. */
+    readonly takeoverPaths?: readonly string[];
 }
 /** The shortest WeChat message the settings allow (im-robot's own minimum). */
 export declare const MIN_WECHAT_REPLY_CHARS = 10;

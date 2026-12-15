@@ -69,7 +69,9 @@ import type {
   SessionLike,
   SessionTitleLike,
   SettingsLike,
+  WorkspaceRegistryLike,
 } from './host/types.ts'
+import { takenOverWorkspaces } from './host/takeover.ts'
 import { WechatLink } from './host/wechat-link.ts'
 import { WorkLedger, launchId } from './host/unfinished.ts'
 import type { TurnEnd } from './host/unfinished.ts'
@@ -143,6 +145,7 @@ interface HostContext {
   get(name: 'schedule'): ScheduleLike | undefined
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
+  get(name: 'workspaceRegistry'): WorkspaceRegistryLike | undefined
   get(name: 'llm'): { resolveModelInfo?(provider: string, model: string): Promise<Parameters<typeof fingerprintOf>[0]> } | undefined
   on(name: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): () => void
 }
@@ -281,6 +284,7 @@ export function apply(ctx: Context, config: Config): void {
       const windows = offPeakWork ? parsePeakHours(peakHours) : undefined
       return windows === undefined || windows.length === 0 ? undefined : windows
     },
+    takenOver: person => takenOverWorkspaces(assistantSettings(person), host.get('workspaceRegistry'), people.map(entry => entry.cwd)),
     wakes: person => heartbeat.wakes(person.id),
     addWake: (person, wake) => heartbeat.addWake(person.id, wake),
     beatNotes: person => heartbeat.notes(person.id),

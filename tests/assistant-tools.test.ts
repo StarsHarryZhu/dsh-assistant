@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assistantTools } from '../src/host/assistant-tools.ts'
 import { copyFromInbox, inboxPath, copyName, pruneOldFiles } from '../src/host/inbox.ts'
-import { MAX_OUTBOUND_FILE_BYTES, outboundFiles } from '../src/host/outbound.ts'
+import { MAX_OUTBOUND_FILE_BYTES, outboundFiles, workspaceName } from '../src/host/outbound.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { recordToolTitle } from '../src/shared/record-tools.ts'
 import type { WakeRequest } from '../src/host/heartbeat.ts'
@@ -132,6 +132,18 @@ describe('outboundFiles', () => {
       expect(outboundFiles(root, [path]), path).toMatchObject({ ok: false })
     }
     expect(outboundFiles(root, ['link.txt'])).toMatchObject({ message: expect.stringContaining('outside the workspace') })
+  })
+
+  it('takes files in a standard workspace the assistant took over, by their full path', () => {
+    const course = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-course-')))
+    writeFileSync(join(course, 'hw1.pdf'), 'pdf')
+    expect(outboundFiles(root, [join(course, 'hw1.pdf'), 'a.png'], [course])).toEqual({ ok: true, paths: [join(course, 'hw1.pdf'), join(realpathSync(root), 'a.png')] })
+    expect(outboundFiles(root, [join(course, 'hw1.pdf')])).toMatchObject({ ok: false, message: expect.stringContaining('outside the workspace.') })
+    const other = mkdtempSync(join(tmpdir(), 'dsa-other-'))
+    writeFileSync(join(other, 'x.pdf'), 'pdf')
+    expect(outboundFiles(root, [join(other, 'x.pdf')], [course])).toMatchObject({ ok: false, message: expect.stringContaining('the standard workspaces you took over') })
+    expect(workspaceName(root, join(course, 'hw1.pdf'))).toBe(join(course, 'hw1.pdf'))
+    expect(workspaceName(root, join(realpathSync(root), 'a.png'))).toBe('a.png')
   })
 
   it('refuses folders, empty and missing files, too many, and anything over 100 MB', () => {
@@ -384,6 +396,18 @@ describe('media_copy', () => {
     expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.assistant').ok).toBe(false)
     expect(copyFromInbox(root, '20261105-213502-报告.pdf', '.assistant/projects').ok).toBe(false)
     expect(readdirSync(inbox(root))).toEqual(['20261105-213502-报告.pdf'])
+  })
+
+  it('copies into a standard workspace the assistant took over, by its full path, and nowhere else outside', () => {
+    const root = workspace()
+    const course = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-course-')))
+    const result = copyFromInbox(root, '20261105-213502-报告.pdf', join(course, 'hw'), [course])
+    expect(result).toEqual({ ok: true, message: `Copied to ${join(course, 'hw', '报告.pdf')}. Work on that copy, never on the file in .assistant/.` })
+    expect(readFileSync(join(course, 'hw', '报告.pdf'), 'utf8')).toBe('content')
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', join(course, 'hw'))).toMatchObject({ ok: false, message: expect.stringContaining('inside the workspace') })
+    const other = mkdtempSync(join(tmpdir(), 'dsa-other-'))
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', other, [course])).toMatchObject({ ok: false, message: expect.stringContaining('a standard workspace you took over') })
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', 'docs', [course]).message).toContain('Copied to docs/报告.pdf.')
   })
 
   it('does not follow a link out of the workspace', () => {

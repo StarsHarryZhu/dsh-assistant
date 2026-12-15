@@ -46,11 +46,12 @@ export interface CopyOutcome {
 }
 /**
  * Copy a file out of the chat inbox (or the assistant folder's `temp/`) into a
- * folder of the workspace, under a free name. The original stays for the
- * inbox's own clean-up.
+ * folder of the workspace, or of a standard workspace the assistant took over,
+ * under a free name. The original stays for the inbox's own clean-up.
  * @param root - the workspace folder.
  * @param file - the file: its path from the workspace, its full path, or its name in WeChat's inbox.
- * @param to - a folder inside the workspace and outside the assistant folder, created when missing.
+ * @param to - a folder inside the workspace and outside the assistant folder, or by its full path inside a taken-over workspace; created when missing.
+ * @param others - the standard workspaces the assistant took over, as real folders.
  * @returns where the copy went, or why there is none.
  */
-export declare function copyFromInbox(root: string, file: string, to: string): CopyOutcome;
+export declare function copyFromInbox(root: string, file: string, to: string, others?: readonly string[]): CopyOutcome;

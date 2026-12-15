@@ -56,7 +56,7 @@ describe('the assistant policy', () => {
     expect(sections.map(section => section.name)).toEqual([SECTION.assistant, PERSONA_SECTION])
     expect(sections[0]?.text).toContain('records yourself, everything else to workers')
     expect(contexts.map(context => context.name)).toEqual([
-      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
+      'dsh-assisstant:calendar', 'dsh-assisstant:workspace', 'dsh-assisstant:schedule', 'dsh-assisstant:balance', 'dsh-assisstant:channel', 'dsh-assisstant:permission', 'dsh-assisstant:takeover', 'dsh-assisstant:delegation', 'dsh-assisstant:tasks', 'dsh-assisstant:failure', 'dsh-assisstant:off-peak', 'dsh-assisstant:heartbeat',
     ])
     expect(tools.scoped.map(tool => tool.name).sort()).toEqual(['add_schedule', 'add_schedule_reminder', 'balance_check', 'brief_set', 'delete_schedule', 'delete_schedule_reminder', 'heartbeat_note', 'im_route', 'list_update', 'log_add', 'media_copy', 'memo_set', 'persona_set', 'profile_set', 'project_update', 'quiet_set', 'recall', 'record_delete', 'schedule_image', 'task_set', 'update_schedule_reminder', 'wake_after', 'wake_cancel'])
     expect(commands.map(command => command.name)).toEqual(['ddl'])
@@ -121,6 +121,40 @@ describe('the assistant policy', () => {
     end({ kind: 'error' })
     expect(told()).toContain('the host gave no words for it')
     expect(mount('worker').contexts.map(context => context.name)).not.toContain('dsh-assisstant:failure')
+  })
+
+  it('makes the standard workspaces it took over writable for its conversation alone, follows the settings, and tells it', async () => {
+    const registered: { session: unknown; folder: string; live: boolean }[] = []
+    const sandboxPolicy = {
+      registerWritableRoot: (session: unknown, folder: string) => {
+        const entry = { session, folder, live: true }
+        registered.push(entry)
+        return () => { entry.live = false }
+      },
+    }
+    let taken = [{ path: '/u/SBU/CSE220', title: 'CSE220' }]
+    const service = Object.assign(fakeService({}, [{ id: 'mom', name: '阿福', cwd: '/nowhere', sessionId: 'r1' }]), { takenOver: () => taken })
+    const { ctx, contexts } = mount('assistant', { services: { dshAssisstant: service, sandboxPolicy } })
+    const live = (session: unknown) => registered.filter(entry => entry.live && entry.session === session).map(entry => entry.folder)
+    const root = fakeAgent(fakeSession('r1'))
+    const child = fakeAgent(fakeSession('w1', { parentSession: 'r1' }))
+    ctx.emit('agent/created', { agent: root })
+    ctx.emit('agent/created', { agent: child })
+    expect(live(root.session)).toEqual(['/u/SBU/CSE220'])
+    expect(live(child.session)).toEqual([])
+    const told = (): string => contexts.find(context => context.name === 'dsh-assisstant:takeover')?.text({ agent: root }) ?? 'missing'
+    expect(told()).toContain('- CSE220: /u/SBU/CSE220')
+    // A change of the settings reaches the conversation before its next step.
+    taken = [{ path: '/u/projects/site', title: 'site' }]
+    const hooks = ctx.listeners.get('agent/pre-step') as unknown as ((input: unknown, next: () => Promise<{ kind: string }>) => Promise<{ kind: string }>)[]
+    for (const hook of hooks) await hook({ agent: root }, async () => ({ kind: 'continue' }))
+    expect(live(root.session)).toEqual(['/u/projects/site'])
+    expect(told()).toContain('- site: /u/projects/site')
+    taken = []
+    expect(told()).toBe('')
+    ctx.emit('agent/disposed', { agent: root })
+    expect(registered.filter(entry => entry.live)).toEqual([])
+    expect(mount('worker').contexts.map(context => context.name)).not.toContain('dsh-assisstant:takeover')
   })
 
   it('pins permissions and the model on the assistant conversation only', async () => {

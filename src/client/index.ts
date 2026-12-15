@@ -43,6 +43,7 @@ import type {
 import { rememberAssistant } from './assistants.ts'
 import { createBoardView } from './board.tsx'
 import { hideSessionRows, hideWorkspaceMembers } from './hidden-sessions.ts'
+import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { createImView } from './im.tsx'
 import { en, fallbackT, zh } from './locales.ts'
 import { createMainPage } from './page.tsx'
@@ -145,6 +146,8 @@ export function apply(ctx: ClientContextLike): void {
     })
   })
   let directories: ModelDirectoriesLike | undefined
+  /** The host's standard workspaces, for the settings tab's takeover list. */
+  let workspaceList: SnapshotStoreLike<WorkspaceListLike> | undefined
   guard('model directories', () => {
     ctx.inject?.(['modelDirectories'], (scope) => {
       const service = scope.get?.('modelDirectories') as ModelDirectoriesLike | undefined
@@ -157,6 +160,13 @@ export function apply(ctx: ClientContextLike): void {
       const service = (scope.get?.('remote') as { session?: RemoteSessionLike } | undefined)?.session
       session = service
       scope.effect?.(() => () => { if (session === service) session = undefined }, `${PLUGIN_ID}: remote session`)
+    })
+  })
+  guard('standard workspaces', () => {
+    ctx.inject?.(['workspaces'], (scope) => {
+      const list = (scope.get?.('workspaces') as WorkspacesLike | undefined)?.list
+      workspaceList = list
+      scope.effect?.(() => () => { if (workspaceList === list) workspaceList = undefined }, `${PLUGIN_ID}: standard workspaces`)
     })
   })
   guard('workspace files', () => {
@@ -226,6 +236,7 @@ export function apply(ctx: ClientContextLike): void {
           const navigation = ctx.get?.('pluginNavigation') as PluginNavigationLike | undefined
           return navigation === undefined ? undefined : () => { navigation.openBundle(PACKAGE_NAME) }
         },
+        workspaces: () => workspaceList,
       })
       const Switcher = createSwitcher({ form, workspace, createAssistant: () => { createRequested = true; openPage() } })
       const registerViews = (): (() => void) => {

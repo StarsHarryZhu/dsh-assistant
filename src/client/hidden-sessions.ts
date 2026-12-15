@@ -23,15 +23,16 @@ export interface SessionListLike {
   readonly byId: Readonly<Record<string, SessionRowLike | undefined>>
 }
 
-/** `ctx.workspaces.list`'s snapshot. */
+/** `ctx.workspaces.list`'s snapshot: the host's standard workspaces (`WorkspaceView`). */
 export interface WorkspaceListLike {
-  readonly items: readonly { readonly sessionIds: readonly string[] }[]
+  readonly items: readonly { readonly sessionIds: readonly string[]; readonly path?: string; readonly title?: string }[]
 }
 
 /** A store of the host's page. `set` exists on the session list only. */
 export interface SnapshotStoreLike<T> {
   getSnapshot(): T
   set?(next: T): void
+  subscribe?(listener: () => void): () => void
 }
 
 /**

@@ -365,16 +365,16 @@ describe('the browser half', () => {
   it('puts an assistant\'s own settings back to the defaults after asking, keeping its name and temporary quiet hours', async () => {
     const until = Date.now() + 3_600_000
     const person = { id: 'a1', name: '阿福', address: '妈妈', cwd: '/w', sessionId: 's-a1' }
-    const { form } = fakeForm({ people: [{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', tempQuietFrom: 1, tempQuietUntil: until } }] })
+    const { form } = fakeForm({ people: [{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', takeover: 'some', takeoverPaths: ['/u/x'], tempQuietFrom: 1, tempQuietUntil: until } }] })
     const fake = fakeSessions()
     const { find } = loadClient(form, { sessions: fake.sessions })
     fake.show('s-a1')
     const Tab = find('conversation.view', 'dsh-assisstant-settings')
     render(<Tab sessionId="s-a1" />)
     fireEvent.click(screen.getByText('恢复默认'))
-    expect(screen.getByText('把「阿福」自己的设置都恢复成默认值？权限回到「工作区写入」；名字、称呼和工作区不变。')).toBeTruthy()
+    expect(screen.getByText('把「阿福」自己的设置都恢复成默认值？权限回到「工作区写入」，不再接管标准工作区；名字、称呼和工作区不变。')).toBeTruthy()
     fireEvent.click(screen.getByText('取消'))
-    expect(peopleOf(form)).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', tempQuietFrom: 1, tempQuietUntil: until } }])
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', takeover: 'some', takeoverPaths: ['/u/x'], tempQuietFrom: 1, tempQuietUntil: until } }])
     fireEvent.click(screen.getByText('恢复默认'))
     await act(async () => { fireEvent.click(screen.getAllByText('恢复默认').at(-1) as HTMLElement) })
     expect(peopleOf(form)).toEqual([{ ...person, settings: { tempQuietFrom: 1, tempQuietUntil: until } }])
@@ -400,6 +400,46 @@ describe('the browser half', () => {
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only' } }])
     await autosave()
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 30, sandboxMode: 'read-only' } }])
+  })
+
+  it('takes over none, the ticked, or all standard workspaces from the settings tab, never one holding an assistant\'s folder', async () => {
+    const person = { id: 'a1', name: '阿福', cwd: '/u/Documents/assistant', sessionId: 's-a1' }
+    const { form, mutations } = fakeForm({ people: [person] })
+    const fake = fakeSessions()
+    const list = observable({
+      items: [
+        { workspaceId: 'w1', path: '/u/SBU/CSE220', title: 'CSE220', sessionIds: [] },
+        { workspaceId: 'w2', path: '/u/projects/site', title: 'site', sessionIds: [] },
+        { workspaceId: 'w3', path: '/u/Documents', title: 'Documents', sessionIds: [] },
+      ],
+    })
+    const { find } = loadClient(form, { sessions: fake.sessions, workspaces: { list } })
+    fake.show('s-a1')
+    const Tab = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Tab sessionId="s-a1" />)
+    expect(screen.getByRole('heading', { name: '标准工作区' })).toBeTruthy()
+    const box = (path: string) => screen.getByTitle(path).querySelector('input') as HTMLInputElement
+    const states = () => ['/u/SBU/CSE220', '/u/projects/site', '/u/Documents'].map(path => [box(path).checked, box(path).disabled])
+    expect(screen.getByDisplayValue('不接管')).toBeTruthy()
+    expect(screen.getByText('员工只在助理自己的工作区里干活。')).toBeTruthy()
+    expect(states()).toEqual([[false, true], [false, true], [false, true]])
+    expect(screen.getByText('含有助理的文件夹，不能接管')).toBeTruthy()
+    fireEvent.change(screen.getByDisplayValue('不接管'), { target: { value: 'some' } })
+    expect(states()).toEqual([[false, false], [false, false], [false, true]])
+    await act(async () => { fireEvent.click(box('/u/SBU/CSE220')) })
+    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { takeoverPaths: ['/u/SBU/CSE220'] } }])
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { takeoverPaths: ['/u/SBU/CSE220'], takeover: 'some' } }])
+    expect(states()).toEqual([[true, false], [false, false], [false, true]])
+    await act(async () => { fireEvent.click(box('/u/SBU/CSE220')) })
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { takeover: 'some' } }])
+    fireEvent.change(screen.getByDisplayValue('部分接管（勾选）'), { target: { value: 'all' } })
+    expect(states()).toEqual([[true, true], [true, true], [false, true]])
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...person, settings: { takeover: 'all' } }])
+    // A workspace registered later shows at once.
+    act(() => { list.set({ items: [...list.getSnapshot().items, { workspaceId: 'w4', path: '/u/AMS310', title: 'AMS310', sessionIds: [] }] }) })
+    expect(box('/u/AMS310').checked).toBe(true)
   })
 
   it('deletes an assistant from its settings tab after an inline confirmation, and leaves its conversation', async () => {

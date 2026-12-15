@@ -2,15 +2,16 @@
  * The settings pages, laid out alike: the settings every assistant shares on
  * the Plugins screen (worker models, compaction, the balance reminder, persona
  * and profile limits, and DeepSeek's peak hours), and each assistant's own in its conversation's settings
- * tab (its name, form of address, and persona, its permission, schedule, heartbeat and birthday greeting, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
+ * tab (its name, form of address, and persona, its permission, the standard workspaces it takes over, schedule, heartbeat and birthday greeting, quiet hours, watchdog, WeChat, and removing it). Each saves a change on its own
  * through the host's settings form of the row, and offers to put its settings
  * back to the defaults.
  * @module dsh-assisstant/client/settings
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { COMPACT_RATIO_RANGE, DEFAULTS, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MAX_WECHAT_MEDIA_DAYS, MIN_WATCHDOG_MINUTES, MIN_WECHAT_REPLY_CHARS, assistantSettings, readWorkerModels } from '../shared/settings.ts'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { COMPACT_RATIO_RANGE, DEFAULTS, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MAX_WECHAT_MEDIA_DAYS, MIN_WATCHDOG_MINUTES, MIN_WECHAT_REPLY_CHARS, TAKEOVER_MODES, assistantSettings, readWorkerModels } from '../shared/settings.ts'
 import type { Person, WorkerModel } from '../shared/settings.ts'
+import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { formatPeakHours, parsePeakHours } from '../shared/peak.ts'
 import { PERSONAS } from '../shared/personas.ts'
 import { assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
@@ -320,6 +321,8 @@ export interface AssistantSettingsDeps {
   openPage(): void
   /** Open the settings every assistant shares, when the host can. */
   sharedSettings(): (() => void) | undefined
+  /** The host's standard workspaces, once the page has them. */
+  workspaces?(): SnapshotStoreLike<WorkspaceListLike> | undefined
 }
 
 /** Build the `conversation.view` component of the settings tab. */
@@ -333,9 +336,9 @@ export function createAssistantSettings(deps: AssistantSettingsDeps) {
   }
 }
 
-/** @returns the stored name, form of address, and settings of one assistant, as the tab shows them. */
+/** @returns the stored name, form of address, and settings of one assistant, as the tab shows them; the ticked workspaces have their own list. */
 function assistantValues(person: Person): Record<string, Value> {
-  const settings = Object.entries(assistantSettings(person)).filter((entry): entry is [string, Value] => entry[1] !== undefined)
+  const settings = Object.entries(assistantSettings(person)).filter((entry): entry is [string, Value] => ['string', 'number', 'boolean'].includes(typeof entry[1]))
   return { name: person.name, address: person.address ?? '', ...Object.fromEntries(settings) }
 }
 
@@ -394,6 +397,11 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
         <h3>{t('settings.group.permission')}</h3>
         <PermissionSetting view={view} person={person} form={deps.form} t={t} />
       </section>
+      <section className="dsa-group">
+        <h3>{t('settings.group.takeover')}</h3>
+        <TakeoverSetting view={view} person={person} mode={String(values.takeover)} store={deps.workspaces?.()} form={deps.form} t={t}
+          onMode={(mode) => { auto.change('takeover', mode) }} />
+      </section>
       {ASSISTANT_GROUPS.map(group => (
         <section key={group} className="dsa-group">
           <h3>{t(`settings.group.${group}`)}</h3>
@@ -421,6 +429,77 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
         )
         : <div className="dsa-row"><button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('settings.delete.assistant')}</button></div>}
     </div>
+  )
+}
+
+/** Never changes: for a store the page does not have yet. */
+const NO_LISTENER = (): (() => void) => () => {}
+
+/** @returns whether a folder is the given one or inside it, by its spelling. */
+function holds(folder: string, path: string): boolean {
+  return path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`)
+}
+
+/**
+ * Which of the host's standard workspaces the assistant's workers may work in:
+ * none, the ones ticked here, or all. The list is always drawn, whatever is
+ * chosen, so nothing below it moves; a tick is saved at once.
+ */
+function TakeoverSetting(props: {
+  view: AssistantsView
+  person: Person
+  mode: string
+  store: SnapshotStoreLike<WorkspaceListLike> | undefined
+  form: ConfigFormLike
+  onMode: (mode: string) => void
+  t: Translate
+}): ReactNode {
+  const { view, person, mode, store, form, t } = props
+  const snapshot = useSyncExternalStore(store?.subscribe === undefined ? NO_LISTENER : listener => store.subscribe!(listener), () => store?.getSnapshot())
+  const [failed, setFailed] = useState(false)
+  const ticked = new Set(assistantSettings(person).takeoverPaths ?? [])
+  const workspaces = (snapshot?.items ?? []).flatMap(item => (typeof item.path === 'string' ? [{ path: item.path, title: item.title ?? item.path }] : []))
+  const toggle = (path: string, on: boolean): void => {
+    setFailed(false)
+    // Over what is stored at this moment, so two quick ticks both stay.
+    const current = assistantsView(form.getSnapshot())
+    const paths = new Set(assistantSettings(current.people.find(entry => entry.id === person.id)).takeoverPaths ?? [])
+    if (on) paths.add(path)
+    else paths.delete(path)
+    patchAssistant(form, current, person.id, { settings: { takeoverPaths: paths.size === 0 ? undefined : [...paths] } })
+      .then((ok) => { setFailed(!ok) }, () => { setFailed(true) })
+  }
+  const field: Field = {
+    key: 'takeover',
+    kind: 'select',
+    group: 'takeover',
+    options: TAKEOVER_MODES.map(value => ({ value, label: t(`settings.takeover.${value}`), description: t(`settings.takeover.${value}.hint`) })),
+  }
+  return (
+    <>
+      <FieldInput field={field} value={mode} label={t('settings.takeover')} onChange={(value) => { props.onMode(String(value)) }} />
+      {workspaces.length === 0
+        ? <p className="dsa-note">{t('settings.takeover.empty')}</p>
+        : (
+          <div className="dsa-takeover-list">
+            {workspaces.map((workspace) => {
+              // A workspace holding an assistant's folder would hand that assistant's records to workers.
+              const blocked = view.people.some(entry => entry.cwd !== undefined && holds(workspace.path, entry.cwd))
+              const checked = !blocked && (mode === 'all' || (mode === 'some' && ticked.has(workspace.path)))
+              return (
+                <label key={workspace.path} className="dsa-check" title={workspace.path}>
+                  <input type="checkbox" checked={checked} disabled={blocked || mode !== 'some' || !view.writable}
+                    onChange={(event) => { toggle(workspace.path, event.target.checked) }} />
+                  <span>{workspace.title}</span>
+                  <span className="dsa-takeover-path">{blocked ? t('settings.takeover.holdsAssistant') : workspace.path}</span>
+                </label>
+              )
+            })}
+          </div>
+        )}
+      <p className="dsa-note">{t('settings.takeover.note')}</p>
+      {failed && <p className="dsa-error">{t('im.failed')}</p>}
+    </>
   )
 }
 

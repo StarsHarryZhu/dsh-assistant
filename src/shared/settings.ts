@@ -60,6 +60,19 @@ export const SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-acces
 /** One of `SANDBOX_MODES`. */
 export type SandboxMode = typeof SANDBOX_MODES[number]
 
+/**
+ * How much of the host's standard workspaces (the folders registered for its
+ * ordinary conversations) an assistant takes over: none, the ones ticked in its
+ * settings tab, or every one, those registered later included.
+ */
+export const TAKEOVER_MODES = ['none', 'some', 'all'] as const
+
+/** One of `TAKEOVER_MODES`. */
+export type TakeoverMode = typeof TAKEOVER_MODES[number]
+
+/** The most standard workspaces an assistant keeps ticked. */
+export const MAX_TAKEOVER_PATHS = 500
+
 export const ASSISTANT_DEFAULTS = {
   sandboxMode: 'workspace-write',
   reminderLeadMinutes: 30,
@@ -74,6 +87,7 @@ export const ASSISTANT_DEFAULTS = {
   wechatMediaDays: 30,
   birthdayGreeting: false,
   persona: DEFAULT_PERSONA,
+  takeover: 'none',
 } as const
 
 /** The settings each assistant has for itself. */
@@ -104,6 +118,10 @@ export interface AssistantSettings {
   readonly birthdayGreeting: boolean
   /** The tone the assistant talks in: a persona id (`personas.ts`). */
   readonly persona: string
+  /** Which standard workspaces the assistant's workers may work in besides its own folder. */
+  readonly takeover: TakeoverMode
+  /** The standard workspaces ticked for `takeover: 'some'`, by their folder; absent when none is. */
+  readonly takeoverPaths?: readonly string[]
 }
 
 /** The shortest WeChat message the settings allow (im-robot's own minimum). */
@@ -271,6 +289,19 @@ function mediaDays(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_WECHAT_MEDIA_DAYS ? value : undefined
 }
 
+/** @returns the absolute folders, without repeats, or undefined when none is left. */
+function folders(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const paths: string[] = []
+  for (const entry of value as unknown[]) {
+    const path = text(entry)
+    if (path === undefined || !(path.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(path)) || paths.includes(path)) continue
+    paths.push(path)
+    if (paths.length === MAX_TAKEOVER_PATHS) break
+  }
+  return paths.length === 0 ? undefined : paths
+}
+
 /** @returns a usable instant, epoch milliseconds. */
 function instant(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
@@ -300,6 +331,8 @@ export function readAssistantSettings(value: unknown): Partial<AssistantSettings
     ...fieldOf('wechatMediaDays', mediaDays(record.wechatMediaDays)),
     ...fieldOf('birthdayGreeting', typeof record.birthdayGreeting === 'boolean' ? record.birthdayGreeting : undefined),
     ...fieldOf('persona', PERSONAS.some(persona => persona.id === record.persona) ? record.persona as string : undefined),
+    ...fieldOf('takeover', TAKEOVER_MODES.includes(record.takeover as TakeoverMode) ? record.takeover as TakeoverMode : undefined),
+    ...fieldOf('takeoverPaths', folders(record.takeoverPaths)),
   }
   return Object.keys(fields).length === 0 ? undefined : fields
 }

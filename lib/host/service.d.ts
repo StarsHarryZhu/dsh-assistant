@@ -10,6 +10,7 @@ import type { BalanceState } from './balance.ts';
 import type { BeatNote, WakeRequest } from './heartbeat.ts';
 import type { WorkState } from './records/tasks.ts';
 import type { PeakWindow } from '../shared/peak.ts';
+import type { StandardWorkspace } from './takeover.ts';
 import type { AgentLike, HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts';
 /** The settings every assistant shares, as plain values. Each assistant's own are on its assistant list entry. */
 export interface SharedSettings {
@@ -123,6 +124,8 @@ export interface AssistantService {
     cancelWakes(person: Person, match: string): string[];
     /** DeepSeek's peak hours while work that can wait is to wait for off-peak hours; undefined while it is not. */
     peakWindows(): readonly PeakWindow[] | undefined;
+    /** The host's standard workspaces this assistant took over, which its workers may work in besides its own folder. */
+    takenOver(person: Person): readonly StandardWorkspace[];
     /** Run the assistant's own complete-subagent until the context ends (its row). */
     runSubagents(row: Context): void;
     /** Run the assistant's own im-robot until the context ends (its row). */

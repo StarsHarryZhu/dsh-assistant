@@ -163,6 +163,7 @@ export function fakeService(overrides: Partial<SharedSettings> = {}, people: Per
     mountDelegation: () => undefined,
     updateSettings: async () => undefined,
     peakWindows: () => undefined,
+    takenOver: () => [],
     setBalance: (state) => { balance = state },
   }
   return service

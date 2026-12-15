@@ -28,24 +28,25 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `heartbeat.test.ts` — the daily brief, reminders, wake-ups (those for off-peak hours held through the peak), heartbeats, quiet hours, notes for later heartbeats, a start of the app, the daily tidying and clean-up, the ask to keep WeChat open, restarts, with a clock moved by hand.
 - `quiet.test.ts` — daily and temporary quiet hours, and where a reminder goes.
 - `answer-guard.test.ts` — which turns are sent back to answer, once, and which are let be.
-- `assistant-tools.test.ts` — `im_route` with and without files, the outbound file checks, `wake_after` (with `off_peak` too), `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, the inbox clean-up, and the tool titles.
+- `assistant-tools.test.ts` — `im_route` with and without files, the outbound file checks (a taken-over workspace's files too), `wake_after` (with `off_peak` too), `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, the inbox clean-up, and the tool titles.
 - `hidden-sessions.test.ts` — assistant conversations left out of the session lists.
 - `silent-turns.test.tsx` — which turns are marked to be hidden, retried requests, context rows, the oldest turn on screen, and text-only updates included, and the silent reply alone in a turn that did something.
 - `wechat-link.test.ts` — the WeChat link (binding, reconnect, diagnosis, options, status sync) a notice taken back once the robot is up, and a bound account shown as not connected while it is off.
 - `peak.test.ts` — DeepSeek's peak hours: reading the setting, weekdays and weekends in Beijing time, the next off-peak moment, the coming stretches, and the assistant's context in the user's time.
-- `policy.test.ts` — a turn holding the user's message sent back to answer; the policy for both roles (the assistant's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with nested workers of its own, the off-peak context, and the compactor.
+- `policy.test.ts` — a turn holding the user's message sent back to answer; the policy for both roles (the assistant's block list over the global tools seen on the user's Desktop, a new plugin's tool getting through, an installed complete-subagent's tools refused while the own one is off, and a worker getting every global tool), a worker with nested workers of its own, the off-peak context, the taken-over workspaces' registration and context, and the compactor.
 - `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `task-status.test.ts` — reading the host's settlement notice, moving a worker's tasks as it works and ends, keeping its state for a task named later, and passing every message on unless asked to keep it back.
 - `model-research.test.ts` — when the host looks the worker models up (missing, changed, old notes; off-peak; one at a time; retries; a lost worker) and the research worker's task.
 - `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
+- `takeover.test.ts` — which standard workspaces an assistant takes over in each mode, what it reads about them, their settings, and registering and releasing them as writable folders.
 - `schedule.test.ts` — the task board's calendar: weeks, local days, spans, repeats, what is over, and the window's edges.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.
 - `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
 - `patch.test.ts` — the bundle patch (the sub-plugins' rows and titles, the worker's skill rows, and the built-in skill folder expression run the way the loader runs it), the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
 - `workflow.test.ts` — the prompts: the rules the design depends on, the choice of a worker's model by the model notes, asking before forcing a model, switching a worker stopped by its model, looking an unknown error up instead of guessing or dropping it, and other plugins' tools among them.
-- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
+- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, the standard workspaces group, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
 - `agents-md.test.ts` — this documentation set.
 
 ## 4. Progress
@@ -66,4 +67,5 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - Open: an end-to-end spec in a real host belongs to the scratchpad run, not here.
 - Removed (2026-12-03): the complex-task specs, with the code they covered.
 - Done (2026-12-03): specs for unfinished work after a start, notes for later heartbeats, and tidying the records.
+- Done (2026-12-14): specs for taking over the host's standard workspaces.
 - Goal later: nothing planned.

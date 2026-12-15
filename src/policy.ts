@@ -8,7 +8,10 @@
  * - contexts: the calendar, the workspace (who it is, profile, persona,
  *   projects), the schedule from `.assistant/schedule.json`, the balance
  *   reminder, the chat app's rules while one is connected, the permission when
- *   it is not the default, and the heartbeat with the quiet hours;
+ *   it is not the default, the standard workspaces it took over, and the
+ *   heartbeat with the quiet hours;
+ * - the standard workspaces it took over, registered as writable folders of its
+ *   conversation (`host/takeover.ts`);
  * - the clock, every few minutes, in the user's own time zone;
  * - the permission pin (the sandbox mode the assistant's IM tab chose, never
  *   ask); the model and effort are whatever the composer chose for this
@@ -62,11 +65,13 @@ import type {
   AssemblyLike,
   CommandsLike,
   PresentationLike,
+  SandboxPolicyLike,
   SessionLike,
   SystemPromptLike,
   ToolsLike,
 } from './host/types.ts'
 import { workspaceText } from './host/workspace.ts'
+import { WritableRoots, takeoverText } from './host/takeover.ts'
 import { offPeakText } from './host/off-peak.ts'
 import { MAX_KEEPER_NUDGES, WAIT_TOOL, keeperNote } from './host/nested-workers.ts'
 
@@ -132,6 +137,7 @@ interface HostContext {
   readonly agents: AgentsLike
   readonly dshAssisstant: AssistantService
   get(name: 'commands'): CommandsLike | undefined
+  get(name: 'sandboxPolicy'): SandboxPolicyLike | undefined
   on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
 }
 
@@ -456,6 +462,25 @@ export function apply(ctx: Context, config: Config): void {
 
   for (const tool of assistantTools({ service, person: personOf, zone: zoneOf })) ctx.effect(() => host.tools.register(tool))
 
+  // ---- the standard workspaces this assistant took over: writable for its conversation, so it can start workers and approve writes there ----
+  const writable = new WritableRoots(() => host.get('sandboxPolicy'), warn)
+  ctx.effect(() => () => writable.dispose())
+  const takenOver = (agent: AgentLike | undefined) => {
+    const person = personOf(agent)
+    return person === undefined ? [] : service.takenOver(person)
+  }
+  const syncRoots = (agent: AgentLike): void => {
+    if (governed(agent.session)) writable.sync(agent.session, takenOver(agent).map(workspace => workspace.path))
+  }
+  host.on('agent/created', guarded(warn, 'taken-over workspaces', ({ agent }: { agent: AgentLike }) => { syncRoots(agent) }) as never)
+  host.on('agent/disposed', guarded(warn, 'taken-over workspaces', ({ agent }: { agent: AgentLike }) => { writable.forget(agent.session) }) as never)
+  // A change of the settings reaches the conversation at its next step, before the model works.
+  const syncBeforeStep = guarded(warn, 'taken-over workspaces', syncRoots)
+  host.on('agent/pre-step', (async (input: PreStepInput, next: () => Promise<PreStepDecision>) => {
+    syncBeforeStep(input.agent)
+    return next()
+  }) as never)
+
   context('schedule', 107, (agent) => {
     if (folderOf(agent) === undefined) return ''
     // The view changes with the file and the day, not each minute, so the host need not send it again in between.
@@ -466,6 +491,7 @@ export function apply(ctx: Context, config: Config): void {
   context('balance', 108, () => balanceText(service))
   context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id)))
   context('permission', 110, agent => permissionText(assistantSettings(personOf(agent)).sandboxMode))
+  context('takeover', 112, agent => takeoverText(takenOver(agent), assistantSettings(personOf(agent)).sandboxMode))
   context('delegation', 114, () => (service.delegating() ? '' : NO_DELEGATION))
   const failures = new OwnFailures()
   host.on('session/event', guarded(warn, 'own failure', (session: SessionLike, event: { type: string; data?: unknown }) => {
