@@ -235,6 +235,9 @@ export function apply(ctx: Context, config: Config): void {
   const inputs = new Map<string, InputChannel>()
   /** Sessions whose running turn holds a message from the user. */
   const userTurns = new Set<string>()
+  // im-robot replaces the entire route on each call. A final send:true can
+  // reassert the destination without naming the files this turn already chose.
+  const turnFiles = new Map<string, readonly string[]>()
   /** Sessions whose next turn may reach the user in quiet hours: a wake-up they asked for, or their own new binding. */
   const quietPasses = new Set<string>()
   const zoneOfFolder = (cwd: string | undefined): string =>
@@ -262,13 +265,22 @@ export function apply(ctx: Context, config: Config): void {
     markInput: (sessionId, channel) => { inputs.set(sessionId, channel) },
     zoneFor: session => zoneOfFolder(session === undefined ? undefined : service.personForSession(session.id)?.cwd ?? session.header.cwd),
     chatConnected,
-    routeChat: (person, sessionId, send, files = []) => {
+    routeChat: (person, sessionId, send, selected) => {
       if (!chatConnected(person) || robot === undefined) return { status: 'unavailable' }
-      if (!send) return robot.route(person.id, { chat: false }) ? { status: 'kept' } : { status: 'no-turn' }
+      if (!send) {
+        turnFiles.delete(sessionId)
+        return robot.route(person.id, { chat: false }) ? { status: 'kept' } : { status: 'no-turn' }
+      }
+      const files = selected ?? turnFiles.get(sessionId) ?? []
       const quiet = quietSpanAt(assistantSettings(person), Date.now(), zoneOfFolder(person.cwd))
       const held = quiet !== undefined && !userTurns.has(sessionId) && !quietPasses.has(sessionId)
       const route = { chat: true, ...(held ? { notBefore: quiet.end } : {}), ...(files.length === 0 ? {} : { files }) }
-      if (!robot.route(person.id, route)) return { status: 'no-turn' }
+      if (!robot.route(person.id, route)) {
+        turnFiles.delete(sessionId)
+        return { status: 'no-turn' }
+      }
+      if (files.length === 0) turnFiles.delete(sessionId)
+      else turnFiles.set(sessionId, files)
       return held ? { status: 'held', until: quiet.end } : { status: 'routed' }
     },
     turnFromUser: sessionId => userTurns.has(sessionId),
@@ -404,6 +416,7 @@ export function apply(ctx: Context, config: Config): void {
     readState: personId => wechatStates()[personId],
     warn,
     bound: (personId, sessionId) => {
+      turnFiles.delete(sessionId)
       const person = people.find(entry => entry.id === personId)
       if (person !== undefined) background('WeChat options', () => robot?.setBindingOptions(person.id, robotOptions(person)))
       quietPasses.add(sessionId)
@@ -450,6 +463,7 @@ export function apply(ctx: Context, config: Config): void {
     robot = own
     row.effect(() => () => {
       if (robot !== own) return
+      turnFiles.clear()
       robot = undefined
       watchRobot()
     })
@@ -611,11 +625,10 @@ export function apply(ctx: Context, config: Config): void {
           const person = service.personForSession(session.id)
           if (person !== undefined) research.used(person.id)
         }
-      } else if (event.type === 'turn/start') {
+      } else if (event.type === 'turn/start' || event.type === 'turn/end') {
+        turnFiles.delete(session.id)
         userTurns.delete(session.id)
-      } else if (event.type === 'turn/end') {
-        userTurns.delete(session.id)
-        quietPasses.delete(session.id)
+        if (event.type === 'turn/end') quietPasses.delete(session.id)
       }
     } else if (preset === WORKER_PRESET_ID) {
       const parent = session.header.parentSession

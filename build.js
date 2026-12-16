@@ -225,8 +225,8 @@ async function selfCheck(source) {
     locale: {
       register: (namespace) => { dictionaries.push(namespace); return () => dictionaries.splice(dictionaries.indexOf(namespace), 1) },
     },
-    remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) } },
-    'remote.session': {},
+    remote: { models: { catalog: async () => ({ ok: true, value: { groups: [] } }) } },
+    'remote.models': {},
     configForms: { get: () => ({ getSnapshot: () => ({ status: 'loading' }), subscribe: () => () => undefined, mutate: async () => true }) },
   }
   const ctx = {

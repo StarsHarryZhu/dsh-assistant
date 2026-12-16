@@ -490,6 +490,37 @@ describe('the browser half', () => {
     expect(document.documentElement.hasAttribute('data-dsh-assisstant-session')).toBe(false)
   })
 
+  it('hides both subagent displays in the assistant panel and restores them in an ordinary conversation', () => {
+    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const fake = fakeSessions()
+    loadClient(form, { sessions: fake.sessions })
+    const { container } = render(
+      <div data-session-panel="docked">
+        <section data-session-panel-section="dsh-context">
+          <div className="lc-psec-foot-body">
+            {['工具', '命令', '技能', '子 Agent'].map((label, i) => (
+              <span className="lc-psec-unit" key={label}><button>{label}</button>{i < 3 && <span className="lc-psec-sep">·</span>}</span>
+            ))}
+          </div>
+        </section>
+        <section data-session-panel-section="dsh-assisstant-tasks-done">已完成的任务</section>
+        <section data-session-panel-section="subagents">子智能体</section>
+      </div>,
+    )
+    const hidden = (el: Element) => getComputedStyle(el).display === 'none'
+    const counters = () => [...container.querySelectorAll('.lc-psec-unit')].filter(el => !hidden(el)).length
+    const separators = () => [...container.querySelectorAll('.lc-psec-sep')].filter(el => !hidden(el)).length
+    fake.show('s-mom')
+    expect(hidden(screen.getByText('子智能体'))).toBe(true)
+    expect(hidden(screen.getByText('已完成的任务'))).toBe(false)
+    expect(counters()).toBe(3)
+    expect(separators()).toBe(2)
+    fake.show('ordinary')
+    expect(hidden(screen.getByText('子智能体'))).toBe(false)
+    expect(counters()).toBe(4)
+    expect(separators()).toBe(3)
+  })
+
   it('shows the record tools\' calls under plain titles, and no other tool\'s', () => {
     const { registrations, find } = loadClient(fakeForm({}).form)
     expect(registrations.filter(entry => entry.name === 'tool.call.toolview').map(entry => entry.key)).toEqual([
@@ -758,28 +789,43 @@ describe('the browser half', () => {
     expect(mutations.at(-1)?.ops).toEqual([{ op: 'set', path: ['balanceCheckMinutes'], value: 1 }])
   })
 
-  it('opens the shared settings from an assistant\'s settings tab, between restoring the defaults and deleting', () => {
-    const opened: string[] = []
-    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+  it('edits the same shared settings from the assistant tab and Plugins, flushing only the scope being left', async () => {
+    const { form, mutations } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions, pluginNavigation: { openBundle: (name: string) => { opened.push(name) } } })
+    const models = { catalog: async () => ({ ok: true, value: { groups: [{ id: 'other', models: [{ id: 'sample' }] }] } }) }
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { models }, 'remote.models': models })
     fake.show('s-mom')
     const View = find('conversation.view', 'dsh-assisstant-settings')
-    render(<View sessionId="s-mom" />)
-    const buttons = screen.getAllByRole('button').map(button => button.textContent)
-    expect(buttons.slice(buttons.indexOf('恢复默认'), buttons.indexOf('恢复默认') + 3)).toEqual(['恢复默认', '通用设置', '删除这个助理'])
-    fireEvent.click(screen.getByText('通用设置'))
-    expect(opened).toEqual(['@starsharryzhu/dsh-assistant'])
+    const page = render(<View sessionId="s-mom" />)
+    expect(screen.queryByLabelText('员工模型')).toBeNull()
+    fireEvent.change(screen.getByLabelText('助理的名字'), { target: { value: '新名字' } })
+    await act(async () => { fireEvent.click(screen.getByText('通用设置')) })
+    expect(screen.queryByText('删除这个助理')).toBeNull()
+    fireEvent.click(screen.getByLabelText('员工模型'))
+    fireEvent.click(screen.getByText('sample'))
+    await act(async () => { fireEvent.click(screen.getByText('当前助理')) })
+    expect((screen.getByLabelText('助理的名字') as HTMLInputElement).value).toBe('新名字')
+    expect(mutations.map(entry => entry.ops.map(op => op.path))).toEqual([[['people']], [['workerModels']]])
+    page.unmount()
+    const Settings = find('plugins.bundle.config', '@starsharryzhu/dsh-assistant')
+    render(<Settings view="page" />)
+    await waitFor(() => expect(screen.getByLabelText('员工模型').textContent).toContain('sample'))
   })
 
-  it('leaves the shared settings button out on a host without plugin navigation', () => {
-    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
-    const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions })
-    fake.show('s-mom')
-    const View = find('conversation.view', 'dsh-assisstant-settings')
-    render(<View sessionId="s-mom" />)
-    expect(screen.queryByText('通用设置')).toBeNull()
+  it('keeps the plugin form and saved models when the remote throws and can retry without reopening', async () => {
+    const { form, mutations } = fakeForm({ workerModels: [{ provider: 'local', model: 'saved' }] })
+    const models = { catalog: vi.fn().mockImplementationOnce(() => { throw new Error('unavailable') })
+      .mockResolvedValue({ ok: true, value: { groups: [{ id: 'local', models: [{ id: 'saved', name: 'Available' }] }] } }) }
+    const { find } = loadClient(form, { remote: { models }, 'remote.models': models })
+    const Settings = find('plugins.bundle.config', '@starsharryzhu/dsh-assistant')
+    render(<Settings view="page" />)
+    const retry = await screen.findByText('重试')
+    expect(screen.getByText('余额提醒')).toBeTruthy()
+    expect(screen.getByLabelText('员工模型').textContent).toBe('saved')
+    fireEvent.click(retry)
+    await screen.findByText('Available')
+    expect(screen.queryByText('重试')).toBeNull()
+    expect(mutations).toHaveLength(0)
   })
 
   it('corrects a daily brief time and keeps empty as off', () => {
@@ -909,8 +955,8 @@ describe('the browser half', () => {
   it('chooses several worker models, with no way to run none', async () => {
     const { form, mutations } = fakeForm({})
     const catalog = { groups: [{ id: 'deepseek-account', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'Flash' }, { id: 'deepseek-pro', name: 'Pro' }] }] }
-    const remote = { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } }
-    const { find } = loadClient(form, { remote, 'remote.session': remote.session })
+    const remote = { models: { catalog: async () => ({ ok: true, value: catalog }) } }
+    const { find } = loadClient(form, { remote, 'remote.models': remote.models })
     const Settings = find('plugins.bundle.config', '@starsharryzhu/dsh-assistant')
     render(<div><Settings view="page" /></div>)
     await screen.findByText('Flash')

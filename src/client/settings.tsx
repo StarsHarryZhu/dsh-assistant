@@ -16,7 +16,7 @@ import { formatPeakHours, parsePeakHours } from '../shared/peak.ts'
 import { PERSONAS } from '../shared/personas.ts'
 import { assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
 import type { AssistantPatch, AssistantsView } from './assistants.ts'
-import type { CatalogGroup, ConfigFormLike, PathOp, RemoteSessionLike, Translate, UiWorkspaceLike } from './host.ts'
+import type { CatalogGroup, ConfigFormLike, PathOp, RemoteModelsLike, Translate, UiWorkspaceLike } from './host.ts'
 import { fallbackT } from './locales.ts'
 import { PermissionSetting } from './im.tsx'
 import { Dropdown } from './menu.tsx'
@@ -53,7 +53,7 @@ export const FIELDS: readonly Field[] = [
   { key: 'peakHours', kind: 'hours', group: 'offPeak' },
 ]
 
-const GROUPS = ['model', 'compact', 'balance', 'persona', 'offPeak']
+const SHARED_COLUMNS = [['model', 'compact', 'balance'], ['persona', 'offPeak']]
 
 /** The settings each assistant has for itself, in display order; those of the `assistant` group follow its name and folder. */
 export const ASSISTANT_FIELDS: readonly Field[] = [
@@ -235,10 +235,10 @@ function RestoreRow(props: { disabled: boolean; status: SaveStatus; confirm: str
 /**
  * Build the Plugins screen's settings component over the form and the model catalog.
  * @param form - the settings form of the row.
- * @param getSession - the live `ctx.remote.session`, for the model catalog.
+ * @param getModels - the live `ctx.remote.models`, for the model catalog.
  * @returns the `plugins.bundle.config` entry.
  */
-export function createSettings(form: ConfigFormLike, getSession: () => RemoteSessionLike | undefined) {
+export function createSettings(form: ConfigFormLike, getModels: () => RemoteModelsLike | undefined) {
   return function SharedSettings(props: { view?: 'summary' | 'page'; t?: Translate }): ReactNode {
     const t = props.t ?? fallbackT
     const snapshot = useForm(form)
@@ -247,7 +247,7 @@ export function createSettings(form: ConfigFormLike, getSession: () => RemoteSes
       return t('settings.summary', { ratio: Math.round(Number(stored.compactRatio) * 100) })
     }
     if (snapshot.status !== 'ready') return <p className="dsa-note">{t('settings.loading')}</p>
-    return <SettingsPage form={form} stored={stored} writable={snapshot.writable !== false} getSession={getSession} t={t} />
+    return <SettingsPage form={form} stored={stored} writable={snapshot.writable !== false} getModels={getModels} t={t} />
   }
 }
 
@@ -255,32 +255,45 @@ function SettingsPage(props: {
   form: ConfigFormLike
   stored: Values
   writable: boolean
-  getSession: () => RemoteSessionLike | undefined
+  getModels: () => RemoteModelsLike | undefined
   t: Translate
 }): ReactNode {
   const { t, form } = props
   // Each value is its own field of the row, so a write needs no revision: it changes only what it names.
   const auto = useAutoSave(props.stored, changed => form.mutate(setOps(changed)), props.writable)
   const values = auto.values
-  const groups = useCatalog(props.getSession)
+  const [attempt, setAttempt] = useState(0)
+  const groups = useCatalog(props.getModels, attempt)
 
   return (
     <div className="dsa-settings">
       {!props.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
-      {GROUPS.map(group => (
-        <section key={group} className="dsa-group">
-          <h3>{t(`settings.group.${group}`)}</h3>
-          {group === 'model' && (
-            <WorkerModels label={t('settings.workerModels')} hint={groups === null ? t('settings.workerModels.catalogFailed') : t('settings.workerModels.hint')}
-              selected={values.workerModels as readonly WorkerModel[]} groups={groups ?? []}
-              onChange={(models) => { auto.change('workerModels', models) }} />
-          )}
-          {FIELDS.filter(field => field.group === group).map(field => (
-            <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
-              onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
-          ))}
-        </section>
-      ))}
+      <div className="dsa-settings-grid">
+        {SHARED_COLUMNS.map(column => (
+          <div className="dsa-settings-column" key={column[0]}>
+            {column.map(group => (
+              <section key={group} className="dsa-group">
+                <h3>{t(`settings.group.${group}`)}</h3>
+                {group === 'model' && (
+                  <WorkerModels label={t('settings.workerModels')} hint={t('settings.workerModels.hint')}
+                    selected={values.workerModels as readonly WorkerModel[]} groups={groups ?? []}
+                    onChange={(models) => { auto.change('workerModels', models) }} />
+                )}
+                {group === 'model' && groups === null && (
+                  <div className="dsa-row">
+                    <span className="dsa-note dsa-error">{t('settings.workerModels.catalogFailed')}</span>
+                    <button type="button" className="dsa-button" onClick={() => { setAttempt(attempt + 1) }}>{t('settings.retry')}</button>
+                  </div>
+                )}
+                {FIELDS.filter(field => field.group === group).map(field => (
+                  <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+                    onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
+                ))}
+              </section>
+            ))}
+          </div>
+        ))}
+      </div>
       <RestoreRow disabled={same(props.stored, SHARED_DEFAULTS) || !props.writable} status={auto.status} confirm={t('settings.restore.shared')}
         onRestore={() => { auto.restore(() => form.mutate(setOps(SHARED_DEFAULTS))) }} t={t} />
     </div>
@@ -289,23 +302,22 @@ function SettingsPage(props: {
 
 /**
  * The host's model catalog.
- * @param getSession - the live remote session.
+ * @param getModels - the same namespace the host's model picker reads.
+ * @param attempt - changes when the user retries a failed read.
  * @returns undefined while it loads, null when it cannot be read, else its provider groups.
  */
-function useCatalog(getSession: () => RemoteSessionLike | undefined): readonly CatalogGroup[] | undefined | null {
+function useCatalog(getModels: () => RemoteModelsLike | undefined, attempt: number): readonly CatalogGroup[] | undefined | null {
   const [groups, setGroups] = useState<readonly CatalogGroup[] | undefined | null>(undefined)
   useEffect(() => {
     let alive = true
-    const session = getSession()
-    if (session === undefined) {
-      setGroups(null)
-      return
+    const load = async (): Promise<void> => {
+      // An unavailable remote may throw before returning a promise. Keep the rest of the form usable.
+      const result = await getModels()?.catalog()
+      if (alive) setGroups(result?.ok && result.value !== undefined ? result.value.groups : null)
     }
-    session.modelCatalog().then((result) => {
-      if (alive) setGroups(result.ok && result.value !== undefined ? result.value.groups : null)
-    }, () => { if (alive) setGroups(null) })
+    void load().catch(() => { if (alive) setGroups(null) })
     return () => { alive = false }
-  }, [])
+  }, [getModels, attempt])
   return groups
 }
 
@@ -318,8 +330,8 @@ export interface AssistantSettingsDeps {
   workspace(): UiWorkspaceLike | undefined
   /** Leave a deleted assistant's conversation for the next assistant or the form. */
   openPage(): void
-  /** Open the settings every assistant shares, when the host can. */
-  sharedSettings(): (() => void) | undefined
+  /** The same form as on the Plugins screen. */
+  SharedSettings: ReturnType<typeof createSettings>
   /** The host's standard workspaces, once the page has them. */
   workspaces?(): SnapshotStoreLike<WorkspaceListLike> | undefined
 }
@@ -331,8 +343,33 @@ export function createAssistantSettings(deps: AssistantSettingsDeps) {
     const view = assistantsView(useForm(deps.form))
     const person = view.people.find(entry => entry.sessionId !== undefined && entry.sessionId === props.sessionId)
     if (person === undefined) return <div className="dsa-view"><p className="dsa-note">{t('im.notAssistant')}</p></div>
-    return <div className="dsa-view"><AssistantPage key={person.id} view={view} person={person} deps={deps} t={t} /></div>
+    return <SettingsView key={person.id} view={view} person={person} deps={deps} t={t} />
   }
+}
+
+interface AssistantPageProps {
+  view: AssistantsView
+  person: Person
+  deps: AssistantSettingsDeps
+  t: Translate
+}
+
+/** Each scope has its own save queue and restore action. Switching flushes pending edits. */
+function SettingsView(props: AssistantPageProps): ReactNode {
+  const { t, deps } = props
+  const [shared, setShared] = useState(false)
+  return (
+    <div className="dsa-view dsa-settings-view">
+      <div className="dsa-settings-head">
+        <div className="dsa-segments" role="group" aria-label={t('view.settings')}>
+          <button type="button" className="dsa-segment" aria-pressed={!shared} onClick={() => { setShared(false) }}>{t('settings.current')}</button>
+          <button type="button" className="dsa-segment" aria-pressed={shared} onClick={() => { setShared(true) }}>{t('settings.shared')}</button>
+        </div>
+        <span className="dsa-note">{t('settings.shared.hint')}</span>
+      </div>
+      {shared ? <deps.SharedSettings view="page" t={t} /> : <AssistantPage {...props} />}
+    </div>
+  )
 }
 
 /** @returns the stored name, form of address, and settings of one assistant, as the tab shows them; the ticked workspaces have their own list. */
@@ -341,7 +378,7 @@ function assistantValues(person: Person): Record<string, Value> {
   return { name: person.name, address: person.address ?? '', ...Object.fromEntries(settings) }
 }
 
-function AssistantPage(props: { view: AssistantsView; person: Person; deps: AssistantSettingsDeps; t: Translate }): ReactNode {
+function AssistantPage(props: AssistantPageProps): ReactNode {
   const { view, person, deps, t } = props
   // The assistant list is one field, so each write rebuilds it from what is stored at that moment.
   const auto = useAutoSave(assistantValues(person), (changed) => {
@@ -354,7 +391,6 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
   }, view.writable)
   const values = auto.values
   const [confirming, setConfirming] = useState(false)
-  const openShared = deps.sharedSettings()
   const name = String(values.name)
   const remove = async (): Promise<void> => {
     if (person.sessionId !== undefined) {
@@ -370,63 +406,66 @@ function AssistantPage(props: { view: AssistantsView; person: Person; deps: Assi
   return (
     <div className="dsa-settings">
       {!view.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
-      <section className="dsa-group">
-        <h3>{t('settings.group.assistant')}</h3>
-        <label className="dsa-field">
-          <span>{t('form.name')}</span>
-          {/* An assistant always has a name: an emptied one is not saved, and leaving the field brings the stored one back. */}
-          <input className="dsa-text" value={name}
-            onChange={(event) => { auto.change('name', event.target.value, event.target.value.trim() !== '') }}
-            onBlur={() => { if (name.trim() === '') auto.discard('name') }} />
-        </label>
-        <label className="dsa-field">
-          <span>{t('form.address')}</span>
-          <input className="dsa-text" value={String(values.address)} placeholder={t('form.address.placeholder')} onChange={(event) => { auto.change('address', event.target.value) }} />
-        </label>
-        <label className="dsa-field">
-          <span>{t('form.folder')}</span>
-          <input className="dsa-text" value={person.cwd ?? ''} title={person.cwd} disabled />
-        </label>
-        {ASSISTANT_FIELDS.filter(field => field.group === 'assistant').map(field => (
-          <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
-            onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
-        ))}
-      </section>
-      <section className="dsa-group">
-        <h3>{t('settings.group.permission')}</h3>
-        <PermissionSetting view={view} person={person} form={deps.form} t={t} />
-      </section>
-      <section className="dsa-group">
-        <h3>{t('settings.group.takeover')}</h3>
-        <TakeoverSetting view={view} person={person} mode={String(values.takeover)} store={deps.workspaces?.()} form={deps.form} t={t}
-          onMode={(mode) => { auto.change('takeover', mode) }} />
-      </section>
-      {ASSISTANT_GROUPS.map(group => (
-        <section key={group} className="dsa-group">
-          <h3>{t(`settings.group.${group}`)}</h3>
-          {ASSISTANT_FIELDS.filter(field => field.group === group).map(field => (
-            <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
-              onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
-          ))}
-          {group === 'quiet' && <TemporaryQuiet view={view} person={person} form={deps.form} t={t} />}
-        </section>
-      ))}
-      <RestoreRow disabled={!hasOwnSettings(person) || !view.writable} status={auto.status} confirm={t('settings.restore.assistant', { name: person.name })}
-        onRestore={() => { auto.restore(() => resetAssistant(deps.form, assistantsView(deps.form.getSnapshot()), person.id)) }} t={t} />
-      {openShared !== undefined && (
-        <div className="dsa-row">
-          <button type="button" className="dsa-button" onClick={openShared}>{t('settings.shared')}</button>
+      <div className="dsa-settings-grid">
+        <div className="dsa-settings-column">
+          <section className="dsa-group">
+            <h3>{t('settings.group.assistant')}</h3>
+            <label className="dsa-field">
+              <span>{t('form.name')}</span>
+              {/* An assistant always has a name: an emptied one is not saved, and leaving the field brings the stored one back. */}
+              <input className="dsa-text" value={name}
+                onChange={(event) => { auto.change('name', event.target.value, event.target.value.trim() !== '') }}
+                onBlur={() => { if (name.trim() === '') auto.discard('name') }} />
+            </label>
+            <label className="dsa-field">
+              <span>{t('form.address')}</span>
+              <input className="dsa-text" value={String(values.address)} placeholder={t('form.address.placeholder')} onChange={(event) => { auto.change('address', event.target.value) }} />
+            </label>
+            <label className="dsa-field">
+              <span>{t('form.folder')}</span>
+              <input className="dsa-text" value={person.cwd ?? ''} title={person.cwd} disabled />
+            </label>
+            {ASSISTANT_FIELDS.filter(field => field.group === 'assistant').map(field => (
+              <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+                onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
+            ))}
+          </section>
+          <section className="dsa-group">
+            <h3>{t('settings.group.permission')}</h3>
+            <PermissionSetting view={view} person={person} form={deps.form} t={t} />
+          </section>
+          <section className="dsa-group">
+            <h3>{t('settings.group.takeover')}</h3>
+            <TakeoverSetting view={view} person={person} mode={String(values.takeover)} store={deps.workspaces?.()} form={deps.form} t={t}
+              onMode={(mode) => { auto.change('takeover', mode) }} />
+          </section>
         </div>
-      )}
-      {confirming
-        ? (
-          <div className="dsa-row dsa-confirm">
-            <p>{t('delete.confirm', { name: person.name })}</p>
-            <button type="button" className="dsa-button dsa-danger" onClick={() => { void remove() }}>{t('settings.delete')}</button>
-            <button type="button" className="dsa-button" onClick={() => { setConfirming(false) }}>{t('form.cancel')}</button>
-          </div>
-        )
-        : <div className="dsa-row"><button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('settings.delete.assistant')}</button></div>}
+        <div className="dsa-settings-column">
+          {ASSISTANT_GROUPS.map(group => (
+            <section key={group} className={group === 'quiet' ? 'dsa-group dsa-quiet' : 'dsa-group'}>
+              <h3>{t(`settings.group.${group}`)}</h3>
+              {ASSISTANT_FIELDS.filter(field => field.group === group).map(field => (
+                <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+                  onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
+              ))}
+              {group === 'quiet' && <TemporaryQuiet view={view} person={person} form={deps.form} t={t} />}
+            </section>
+          ))}
+        </div>
+      </div>
+      <div className="dsa-settings-actions">
+        <RestoreRow disabled={!hasOwnSettings(person) || !view.writable} status={auto.status} confirm={t('settings.restore.assistant', { name: person.name })}
+          onRestore={() => { auto.restore(() => resetAssistant(deps.form, assistantsView(deps.form.getSnapshot()), person.id)) }} t={t} />
+        {confirming
+          ? (
+            <div className="dsa-row dsa-confirm">
+              <p>{t('delete.confirm', { name: person.name })}</p>
+              <button type="button" className="dsa-button dsa-danger" onClick={() => { void remove() }}>{t('settings.delete')}</button>
+              <button type="button" className="dsa-button" onClick={() => { setConfirming(false) }}>{t('form.cancel')}</button>
+            </div>
+          )
+          : <div className="dsa-row"><button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('settings.delete.assistant')}</button></div>}
+      </div>
     </div>
   )
 }

@@ -95,9 +95,9 @@ export interface WorkspaceFilesLike {
   readBytes?(sessionId: string, path: string, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
 }
 
-/** `ctx.remote.session`, reduced to the model catalog. */
-export interface RemoteSessionLike {
-  modelCatalog(): Promise<RemoteResultLike<{ groups: readonly CatalogGroup[] }>>
+/** The model catalog shared with the host's composer in 0.3.0. */
+export interface RemoteModelsLike {
+  catalog(): Promise<RemoteResultLike<{ groups: readonly CatalogGroup[] }>>
 }
 
 /** `ctx.sessions` (`ISessions`), reduced to who retains a session. */
@@ -125,12 +125,6 @@ export interface UiWorkspaceLike {
   archiveSession(sessionId: string): Promise<void>
   /** Show the session in the host's conversation view and return the main area to it. */
   openSession(sessionId: string): void
-}
-
-/** `ctx.pluginNavigation` of `@deepseek-ai/dsh-client-ui-plugin-manager`. */
-export interface PluginNavigationLike {
-  /** Open the Plugins panel on one package's detail page, which holds its settings. */
-  openBundle(packageName: string): void
 }
 
 /** The client context services the browser half uses. */

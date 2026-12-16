@@ -1,6 +1,6 @@
 /**
  * The task board's tasks in the host's Session panel (the user's request,
- * 2026-12-13): right above the host's 子智能体, one section for each of the
+ * 2026-12-13): in place of the host's 子智能体, one section for each of the
  * board's statuses (工作中, 未开始, 报错, 已完成), so each folds on its own
  * title (the user's choice, the same day), through the panel's own
  * `sessionPanelActivities` service. A section with no task is not drawn, and

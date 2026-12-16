@@ -157,6 +157,7 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
           type: 'array',
           items: { type: 'string' },
           description: `Only with send true: up to ${MAX_OUTBOUND_FILES} files in the workspace to send after the reply, by their path in the workspace (or by their full path in a standard workspace you took over). `
+            + 'List all files together. A new list replaces the previous one in this turn, [] clears it and omitting files keeps it. '
             + 'Pictures (png, jpg, gif, webp, bmp) show as pictures, mp4 and mov as videos, anything else as a file to open; at most 100 MB each. Voice messages cannot be sent.',
         },
       },
@@ -172,8 +173,8 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
           if (!checked.ok) return { ok: false, message: `${checked.message} Nothing was routed; call again with the files that can go.` }
           paths = checked.paths
         }
-        const outcome = deps.service.routeChat(person, agent.session.id, args.send, paths)
-        const named = paths.length === 0 ? '' : ` Then ${paths.map(path => workspaceName(person.cwd!, path)).join(', ')} ${paths.length === 1 ? 'goes' : 'go'} after it, one message each; do not repeat their paths in the reply.`
+        const outcome = deps.service.routeChat(person, agent.session.id, args.send, args.files === undefined ? undefined : paths)
+        const named = paths.length === 0 ? '' : ` Then ${paths.map(path => workspaceName(person.cwd!, path)).join(', ')} ${paths.length === 1 ? 'goes' : 'go'} after it, one message each; do not repeat their paths in the reply. Upload starts only after this turn ends. This is not delivery confirmation.`
         switch (outcome.status) {
           case 'unavailable':
             return { ok: false, message: `No chat app is connected, so your reply stays in the app${paths.length === 0 ? '' : ' and no file was sent'}. Write it as usual.` }

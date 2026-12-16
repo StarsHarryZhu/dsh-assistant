@@ -83,8 +83,12 @@ describe('im_route', () => {
     const result = await call('im_route', { send: true, files: ['report.pdf', join(root, '.assistant/IM/WeChat/photo.jpg'), './report.pdf'] })
     expect(result).toMatchObject({ ok: true, message: expect.stringContaining('report.pdf, .assistant/IM/WeChat/photo.jpg go after it') })
     expect(result.message).toContain('do not repeat their paths')
+    expect(result.message).toContain('Upload starts only after this turn ends')
     const real = realpathSync(root)
     expect(routed).toEqual([{ send: true, files: [join(real, 'report.pdf'), join(real, '.assistant', 'IM', 'WeChat', 'photo.jpg')] }])
+    await call('im_route', { send: true })
+    await call('im_route', { send: true, files: [] })
+    expect(routed.slice(1)).toEqual([{ send: true, files: undefined }, { send: true, files: [] }])
   })
 
   it('routes nothing when a file cannot go, or with send false', async () => {

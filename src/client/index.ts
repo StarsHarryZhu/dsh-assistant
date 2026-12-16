@@ -12,8 +12,7 @@
  *   menu that switches assistants or creates one, the task board, the IM tab,
  *   and the assistant's own settings tab among its view tabs, and a root attribute
  *   that hides the composer's permission picker (the host pins it anyway);
- * - the task board's tasks as a section of the host's Session panel, above its
- *   subagents.
+ * - the task board's tasks in place of Subagents in the assistant's Session panel.
  *
  * Assistant conversations use the host's own conversation view, so plugins that
  * change that view reach them too; the tools stay isolated on the host side.
@@ -32,8 +31,7 @@ import type {
   LocaleLike,
   ModelDirectoriesLike,
   PanelActivitiesLike,
-  PluginNavigationLike,
-  RemoteSessionLike,
+  RemoteModelsLike,
   SessionsLike,
   SlotsLike,
   UiWorkspaceLike,
@@ -126,7 +124,7 @@ export function apply(ctx: ClientContextLike): void {
     console.error(`${PLUGIN_ID}: the slots service is missing, so the assistant page cannot render`)
     return
   }
-  let session: RemoteSessionLike | undefined
+  let models: RemoteModelsLike | undefined
 
   guard('dictionaries', () => {
     if (locale !== undefined) ctx.effect?.(() => locale.register(PACKAGE_NAME, { zh, en }), `${PACKAGE_NAME}: dictionaries`)
@@ -155,11 +153,11 @@ export function apply(ctx: ClientContextLike): void {
       scope.effect?.(() => () => { if (directories === service) directories = undefined }, `${PLUGIN_ID}: model directories`)
     })
   })
-  guard('remote', () => {
-    ctx.inject?.(['remote', 'remote.session'], (scope) => {
-      const service = (scope.get?.('remote') as { session?: RemoteSessionLike } | undefined)?.session
-      session = service
-      scope.effect?.(() => () => { if (session === service) session = undefined }, `${PLUGIN_ID}: remote session`)
+  guard('model catalog', () => {
+    ctx.inject?.(['remote', 'remote.models'], (scope) => {
+      const service = (scope.get?.('remote') as { models?: RemoteModelsLike } | undefined)?.models
+      models = service
+      scope.effect?.(() => () => { if (models === service) models = undefined }, `${PLUGIN_ID}: model catalog`)
     })
   })
   guard('standard workspaces', () => {
@@ -183,7 +181,7 @@ export function apply(ctx: ClientContextLike): void {
       const scopedSlots = (scope.get?.('slots') as SlotsLike | undefined) ?? slots
       if (forms === undefined) return
       const form = forms.get(PLUGIN_ID)
-      const Settings = createSettings(form, () => session)
+      const Settings = createSettings(form, () => models)
       scopedSlots.inject('plugins.bundle.config', () => scopedSlots.register(
         { name: 'plugins.bundle.config', key: PACKAGE_NAME, locale: PACKAGE_NAME },
         Settings,
@@ -232,10 +230,7 @@ export function apply(ctx: ClientContextLike): void {
         form,
         workspace,
         openPage,
-        sharedSettings: () => {
-          const navigation = ctx.get?.('pluginNavigation') as PluginNavigationLike | undefined
-          return navigation === undefined ? undefined : () => { navigation.openBundle(PACKAGE_NAME) }
-        },
+        SharedSettings: Settings,
         workspaces: () => workspaceList,
       })
       const Switcher = createSwitcher({ form, workspace, createAssistant: () => { createRequested = true; openPage() } })

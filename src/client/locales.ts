@@ -165,6 +165,7 @@ export const zh: Record<string, string> = {
   'settings.workerModels': '员工模型',
   'settings.workerModels.hint': '员工干活时，助理按任务从勾选的模型里挑一个；至少留一个。不改全局默认模型。',
   'settings.workerModels.catalogFailed': '读取模型列表失败，已选的模型保留。',
+  'settings.retry': '重试',
   'settings.compactRatio': '上下文达到多少时自动整理（%）',
   'settings.balanceThreshold': '余额低于多少元时提醒',
   'settings.balanceCheckMinutes': '每隔几分钟查一次余额',
@@ -186,7 +187,9 @@ export const zh: Record<string, string> = {
   'settings.wechatEnabled': '回复已绑定的微信',
   'settings.wechatReplyMaxChars': '微信单条消息最长（字）',
   'settings.wechatMediaDays': '微信发来的图片和文件在工作区 .assistant/IM/WeChat 里保留几天（0 表示一直保留）',
+  'settings.current': '当前助理',
   'settings.shared': '通用设置',
+  'settings.shared.hint': '员工模型、余额提醒等在「通用设置」里，所有助理共用。',
   'settings.delete': '删除',
   'settings.delete.assistant': '删除这个助理',
 }
