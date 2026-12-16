@@ -11,8 +11,9 @@
  * panel holds the session. Archived tasks stay out. Each status takes the
  * panel's nearest one for its icon: working runs, not started waits, failed
  * fails, done is done; the hover card names the board's own status word, the
- * detail, and the worker. The sections stay off the header's island, whose
- * 子智能体 part already counts the same workers.
+ * detail, and the worker. A task borrows its worker's navigation action from
+ * the same session's hidden Subagents section. That keeps the host's parent
+ * breadcrumb and conversation mode even for a nested worker.
  * @module dsh-assisstant/client/task-activity
  */
 
@@ -21,7 +22,7 @@ import { readPeople } from '../shared/settings.ts'
 import { parseTasks } from '../shared/tasks.ts'
 import type { TaskStatus } from '../shared/tasks.ts'
 import { BOARD_REFRESH_MS, readFile } from './board.tsx'
-import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, WorkspaceFilesLike } from './host.ts'
+import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, PanelGotoAction, WorkspaceFilesLike } from './host.ts'
 import { fallbackT } from './locales.ts'
 
 /** A status the panel shows a section for. */
@@ -39,21 +40,25 @@ export const TASK_GROUPS: readonly { readonly status: GroupStatus; readonly id: 
 ]
 
 const NONE: readonly PanelActivityItem[] = []
+type WorkerLinks = ReadonlyMap<string, PanelGotoAction>
 
 /**
  * The panel's rows for one status of `tasks.md`.
  * @param text - the file, or undefined when there is none.
  * @param status - the section's status.
+ * @param links - the host's navigation actions by full worker session id.
  * @returns a row for every task with that status.
  */
-export function taskItems(text: string | undefined, status: GroupStatus): readonly PanelActivityItem[] {
+export function taskItems(text: string | undefined, status: GroupStatus, links: WorkerLinks): readonly PanelActivityItem[] {
   const panel = TASK_GROUPS.find(group => group.status === status)?.panel ?? 'inactive'
   const items = parseTasks(text).filter(task => task.status === status).map((task): PanelActivityItem => {
     const worker = task.worker === undefined ? [] : [fallbackT('board.tasks.worker', { id: task.worker.length > 14 ? `${task.worker.slice(0, 14)}…` : task.worker })]
+    const action = task.worker === undefined ? undefined : links.get(task.worker)
     return {
       id: task.id,
       status: panel,
       text: task.title,
+      ...(action === undefined ? {} : { action }),
       // Not started has no time worth counting; the others count from their last change.
       time: status === 'todo' ? null : task.at,
       details: {
@@ -79,8 +84,33 @@ interface Reader {
   loaded: boolean
   text: string | undefined
   busy: boolean
+  links: WorkerLinks
+  stopLinks?: () => void
   readonly listeners: Set<() => void>
   timer?: ReturnType<typeof setInterval>
+}
+
+/** Share one subscription across the four sections. The hub also reports our
+ * own rows, so only changes to native worker navigation can invalidate them. */
+function watchWorkerLinks(items: NonNullable<PanelActivitiesLike['items']>, sessionId: string, reader: Reader): () => void {
+  let previous: readonly Pick<PanelActivityItem, 'id' | 'action'>[] | undefined
+  const update = (): boolean => {
+    const rows = items.getSnapshot().get(sessionId)?.get('subagents')
+    if (rows === previous) return false
+    previous = rows
+    const links = new Map<string, PanelGotoAction>()
+    for (const row of rows ?? NONE) {
+      if (row.action?.kind === 'goto') links.set(row.id, row.action)
+    }
+    // Running workers update their timings and usage without changing the handler.
+    if (links.size === reader.links.size && [...links].every(([id, action]) => reader.links.get(id)?.onClick === action.onClick)) return false
+    reader.links = links
+    return true
+  }
+  update()
+  return items.subscribe(() => {
+    if (update()) for (const listener of reader.listeners) listener()
+  })
 }
 
 /**
@@ -94,7 +124,12 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
 
   const read = async (sessionId: string, reader: Reader): Promise<void> => {
     const show = (text: string | undefined): void => {
+      if (readers.get(sessionId) !== reader) return
       if (reader.loaded && text === reader.text) return
+      // Wait for the file read so the panel has finished mounting its activities.
+      if (text !== undefined && reader.stopLinks === undefined && activities.items !== undefined) {
+        reader.stopLinks = watchWorkerLinks(activities.items, sessionId, reader)
+      }
       reader.loaded = true
       reader.text = text
       for (const listener of reader.listeners) listener()
@@ -119,7 +154,7 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
   const subscribe = (sessionId: string, listener: () => void): (() => void) => {
     let reader = readers.get(sessionId)
     if (reader === undefined) {
-      const created: Reader = { loaded: false, text: undefined, busy: false, listeners: new Set() }
+      const created: Reader = { loaded: false, text: undefined, busy: false, links: new Map(), listeners: new Set() }
       reader = created
       readers.set(sessionId, created)
       void read(sessionId, created)
@@ -131,6 +166,7 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
       held.listeners.delete(listener)
       if (held.listeners.size > 0 || readers.get(sessionId) !== held) return
       clearInterval(held.timer)
+      held.stopLinks?.()
       readers.delete(sessionId)
     }
   }
@@ -141,17 +177,17 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
     showOnIsland: false,
     title: () => fallbackT(`panel.tasks.${group.status}`),
     observe: (sessionId: string) => {
-      let computed = false
+      let links: WorkerLinks | undefined
       let seen: string | undefined
       let items = NONE
       return {
         getSnapshot: () => {
           const reader = readers.get(sessionId)
           if (reader === undefined || !reader.loaded) return NONE
-          if (!computed || reader.text !== seen) {
-            computed = true
+          if (links !== reader.links || reader.text !== seen) {
+            links = reader.links
             seen = reader.text
-            items = taskItems(seen, group.status)
+            items = taskItems(seen, group.status, links)
           }
           return items
         },
@@ -162,7 +198,10 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
 
   return () => {
     for (const dispose of disposers) dispose()
-    for (const reader of readers.values()) clearInterval(reader.timer)
+    for (const reader of readers.values()) {
+      clearInterval(reader.timer)
+      reader.stopLinks?.()
+    }
     readers.clear()
   }
 }

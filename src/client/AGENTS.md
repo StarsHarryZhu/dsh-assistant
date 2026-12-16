@@ -34,7 +34,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 - `switcher.tsx` — the assistant's name in the conversation header, as the menu that switches assistants or creates one.
 - `menu.tsx` — the dropdown both menus use.
 - `im.tsx` — the IM tab: QR binding, then the account, the conversation's model and effort, the assistant's permission (also used by the settings tab), send mode, commands, the fixed settings disabled, diagnosis, reconnect, removal.
-- `task-activity.ts` — the task board's tasks in the host's Session panel, a section per status. The stylesheet hides the Subagents section and the fourth counter on the dsh-context card in assistant conversations.
+- `task-activity.ts` — the task board's tasks in the host's Session panel, a section per status. Match a task's full worker id against this session's Subagents rows in the Desktop activity hub and reuse the matching goto action. This preserves each worker's parent and mode, including nested workers. Rows without a match stay static. The stylesheet hides the Subagents section and the fourth counter on the dsh-context card in assistant conversations.
 - `board.tsx` — the task board tab: the schedule as a week or a month with the chosen day (each item with its end when it ends that day) and the undated items, and the tasks by status, failed ones in red, with archive, restore, and delete.
 - `image-row.tsx` — `schedule_image`'s call in the conversation: its title, and the picture once drawn (in `.assistant/temp/`, or `exports/` for a call from an earlier version), opened in the host's preview on a click.
 - `record-row.tsx` — the plain title a record tool's call shows in the conversation.

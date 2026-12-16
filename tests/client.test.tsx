@@ -15,7 +15,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encode } from '../src/client/qr.tsx'
 import { picturePath } from '../src/client/image-row.tsx'
-import type { PathOp } from '../src/client/host.ts'
+import type { PanelActivityItem, PathOp } from '../src/client/host.ts'
 
 type Component = (props: Record<string, unknown>) => React.ReactNode
 
@@ -1218,8 +1218,10 @@ describe('the task board', () => {
 describe('the tasks in the host\'s Session panel', () => {
   const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 员工 session-worker-0001 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n- [#b2c3] 比较保险 · 员工 session-w4 · 更新 2026-12-07T03:01Z\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 报错\n\n- [#e1e2] 下载发票 · 员工 session-w2 · 报错 2026-12-07T02:00Z\n  Error: 403\n\n## 已完成\n\n- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
 
-  type Observed = { getSnapshot(): readonly Record<string, unknown>[]; subscribe(listener: () => void): () => void }
+  type Observed = { getSnapshot(): readonly PanelActivityItem[]; subscribe(listener: () => void): () => void }
   type Activity = { id: string; order: number; showOnIsland: boolean; title: () => string; observe: (sessionId: string) => Observed }
+  type WorkerRow = Pick<PanelActivityItem, 'id' | 'action'>
+  const sections = (workers: WorkerRow[]) => new Map([['subagents', workers]])
 
   afterEach(() => { vi.useRealTimers() })
 
@@ -1229,13 +1231,22 @@ describe('the tasks in the host\'s Session panel', () => {
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
     const registered: Activity[] = []
+    const items = observable(new Map<string, ReturnType<typeof sections>>())
+    const stopLinks = vi.fn()
+    const subscribe = vi.fn((listener: () => void) => {
+      const off = items.subscribe(listener)
+      return () => { off(); stopLinks() }
+    })
     loadClient(form, {
       sessions: fakeSessions().sessions,
       remote: { workspaceFiles: files.workspaceFiles },
       'remote.workspaceFiles': {},
-      sessionPanelActivities: { register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } } },
+      sessionPanelActivities: {
+        items: { getSnapshot: items.getSnapshot, subscribe },
+        register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } },
+      },
     })
-    return { registered, files }
+    return { registered, files, items, subscribe, stopLinks }
   }
 
   /** @returns each section observed for one session and subscribed, by its status. */
@@ -1273,6 +1284,64 @@ describe('the tasks in the host\'s Session panel', () => {
     expect(observed.todo?.getSnapshot()[0]).toMatchObject({ status: 'waiting', time: null, details: { statusText: '未开始', description: [] } })
     expect(observed.error?.getSnapshot()[0]).toMatchObject({ status: 'failed', details: { statusText: '报错', description: ['Error: 403', '员工 session-w2'] } })
     expect(observed.done?.getSnapshot()[0]).toMatchObject({ status: 'done', details: { statusText: '完成' } })
+  })
+
+  it('opens the worker through its native action, matching the full id within this assistant only', async () => {
+    const { registered, items, subscribe, stopLinks } = panel({ 'tasks.md': TASKS.replace('比较保险', '查一月去东京的机票') })
+    const open = vi.fn()
+    const worker = (id: string): WorkerRow => ({ id, action: { kind: 'goto', onClick: () => open(id) } })
+    items.set(new Map([
+      ['s-other', sections([worker('session-w4')])],
+      ['s-mom', sections([worker('session-worker-0002'), worker('session-w2'), worker('session-worker-0001'), worker('session-w0')])],
+    ]))
+    const { observed, stop } = observeAll(registered, 's-mom')
+    await vi.waitFor(() => { expect(observed.working.getSnapshot()).toHaveLength(2) })
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(observed.working.getSnapshot()[1].action).toBeUndefined()
+    expect(observed.todo.getSnapshot()[0].action).toBeUndefined()
+    expect(open).not.toHaveBeenCalled()
+    for (const status of ['working', 'error', 'done']) {
+      const action = observed[status].getSnapshot()[0].action
+      expect(action?.kind).toBe('goto')
+      if (action?.kind === 'goto') action.onClick()
+    }
+    expect(open.mock.calls).toEqual([['session-worker-0001'], ['session-w2'], ['session-w0']])
+    stop()
+    expect(stopLinks).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows late and removed worker links, ignoring timing changes, expand actions and its own notifications', async () => {
+    const { registered, items, files } = panel({ 'tasks.md': TASKS })
+    const { observed, stop } = observeAll(registered, 's-mom')
+    await vi.waitFor(() => { expect(observed.working.getSnapshot()).toHaveLength(2) })
+    const changed = vi.fn()
+    const off = observed.working.subscribe(changed)
+    const onClick = vi.fn()
+    const update = () => items.set(new Map([['s-mom', sections([
+      { id: 'session-worker-0001', action: { kind: 'goto', onClick } },
+      { id: 'session-w4', action: { kind: 'expand' } },
+    ])]]))
+    update()
+    const linked = observed.working.getSnapshot()
+    expect(linked[0].action).toEqual({ kind: 'goto', onClick })
+    expect(linked[1].action).toBeUndefined()
+    update()
+    items.set(new Map(items.getSnapshot()))
+    expect(observed.working.getSnapshot()).toBe(linked)
+    expect(changed).toHaveBeenCalledTimes(1)
+    items.set(new Map())
+    expect(observed.working.getSnapshot()[0].action).toBeUndefined()
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(files.reads).toHaveLength(1)
+    off()
+    stop()
+  })
+
+  it('does not attach a worker listener if the panel closed before the file arrived', async () => {
+    const { registered, subscribe } = panel({ 'tasks.md': TASKS })
+    observeAll(registered, 's-mom').stop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(subscribe).not.toHaveBeenCalled()
   })
 
   it('follows the file while the panel holds the session, and stops reading when it lets go', async () => {

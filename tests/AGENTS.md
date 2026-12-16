@@ -46,7 +46,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
 - `patch.test.ts` — the bundle patch (the sub-plugins' rows and titles, the worker's skill rows, and the built-in skill folder expression run the way the loader runs it), the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
 - `workflow.test.ts` — the prompts: the rules the design depends on, the choice of a worker's model by the model notes, asking before forcing a model, switching a worker stopped by its model, looking an unknown error up instead of guessing or dropping it, and other plugins' tools among them.
-- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
+- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the Session panel's task groups and live worker links, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
 - `agents-md.test.ts` — this documentation set.
 
 ## 4. Progress

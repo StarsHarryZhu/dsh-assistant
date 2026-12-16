@@ -143,11 +143,18 @@ export interface SlotsLike {
 /** Where an item of a Session panel activity is in its life (`SessionPanelActivityItemStatus`). */
 export type PanelActivityStatus = 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
 
+/** The panel renders a goto as a button and closes the overlay after navigating. */
+export interface PanelGotoAction {
+  readonly kind: 'goto'
+  readonly onClick: () => void
+}
+
 /** One row of a Session panel activity (`SessionPanelActivityItem`, the fields this plugin uses). */
 export interface PanelActivityItem {
   readonly id: string
   readonly status: PanelActivityStatus
   readonly text: string
+  readonly action?: PanelGotoAction | { readonly kind: 'expand' }
   /** Epoch ms the item entered its status, or null for no time. */
   readonly time?: number | null
   /** The hover card: title, the status word, and lines under it. */
@@ -156,6 +163,8 @@ export interface PanelActivityItem {
 
 /** `ctx.sessionPanelActivities` of the host's Session panel (0.3.0 and later). */
 export interface PanelActivitiesLike {
+  /** Desktop's live activity rows, keyed first by session, then by section. */
+  readonly items?: Observable<ReadonlyMap<string, ReadonlyMap<string, readonly Pick<PanelActivityItem, 'id' | 'action'>[]>>>
   register(activity: {
     readonly id: string
     readonly title: () => string
