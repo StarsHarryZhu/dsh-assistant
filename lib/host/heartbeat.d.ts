@@ -95,7 +95,7 @@ export interface HeartbeatDeps {
     /** Send text straight to the chat app, without the model; throws when it cannot. */
     sendChat?(person: Person, text: string): void;
     /** Whether DeepSeek's peak hours hold back work that can wait at this instant. */
-    inPeak?(at: number): boolean;
+    inPeak?(at: number, person: Person): boolean;
     warn(message: string): void;
     /** The folder of the state files. */
     directory: string;

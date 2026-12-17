@@ -2,14 +2,17 @@
  * Keeping the records free of what is over (the user's rule, 2026-12-03). What a
  * date decides, the host deletes by itself once a day: schedule items that ended
  * before the first of last month (the task board's calendar shows the rest, the
- * user's choice, 2026-12-07), and what was ticked off or done over a week ago. Whether the rest
+ * user's choice, 2026-12-07), completed tasks past their retention period, and
+ * list items ticked off over a week ago. Whether the rest
  * still matters takes judgment, so once a day the model is shown what there is,
  * what names only dates that have passed first, and deletes what has expired.
  * @module dsh-assisstant/host/records/tidy
  */
 
 import { addDays, local } from '../../shared/time.ts'
-import { CALENDAR_FILE } from '../../shared/files.ts'
+import { CALENDAR_FILE, TASKS_FILE } from '../../shared/files.ts'
+import { ASSISTANT_DEFAULTS } from '../../shared/settings.ts'
+import { pruneCompletedTasks } from '../../shared/tasks.ts'
 import { parseSchedule } from '../../shared/schedule-store.ts'
 import { itemLine, pruneSchedule } from './calendar.ts'
 import { LISTS_FOLDER, pruneList, readList } from './lists.ts'
@@ -30,8 +33,13 @@ const MAX_LIST_ITEMS = 8
  * @param store - the user's records.
  * @param zone - the user's IANA zone.
  * @param now - the current instant.
+ * @param completedTaskDays - days to retain completed tasks for this assistant, or zero to keep them.
  */
-export function pruneRecords(store: RecordStore, zone: string, now: number): void {
+export function pruneRecords(store: RecordStore, zone: string, now: number, completedTaskDays: number = ASSISTANT_DEFAULTS.completedTaskDays): void {
+  if (completedTaskDays > 0) {
+    const tasks = pruneCompletedTasks(store.read(TASKS_FILE), completedTaskDays, now)
+    if (tasks !== undefined) store.write(TASKS_FILE, tasks)
+  }
   const schedule = pruneSchedule(store.read(CALENDAR_FILE), now, zone)
   if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
   for (const name of store.names(LISTS_FOLDER)) {

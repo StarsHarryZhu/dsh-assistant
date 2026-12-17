@@ -101,31 +101,53 @@ export class ModelNotes {
         const notes = this.load();
         notes.set(note.model, note);
         this.cache = notes;
+        this.write(notes);
+    }
+    /** Drop only the expired entries selected by the embedding package. */
+    remove(models) {
+        if (models.length === 0)
+            return;
+        const notes = this.load(true);
+        const previous = notes.size;
+        for (const model of models)
+            notes.delete(model);
+        if (notes.size !== previous)
+            this.write(notes);
+        this.cache = notes;
+    }
+    write(notes) {
         mkdirSync(dirname(this.file), { recursive: true });
         const temp = `${this.file}.${process.pid}.tmp`;
         writeFileSync(temp, `${JSON.stringify({ version: 1, notes: [...notes.values()] }, null, 2)}\n`);
         renameSync(temp, this.file);
     }
-    load() {
+    load(strict = false) {
         const notes = new Map();
         let text;
         try {
             text = readFileSync(this.file, 'utf8');
         }
-        catch {
+        catch (error) {
+            if (strict && error.code !== 'ENOENT')
+                throw error;
             return notes;
         }
         try {
             const value = JSON.parse(text);
-            if (value.version !== 1 || !Array.isArray(value.notes))
+            if (value.version !== 1 || !Array.isArray(value.notes)) {
+                if (strict)
+                    throw new Error('Unrecognized model notes format');
                 return notes;
+            }
             for (const item of value.notes) {
                 const note = readNote(item);
                 if (note !== undefined)
                     notes.set(note.model, note);
             }
         }
-        catch {
+        catch (error) {
+            if (strict)
+                throw error;
             // A damaged file reads as empty; the next write replaces it.
         }
         return notes;

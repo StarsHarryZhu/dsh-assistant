@@ -2,7 +2,7 @@
 
 ## 1. Role
 
-The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, the defaults of the shared settings and of each assistant's own, the workers' models, the personas an assistant can talk in, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; DeepSeek's peak hours, which the host and the Plugins screen both read; and what the task board reads from the workspace beside the host: the file names, time in the user's zone, and the schedule's line formats. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
+The identities, defaults, and data shapes both halves of the plugin read from the settings row: the package, preset, and panel ids, per-assistant defaults and the one-time import of legacy preferences, the workers' models, the personas an assistant can talk in, and the assistant list (one entry per assistant: its name, the optional form of address for its user, its folder, conversation, and what it changed from the defaults), WeChat request and WeChat state shapes with defensive readers; DeepSeek's peak hours, which the host and the Plugins screen both read; and what the task board reads from the workspace beside the host: the file names, time in the user's zone, and the schedule's line formats. The settings row is the channel between the assistant page and the host, so every reader accepts any stored value and keeps only well-formed entries.
 
 ## 2. Constraints
 
@@ -21,7 +21,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window. Its formatters, the zones it has checked, and the readings it has made are kept per zone, since every model step and every board refresh asks for the same few again.
 - `ddl.ts` — the schedule's item shape and repeats (rule, each time's start and end, first and last date), the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
 - `schedule-store.ts` — `schedule.json`: items (a short title, a description, their times) with their reminders, read tolerantly and written in order.
-- `tasks.ts` — `tasks.md`, the task board: its sections (failed ones included), line format, reading and writing, and task ids.
+- `tasks.ts` — `tasks.md`, the task board: its sections, the dismissal marker for a failure moved to Done by the user, line format, reading and writing, and task ids.
 - `week-layout.ts` — one week of the schedule on a time grid in the user's zone, for the board's week view and the schedule picture.
 - `schedule.ts` — the task board's calendar: the schedule placed on the days of a month, Monday first, within the calendar's window, and the undated items.
 

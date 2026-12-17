@@ -7,13 +7,15 @@
  * with no folder, that searches the web and records each model with
  * `model_notes_set` itself.
  *
+ * - Only ticked models still in the DSH catalog are researched. Others keep
+ *   their notes untouched for 90 consecutive days of inactivity.
  * - New and changed models are looked up at once; models whose notes only grew
  *   old wait for DeepSeek's off-peak hours, like other work that can wait.
  * - One research worker runs at a time; a model whose research failed waits a
  *   day before the next try. The first time it runs, the models that already
  *   have notes have their description written down, not researched.
- * - The worker belongs to the assistant used last and is filed on its task
- *   board, where the host keeps its status like any other; its report goes to
+ * - An eligible assistant owns the worker, preferring the last used. Its task
+ *   appears on that board like any other. Its report goes to
  *   no one (the settings row drops the notice), so the assistant is never woken
  *   for it.
  * @module dsh-assisstant/host/model-research
@@ -27,6 +29,9 @@ import type { WorkState } from './records/tasks.ts'
 export const STALE_DAYS = 90
 
 const DAY_MS = 86_400_000
+
+/** Independent of the age of a note when its model becomes unavailable. */
+export const RETENTION_MS = 90 * DAY_MS
 
 /** How long a model whose research failed waits for the next try. */
 export const RETRY_MS = DAY_MS
@@ -49,6 +54,8 @@ interface ResearchState {
   readonly fingerprints: Record<string, string>
   /** When research on a model last failed. */
   readonly failed: Record<string, number>
+  /** First confirmed absence from either the allowed list or the DSH catalog. */
+  readonly inactiveSince: Record<string, number>
   /** The assistant used last, by its id in the assistant list. */
   lastAssistant?: string
   /** The worker looking models up now. */
@@ -70,6 +77,8 @@ export interface NoteDate {
 export interface ResearchStart {
   readonly description: string
   readonly prompt: string
+  /** First allowed model that is still listed in the catalog. */
+  readonly model: string
 }
 
 /** What the research needs. */
@@ -80,12 +89,17 @@ export interface ModelResearchDeps {
   warn(message: string): void
   /** The models workers may run, in order. */
   models(): readonly WorkerModel[]
+  /** The current DSH catalog for a provider. Undefined means it could not be read. */
+  listed(provider: string): Promise<ReadonlySet<string> | undefined>
   /** The notes table; undefined while the assistant's complete-subagent is off. */
   notes(): readonly NoteDate[] | undefined
+  removeNotes(keys: readonly string[]): void
   /** How the host describes a model now; undefined when it cannot tell. */
   fingerprint(model: WorkerModel): Promise<string | undefined>
   /** Whether work that can wait may run at this instant. */
-  offPeak(now: number): boolean
+  offPeak(now: number, assistant?: string): boolean
+  /** Only assistants ready for delegation, in profile order. */
+  owners?(): readonly { id: string; models: readonly WorkerModel[] }[]
   /**
    * Start the worker under an assistant and file it on that assistant's board.
    * @param preferred - the assistant used last, if any.
@@ -120,14 +134,16 @@ export function researchPrompt(models: readonly WorkerModel[]): string {
     'For each one, read its provider\'s documentation, model card, and pricing, and independent evaluations. Then record it with `model_notes_set`: '
     + 'what it does well; what it does poorly, its speed and price included; which of its reasoning efforts suits light, normal, and hard work; and the pages you used. '
     + 'Record every model, even when little can be found, and say so in its notes then.',
+    'If a model is no longer offered by `model_notes_set`, skip it without retrying. If all were withdrawn, report `Status: nothing to do`.',
     'This is background work no one is waiting for: nothing goes to the user, you write no file, and you ask no one anything.',
-    'Your report: `Status: done` when every model is recorded, `Status: failed` with an `Error:` line when one could not be, and one line on what you recorded.',
+    'Your report: `Status: done` when every still available model is recorded, `Status: failed` with an `Error:` line when one could not be, and one line on what you recorded.',
   ].join('\n')
 }
 
 /** Has the worker models looked up when their notes are missing, old, or describe another model. */
 export class ModelResearch {
   private busy = false
+  private pending = false
   private state: ResearchState | undefined
 
   constructor(private readonly deps: ModelResearchDeps) {}
@@ -164,6 +180,7 @@ export class ModelResearch {
     const checked = new Map((this.deps.notes() ?? []).map(note => [note.model, note.checked]))
     const since = localDay(running.startedAt)
     for (const { model, fingerprint } of running.models) {
+      if (kept.inactiveSince[model] !== undefined || !this.deps.models().some(entry => keyOf(entry) === model)) continue
       const recorded = (checked.get(model) ?? '') >= since
       if (recorded && fingerprint !== undefined) kept.fingerprints[model] = fingerprint
       if (recorded) delete kept.failed[model]
@@ -171,53 +188,112 @@ export class ModelResearch {
     }
     delete kept.running
     this.save()
+    if (this.deps.owners !== undefined) void this.check()
     return true
   }
 
   /** Look at the models now and start the research when it is due; never throws. */
   async check(): Promise<void> {
-    if (this.busy) return
+    if (this.busy) {
+      this.pending = true
+      return
+    }
     this.busy = true
     try {
-      await this.run()
-    } catch (error) {
-      this.deps.warn(`model research: ${String(error)}`)
+      do {
+        this.pending = false
+        try {
+          await this.run()
+        } catch (error) {
+          this.deps.warn(`model research: ${String(error)}`)
+        }
+      } while (this.pending)
     } finally {
       this.busy = false
     }
   }
 
-  /** The models due now, each with why, and the descriptions read on the way. */
-  async due(): Promise<{ model: WorkerModel; reason: ResearchReason; fingerprint?: string }[]> {
+  /** Read each ticked provider once. A failed catalog read cannot confirm a removal or a return. */
+  private async reconcile(notes: readonly NoteDate[]): Promise<WorkerModel[]> {
     const state = this.load()
-    const notes = this.deps.notes()
-    if (notes === undefined) return []
+    const models = this.deps.models()
+    const catalogs = new Map<string, ReadonlySet<string>>()
+    await Promise.all([...new Set(models.map(model => model.provider))].map(async provider => {
+      try {
+        const ids = await this.deps.listed(provider)
+        if (ids !== undefined) catalogs.set(provider, ids)
+      } catch (error) {
+        this.deps.warn(`model catalog ${provider}: ${String(error)}`)
+      }
+    }))
+    // A directory or selection change during discovery queued a fresh pass.
+    if (this.pending || this.deps.notes() === undefined) return []
+    const active = models.filter(entry => catalogs.get(entry.provider)?.has(entry.model))
+    const live = new Set(active.map(keyOf))
+    const unknown = new Set(models.filter(entry => !catalogs.has(entry.provider)).map(keyOf))
+    const tracked = new Set([
+      ...notes.map(note => note.model), ...Object.keys(state.fingerprints), ...Object.keys(state.failed),
+      ...Object.keys(state.inactiveSince), ...(state.running?.models.map(entry => entry.model) ?? []),
+    ])
+    const expired: string[] = []
+    let changed = false
+    const now = this.deps.now()
+    for (const key of tracked) {
+      if (unknown.has(key)) continue
+      const since = state.inactiveSince[key]
+      if (live.has(key)) {
+        if (since !== undefined) {
+          delete state.inactiveSince[key]
+          changed = true
+        }
+      } else if (!Number.isFinite(since) || since > now) {
+        state.inactiveSince[key] = now
+        changed = true
+      } else if (now - since >= RETENTION_MS) {
+        expired.push(key)
+      }
+    }
+    if (changed) this.save()
+    if (expired.length > 0) {
+      this.deps.removeNotes(expired)
+      for (const key of expired) {
+        delete state.inactiveSince[key]
+        delete state.fingerprints[key]
+        delete state.failed[key]
+      }
+      this.save()
+    }
+    return active
+  }
+
+  /** The active models due now, each with why, and the descriptions read on the way. */
+  private async due(models: readonly WorkerModel[], notes: readonly NoteDate[]): Promise<{ model: WorkerModel; reason: ResearchReason; fingerprint?: string }[]> {
+    const state = this.load()
     const now = this.deps.now()
     const byModel = new Map(notes.map(note => [note.model, note]))
     const due: { model: WorkerModel; reason: ResearchReason; fingerprint?: string }[] = []
     let changed = false
-    for (const model of this.deps.models()) {
+    for (const model of models) {
       const key = keyOf(model)
       if ((state.failed[key] ?? 0) > now - RETRY_MS) continue
       const fingerprint = await this.deps.fingerprint(model)
-      const print = fingerprint === undefined ? {} : { fingerprint }
+      if (this.pending) return []
+      if (fingerprint === undefined) continue
       const note = byModel.get(key)
       const known = state.fingerprints[key]
       if (note === undefined) {
-        due.push({ model, reason: 'new', ...print })
+        due.push({ model, reason: 'new', fingerprint })
         continue
       }
       if (known === undefined) {
         // Seen with a note for the first time: what it is now is what the note describes.
-        if (fingerprint !== undefined) {
-          state.fingerprints[key] = fingerprint
-          changed = true
-        }
-      } else if (fingerprint !== undefined && fingerprint !== known) {
+        state.fingerprints[key] = fingerprint
+        changed = true
+      } else if (fingerprint !== known) {
         due.push({ model, reason: 'changed', fingerprint })
         continue
       }
-      if (Date.parse(`${note.checked}T00:00:00Z`) < now - STALE_DAYS * DAY_MS) due.push({ model, reason: 'stale', ...print })
+      if (Date.parse(`${note.checked}T00:00:00Z`) < now - STALE_DAYS * DAY_MS) due.push({ model, reason: 'stale', fingerprint })
     }
     if (changed) this.save()
     return due
@@ -225,40 +301,56 @@ export class ModelResearch {
 
   private async run(): Promise<void> {
     const state = this.load()
+    const notes = this.deps.notes()
+    if (notes === undefined) return
+    const active = await this.reconcile(notes)
+    if (this.pending) return
     const now = this.deps.now()
     const running = state.running
     if (running !== undefined) {
       if (running.startedAt > now - RUN_LIMIT_MS) return
       this.deps.warn(`model research: worker ${running.worker} was lost; trying again in a day`)
-      for (const { model } of running.models) state.failed[model] = now
+      for (const { model } of running.models) {
+        if (active.some(entry => keyOf(entry) === model)) state.failed[model] = now
+      }
       delete state.running
       this.save()
     }
-    const due = await this.due()
-    if (due.length === 0) return
-    // Old notes are work that can wait; a model with none, or one that changed, is not.
-    if (due.every(entry => entry.reason === 'stale') && !this.deps.offPeak(now)) return
-    const models = due.map(entry => entry.model)
-    const keys = models.map(keyOf)
-    const worker = await this.deps.start(state.lastAssistant, { description: 'Research worker models', prompt: researchPrompt(models) }, keys)
-    if (worker === undefined) return
-    state.running = {
-      worker,
-      models: due.map(entry => (entry.fingerprint === undefined ? { model: keyOf(entry.model) } : { model: keyOf(entry.model), fingerprint: entry.fingerprint })),
-      startedAt: now,
+    if (active.length === 0) return
+    const candidates = await this.due(active, notes)
+    if (candidates.length === 0 || this.pending || this.deps.notes() === undefined) return
+    // The notes table is shared, but a research worker can only record models
+    // that its own assistant allows. Batch by owner, preferring the last used.
+    const owners = this.deps.owners?.() ?? [{ id: state.lastAssistant, models: active }]
+    const available = new Set(active.map(keyOf))
+    for (const owner of [...owners].sort((a, b) => Number(b.id === state.lastAssistant) - Number(a.id === state.lastAssistant))) {
+      const allowed = owner.models.map(keyOf).filter(key => available.has(key))
+      const offPeak = this.deps.offPeak(now, owner.id)
+      const due = candidates.filter(entry => allowed.includes(keyOf(entry.model)) && (offPeak || entry.reason !== 'stale'))
+      if (due.length === 0) continue
+      const models = due.map(entry => entry.model)
+      const worker = await this.deps.start(owner.id, { description: 'Research worker models', prompt: researchPrompt(models), model: allowed[0] }, models.map(keyOf))
+      if (worker === undefined) return
+      state.running = {
+        worker,
+        models: due.map(entry => (entry.fingerprint === undefined ? { model: keyOf(entry.model) } : { model: keyOf(entry.model), fingerprint: entry.fingerprint })),
+        startedAt: now,
+      }
+      this.save()
+      return
     }
-    this.save()
   }
 
   private load(): ResearchState {
     if (this.state !== undefined) return this.state
-    let state: ResearchState = { fingerprints: {}, failed: {} }
+    let state: ResearchState = { fingerprints: {}, failed: {}, inactiveSince: {} }
     // No file yet, or a damaged one: start afresh.
     const value = readJson(this.deps.file) as (Partial<ResearchState> & { version?: unknown }) | null | undefined
     if (value?.version === 1) {
       state = {
         fingerprints: { ...value.fingerprints },
         failed: { ...value.failed },
+        inactiveSince: { ...value.inactiveSince },
         ...(typeof value.lastAssistant === 'string' ? { lastAssistant: value.lastAssistant } : {}),
         ...(value.running !== undefined && value.running !== null && typeof value.running.worker === 'string' && Array.isArray(value.running.models) ? { running: value.running } : {}),
       }

@@ -158,7 +158,15 @@ describe('the worker models', () => {
     try {
       const folder = mkdtempSync(join(tmpdir(), 'dsa-research-'))
       const started: { request: { description: string; prompt: string } }[] = []
+      const listed: { id: string }[] = []
       const { ctx, registry } = setup({ people: [{ id: 'mom', name: '阿福', cwd: folder, sessionId: 's-mom' }] }, {
+        services: {
+          llm: {
+            listProviders: () => [{ id: 'deepseek-account' }],
+            listModels: async () => listed,
+            resolveModelInfo: async () => ({ name: 'Flash' }),
+          },
+        },
         subagents: {
           running: true,
           notes: () => [],
@@ -169,6 +177,10 @@ describe('the worker models', () => {
         },
       })
       await vi.advanceTimersByTimeAsync(61_000)
+      expect(started).toHaveLength(0)
+      listed.push({ id: 'deepseek-flash' })
+      ctx.emit('llm/models-updated', 'deepseek-account')
+      await vi.advanceTimersByTimeAsync(1)
       expect(started).toHaveLength(1)
       expect(started[0]?.request.prompt).toContain('- deepseek-account/deepseek-flash')
       const tasks = parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))
@@ -215,12 +227,40 @@ describe('the settings row', () => {
     expect((await registry.list()).map(row => row.id)).toEqual(['standard'])
   })
 
-  it('gives DeepSeek\'s peak hours only while work waits for off-peak hours, keeping the default for a malformed value', () => {
-    expect(setup().service.peakWindows()).toEqual([{ start: 540, end: 720 }, { start: 840, end: 1080 }])
-    expect(setup({ peakHours: '20:00-22:00' }).service.peakWindows()).toEqual([{ start: 1200, end: 1320 }])
-    expect(setup({ peakHours: 'soon' }).service.peakWindows()).toEqual([{ start: 540, end: 720 }, { start: 840, end: 1080 }])
-    expect(setup({ peakHours: '' }).service.peakWindows()).toBeUndefined()
-    expect(setup({ offPeakWork: false }).service.peakWindows()).toBeUndefined()
+  it('shares simultaneous balance queries but keeps separate check intervals and manual updates', async () => {
+    vi.useFakeTimers()
+    try {
+      let yuan = 5
+      const getBalance = vi.fn(async () => ({ status: 'ready', value: [{ currency: 'CNY', balance: String(yuan) }], bonusWallets: [] }))
+      const { service } = setup({ people: [
+        { id: 'a', name: 'One', sessionId: 's1', settings: { balanceCheckMinutes: 1 } },
+        { id: 'b', name: 'Two', sessionId: 's2', settings: { balanceCheckMinutes: 3 } },
+      ] }, { services: { deepseekAccount: { getBalance } } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getBalance).toHaveBeenCalledTimes(1)
+      yuan = 12
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(service.balance('s1')).toMatchObject({ yuan: 12 })
+      expect(service.balance('s2')).toMatchObject({ yuan: 5 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(getBalance).toHaveBeenCalledTimes(4)
+      expect(service.balance('s2')).toMatchObject({ yuan: 12 })
+      yuan = 15
+      await service.refreshBalance('s2')
+      expect(service.balance('s1')).toMatchObject({ yuan: 12 })
+      expect(service.balance('s2')).toMatchObject({ yuan: 15 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores legacy peak hours and gates the built-in windows per assistant', () => {
+    const { service } = setup({ peakHours: '20:00-22:00', people: [
+      { id: 'a', name: 'One', sessionId: 's1' },
+      { id: 'b', name: 'Two', sessionId: 's2', settings: { offPeakWork: false } },
+    ] })
+    expect(service.peakWindows(service.people()[0])).toEqual([{ start: 540, end: 720 }, { start: 840, end: 1080 }])
+    expect(service.peakWindows(service.people()[1])).toBeUndefined()
   })
 
   it('creates a conversation for each new assistant in the folder it chose and writes it back', async () => {
@@ -558,10 +598,21 @@ describe('the settings row', () => {
     }
   })
 
-  it('tells its own complete-subagent which models workers may run, and again when they change', async () => {
-    const { childModels, update } = setup({ workerModels: [{ provider: 'p', model: 'a' }, { provider: 'p', model: 'b' }] })
-    expect(childModels.at(-1)).toEqual([{ provider: 'p', model: 'a' }, { provider: 'p', model: 'b' }])
-    await update({ workerModels: [{ provider: 'p', model: 'b' }] })
-    expect(childModels.at(-1)).toEqual([{ provider: 'p', model: 'b' }])
+  it('migrates old settings once, then isolates each assistant while deduplicating the research list', async () => {
+    const a = { provider: 'p', model: 'a' }
+    const b = { provider: 'p', model: 'b' }
+    const { service, store, childModels, settle } = setup({
+      workerModels: [a, b], compactRatio: 0.65, balanceThreshold: 17, personaMaxChars: 555,
+      people: [{ id: 'a', name: 'One', sessionId: 's1' }, { id: 'b', name: 'Two', sessionId: 's2', settings: { workerModels: [b], compactRatio: 0.4 } }],
+    })
+    await settle()
+    expect(childModels.at(-1)).toEqual([a, b])
+    expect(service.settings('s1')).toMatchObject({ workerModels: [a, b], balanceThreshold: 17, compactRatio: 0.65 })
+    expect(service.settings('s2')).toMatchObject({ workerModels: [b], compactRatio: 0.4, personaMaxChars: 555 })
+    expect(store.people).toMatchObject([{ individualSettings: true }, { individualSettings: true }])
+    await service.updateSettings('a', { workerModels: [b], compactRatio: 0.5, personaMaxChars: 2000 })
+    expect(service.settings('s1')).toMatchObject({ compactRatio: 0.5, personaMaxChars: 2000, workerModels: [b] })
+    expect(service.settings('s2').personaMaxChars).toBe(555)
+    expect(childModels.at(-1)).toEqual([b])
   })
 })

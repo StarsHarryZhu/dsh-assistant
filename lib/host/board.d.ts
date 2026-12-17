@@ -1,6 +1,6 @@
 /**
  * The task board's requests: what the user does to a task on the board
- * (archive a done task, restore an archived one, delete one), written by the
+ * (ignore a failure, archive, restore, or delete a task), written by the
  * page into the settings row and carried out here on `tasks.md`. The page reads
  * the file itself, so nothing is written back.
  * @module dsh-assisstant/host/board

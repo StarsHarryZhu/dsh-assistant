@@ -141,7 +141,7 @@ export interface HeartbeatDeps {
   /** Send text straight to the chat app, without the model; throws when it cannot. */
   sendChat?(person: Person, text: string): void
   /** Whether DeepSeek's peak hours hold back work that can wait at this instant. */
-  inPeak?(at: number): boolean
+  inPeak?(at: number, person: Person): boolean
   warn(message: string): void
   /** The folder of the state files. */
   directory: string
@@ -428,7 +428,7 @@ export class Heartbeat {
     }
 
     // A wake-up for work that can wait waits out a peak, as everything but the user's own does with quiet hours.
-    const peak = this.deps.inPeak?.(now) === true
+    const peak = this.deps.inPeak?.(now, person) === true
     const wakes = state.wakes.filter(wake => wake.at <= now && (!quiet || wake.throughQuiet) && !(peak && wake.offPeak === true))
     const start = this.deps.start?.(person)
     if (quiet && wakes.length === 0 && start === undefined) return false

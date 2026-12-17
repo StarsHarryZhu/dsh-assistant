@@ -11,6 +11,7 @@ import type { LlmLike } from './types.ts';
 /** What the tool reads. */
 export interface NotesToolDeps {
     readonly notes: ModelNotes;
+    readonly canWriteNote?: ((model: ChildModel, agent: unknown) => Promise<boolean>) | undefined;
     /** The LLM runtime, read at call time because it is optional. */
     readonly llm: () => LlmLike | undefined;
     /** The current time; replaceable in tests. */

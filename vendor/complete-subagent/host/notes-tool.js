@@ -113,6 +113,9 @@ export function createNotesTool(models, deps) {
                     efforts[kind] = effort;
                 }
             }
+            if (deps.canWriteNote !== undefined && !await deps.canWriteNote(entry, exec.agent)) {
+                throw new Error(`Model "${model}" is no longer available for notes. Skip it and keep its previous note.`);
+            }
             exec.signal.throwIfAborted();
             const note = { model, strengths, weaknesses, efforts, sources, checked: dayOf(deps.now?.() ?? new Date()) };
             deps.notes.set(note);

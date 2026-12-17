@@ -1,14 +1,14 @@
 /**
  * The task board tab of an assistant conversation, kept by the assistant:
  *
- * - Schedule: a month calendar of `ddl.md`, from the first of last month for
+ * - Schedule: a month calendar of `schedule.json`, from the first of last month for
  *   twelve months, in the user's zone (the profile's, else this computer's), with
  *   the chosen day's items below it and the undated ones after them.
  * - Tasks: `tasks.md`, the work handed to workers, by status; a finished task can
- *   be archived or deleted here, and an archived one restored or deleted.
+ *   open its worker's conversation. Older archives can still be restored.
  *
  * The files are read through the host's workspace file service, again every few
- * seconds while the tab is open; archive, restore, and delete are requests
+ * seconds while the tab is open; ignore, restore, and delete are requests
  * through the settings form, carried out by the host.
  * @module dsh-assisstant/client/board
  */
@@ -20,14 +20,15 @@ import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, inAssistantFolder } from '../s
 import { addMonths, monthGrid, undatedItems } from '../shared/schedule.ts'
 import type { DayItem, MonthDay } from '../shared/schedule.ts'
 import { PLUGIN_ID } from '../shared/settings.ts'
-import type { Person } from '../shared/settings.ts'
+import type { BoardRequest, Person } from '../shared/settings.ts'
 import { parseTasks } from '../shared/tasks.ts'
 import type { Task, TaskStatus } from '../shared/tasks.ts'
 import { addDays, calendarWindow, local, processZone, readProfileZone, weekdayOf } from '../shared/time.ts'
 import { weekLayout, weekStart } from '../shared/week-layout.ts'
 import type { WeekLayout } from '../shared/week-layout.ts'
 import { assistantsView, requestBoard, useForm } from './assistants.ts'
-import type { ConfigFormLike, Translate, WorkspaceFilesLike } from './host.ts'
+import type { ConfigFormLike, PanelActivitiesLike, Translate, WorkspaceFilesLike } from './host.ts'
+import { watchWorkerLinks, type WorkerLinks } from './worker-links.ts'
 import { fallbackT } from './locales.ts'
 
 /** How often the open board reads the files again. */
@@ -54,6 +55,7 @@ type Scale = 'week' | 'month'
 /** What the tab reads. */
 export interface BoardDeps {
   readonly form: ConfigFormLike
+  activities(): PanelActivitiesLike | undefined
   /** The live `ctx.remote.workspaceFiles`. */
   files(): WorkspaceFilesLike | undefined
 }
@@ -94,7 +96,7 @@ export async function readFile(files: WorkspaceFilesLike, sessionId: string, pat
 }
 
 /** @returns the board's files, read now and again every few seconds while mounted. */
-function useFiles(deps: BoardDeps, sessionId: string): Files {
+function useFiles(deps: BoardDeps, sessionId: string, revision: number): Files {
   const [files, setFiles] = useState<Files>({ status: 'loading' })
   useEffect(() => {
     let live = true
@@ -122,7 +124,7 @@ function useFiles(deps: BoardDeps, sessionId: string): Files {
       live = false
       clearInterval(timer)
     }
-  }, [deps, sessionId])
+  }, [deps, sessionId, revision])
   return files
 }
 
@@ -137,7 +139,13 @@ function storedPart(): 'schedule' | 'tasks' {
 
 function Board(props: { person: Person; sessionId: string; deps: BoardDeps; t: Translate }): ReactNode {
   const { person, sessionId, deps, t } = props
-  const files = useFiles(deps, sessionId)
+  const [revision, refresh] = useState(0)
+  const files = useFiles(deps, sessionId, revision)
+  const act = (task: Task, action: BoardRequest['action']): void => {
+    void requestBoard(deps.form, person.id, action, task.id).then(saved => {
+      if (saved) refresh(value => value + 1)
+    })
+  }
   const [part, setPart] = useState<'schedule' | 'tasks'>(storedPart)
   const choose = (next: 'schedule' | 'tasks'): void => {
     setPart(next)
@@ -159,7 +167,7 @@ function Board(props: { person: Person; sessionId: string; deps: BoardDeps; t: T
       {files.status === 'unavailable' && <p className="dsa-error">{t('board.unavailable', { reason: files.reason ?? '' })}</p>}
       {files.status === 'ready' && (part === 'schedule'
         ? <Schedule text={files.schedule} zone={zoneOf(files)} t={t} />
-        : <Tasks text={files.tasks} zone={zoneOf(files)} person={person} form={deps.form} t={t} />)}
+        : <Tasks sessionId={sessionId} activities={deps.activities()} text={files.tasks} zone={zoneOf(files)} act={act} t={t} />)}
     </div>
   )
 }
@@ -323,13 +331,22 @@ function when(ms: number, zone: string): string {
   return `${at.short} ${weekdayOf(at.iso)} ${at.time}`
 }
 
-function Tasks(props: { text: string | undefined; zone: string; person: Person; form: ConfigFormLike; t: Translate }): ReactNode {
-  const { zone, person, form, t } = props
+type TaskAction = (task: Task, action: BoardRequest['action']) => void
+
+function Tasks(props: { sessionId: string; activities: PanelActivitiesLike | undefined; text: string | undefined; zone: string; act: TaskAction; t: Translate }): ReactNode {
+  const { zone, act, t } = props
+  const [links, setLinks] = useState<WorkerLinks>(new Map())
+  const { activities, sessionId } = props
+  useEffect(() => {
+    if (activities?.items === undefined) return
+    const release = activities.hold?.(sessionId)
+    const stop = watchWorkerLinks(activities.items, sessionId, setLinks)
+    return () => { stop(); release?.() }
+  }, [activities, sessionId])
   const tasks = parseTasks(props.text).sort((a, b) => b.at - a.at)
   const archived = tasks.filter(task => task.status === 'archived')
   const [open, setOpen] = useState(false)
   if (tasks.length === 0) return <p className="dsa-note">{t('board.tasks.empty')}</p>
-  const act = (task: Task, action: 'archive' | 'unarchive' | 'delete'): void => { void requestBoard(form, person.id, action, task.id) }
   return (
     <div className="dsa-tasks">
       {GROUPS.map((status) => {
@@ -339,7 +356,7 @@ function Tasks(props: { text: string | undefined; zone: string; person: Person; 
             <h4>{t(`board.tasks.${status}`)} <span className="dsa-note">{group.length}</span></h4>
             {group.length === 0
               ? <p className="dsa-note">{t('board.tasks.none')}</p>
-              : group.map(task => <TaskCard key={task.id} task={task} zone={zone} act={act} t={t} />)}
+              : group.map(task => <TaskCard key={task.id} links={links} task={task} zone={zone} act={act} t={t} />)}
           </section>
         )
       })}
@@ -348,29 +365,37 @@ function Tasks(props: { text: string | undefined; zone: string; person: Person; 
           <button type="button" className="dsa-button dsa-fold" aria-expanded={open} onClick={() => { setOpen(!open) }}>
             {t('board.tasks.archived', { count: archived.length })}
           </button>
-          {open && archived.map(task => <TaskCard key={task.id} task={task} zone={zone} act={act} t={t} />)}
+          {open && archived.map(task => <TaskCard key={task.id} links={links} task={task} zone={zone} act={act} t={t} />)}
         </section>
       )}
     </div>
   )
 }
 
-function TaskCard(props: { task: Task; zone: string; act: (task: Task, action: 'archive' | 'unarchive' | 'delete') => void; t: Translate }): ReactNode {
+function TaskCard(props: { links: WorkerLinks; task: Task; zone: string; act: TaskAction; t: Translate }): ReactNode {
   const { task, zone, act, t } = props
   const [confirming, setConfirming] = useState(false)
+  const action = task.worker === undefined ? undefined : props.links.get(task.worker)
   const finished = task.status === 'done' || task.status === 'error' || task.status === 'archived'
   const failed = task.status === 'error' || task.failed === true
   const badge = task.status === 'working' ? 'dsa-badge-ok' : task.status === 'error' ? 'dsa-badge-error' : 'dsa-badge-idle'
   return (
-    <article className={`dsa-task dsa-task-${task.status}`}>
+    <article className={`dsa-task dsa-task-${task.status}${action === undefined ? '' : ' dsa-task-linked'}`}
+      onClick={action === undefined ? undefined : event => {
+        if ((event.target as Element).closest('button') !== null || event.currentTarget.ownerDocument.getSelection()?.isCollapsed === false) return
+        action.onClick()
+      }}>
       <div className="dsa-row">
-        <strong className="dsa-task-title">{task.title}</strong>
-        <span className={`dsa-badge ${badge}`}>{t(`board.status.${task.status}`)}</span>
+        {action === undefined
+          ? <strong className="dsa-task-title">{task.title}</strong>
+          : <button type="button" className="dsa-task-title" aria-label={t('board.openWorker', { title: task.title })}
+              onClick={() => { action.onClick() }}>{task.title}</button>}
+        <span className={`dsa-badge ${badge}`}>{t(task.ignored && task.status === 'done' ? 'board.status.ignored' : `board.status.${task.status}`)}</span>
       </div>
       {task.detail !== '' && <p className="dsa-task-detail">{task.detail}</p>}
       <p className="dsa-note">
         {[task.worker === undefined ? '' : t('board.tasks.worker', { id: task.worker.length > 14 ? `${task.worker.slice(0, 14)}…` : task.worker }),
-          t(failed ? 'board.tasks.failed' : finished ? 'board.tasks.finished' : 'board.tasks.updated', { when: when(task.at, zone) })].filter(Boolean).join(' · ')}
+          t(task.ignored ? 'board.tasks.ignored' : failed ? 'board.tasks.failed' : finished ? 'board.tasks.finished' : 'board.tasks.updated', { when: when(task.at, zone) })].filter(Boolean).join(' · ')}
       </p>
       {finished && (confirming
         ? (
@@ -382,9 +407,8 @@ function TaskCard(props: { task: Task; zone: string; act: (task: Task, action: '
         )
         : (
           <div className="dsa-row">
-            {task.status !== 'archived'
-              ? <button type="button" className="dsa-button" onClick={() => { act(task, 'archive') }}>{t('board.archive')}</button>
-              : <button type="button" className="dsa-button" onClick={() => { act(task, 'unarchive') }}>{t('board.unarchive')}</button>}
+            {task.status === 'error' && <button type="button" className="dsa-button" onClick={() => { act(task, 'ignore') }}>{t('board.ignore')}</button>}
+            {task.status === 'archived' && <button type="button" className="dsa-button" onClick={() => { act(task, 'unarchive') }}>{t('board.unarchive')}</button>}
             <button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('board.delete')}</button>
           </div>
         ))}

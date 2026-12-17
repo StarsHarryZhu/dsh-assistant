@@ -126,7 +126,7 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
 
   /** A wake-up for work that waits for DeepSeek's off-peak hours. */
   const wakeOffPeak = (person: Person, now: number, zone: string, args: WakeArgs): Outcome => {
-    const windows = deps.service.peakWindows()
+    const windows = deps.service.peakWindows(person)
     if (windows === undefined) return { ok: false, message: 'Waiting for off-peak hours is switched off in the settings: do it now.' }
     if (args.through_quiet === true) return { ok: false, message: 'off_peak and through_quiet do not go together: off_peak is for work that can wait.' }
     const asked = args.minutes !== undefined || args.time !== undefined

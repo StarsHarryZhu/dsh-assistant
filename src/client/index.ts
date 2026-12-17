@@ -5,7 +5,7 @@
  *   under the id `dsh-assisstant`, registered and removed together): the row
  *   opens an assistant's conversation, and the page holds the form that
  *   creates one;
- * - the settings every assistant shares on the Plugins screen;
+ * - a pointer to the assistant settings on the Plugins screen;
  * - plain titles for the record tools' calls in the conversation;
  * - assistant conversations left out of the host's session lists;
  * - while the host's conversation view shows an assistant conversation: the header
@@ -47,7 +47,7 @@ import { en, fallbackT, zh } from './locales.ts'
 import { createMainPage } from './page.tsx'
 import { createImageRow } from './image-row.tsx'
 import { RecordRow } from './record-row.tsx'
-import { createAssistantSettings, createSettings } from './settings.tsx'
+import { createAssistantSettings, SettingsNotice } from './settings.tsx'
 import { watchSilentTurns } from './silent-turns.ts'
 import { createSwitcher } from './switcher.tsx'
 import { registerTaskActivity } from './task-activity.ts'
@@ -181,10 +181,9 @@ export function apply(ctx: ClientContextLike): void {
       const scopedSlots = (scope.get?.('slots') as SlotsLike | undefined) ?? slots
       if (forms === undefined) return
       const form = forms.get(PLUGIN_ID)
-      const Settings = createSettings(form, () => models)
       scopedSlots.inject('plugins.bundle.config', () => scopedSlots.register(
         { name: 'plugins.bundle.config', key: PACKAGE_NAME, locale: PACKAGE_NAME },
-        Settings,
+        SettingsNotice,
       ))
       const workspace = (): UiWorkspaceLike | undefined => ctx.get?.('uiWorkspace') as UiWorkspaceLike | undefined
       const openPage = (): void => {
@@ -217,20 +216,28 @@ export function apply(ctx: ClientContextLike): void {
         }
       })
 
+      let hub: PanelActivitiesLike | undefined
       guard('session panel tasks', () => {
         scope.inject?.(['sessionPanelActivities'], (inner) => {
           const activities = inner.get?.('sessionPanelActivities') as PanelActivitiesLike | undefined
-          if (activities !== undefined) inner.effect?.(() => registerTaskActivity(activities, { form, files: () => files }), `${PLUGIN_ID}: session panel tasks`)
+          if (activities !== undefined) inner.effect?.(() => {
+            hub = activities
+            const stop = registerTaskActivity(activities, { form, files: () => files })
+            return () => {
+              if (hub === activities) hub = undefined
+              stop()
+            }
+          }, `${PLUGIN_ID}: session panel tasks`)
         })
       })
 
-      const BoardView = createBoardView({ form, files: () => files })
+      const BoardView = createBoardView({ form, files: () => files, activities: () => hub })
       const ImView = createImView({ form, directories: () => directories })
       const SettingsView = createAssistantSettings({
         form,
         workspace,
         openPage,
-        SharedSettings: Settings,
+        models: () => models,
         workspaces: () => workspaceList,
       })
       const Switcher = createSwitcher({ form, workspace, createAssistant: () => { createRequested = true; openPage() } })

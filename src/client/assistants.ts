@@ -7,7 +7,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import { ASSISTANT_DEFAULTS, PLUGIN_ID, readPeople, readWechatStates } from '../shared/settings.ts'
+import { ASSISTANT_DEFAULTS, PLUGIN_ID, readPeople, readWechatStates, legacyPreferences, storedSettings } from '../shared/settings.ts'
 import type { AssistantSettings, BoardRequest, Person, SandboxMode, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
 import type { ConfigFormLike, FormSnapshotLike } from './host.ts'
 
@@ -28,7 +28,7 @@ export function assistantsView(snapshot: FormSnapshotLike): AssistantsView {
     ready: snapshot.status === 'ready',
     writable: snapshot.writable !== false,
     revision: snapshot.revision,
-    people: readPeople(value.people),
+    people: readPeople(value.people, value),
     wechat: readWechatStates(value.wechatState),
     value,
   }
@@ -82,7 +82,7 @@ function named(naming: Naming): Pick<Person, 'name' | 'address'> {
 export async function addPerson(form: ConfigFormLike, view: AssistantsView, naming: Naming, cwd: string, zoneHint = ''): Promise<string | undefined> {
   const id = newId()
   const hint = zoneHint.trim()
-  const person: Person = { id, ...named(naming), cwd, ...(hint === '' ? {} : { zoneHint: hint }) }
+  const person: Person = { id, ...named(naming), cwd, ...(legacyPreferences(view.value) === undefined ? {} : { individualSettings: true }), ...(hint === '' ? {} : { zoneHint: hint }) }
   const ok = await form.mutate([{ op: 'set', path: ['people'], value: plain([...view.people, person]) }], view.revision)
   return ok ? id : undefined
 }
@@ -92,11 +92,6 @@ export interface AssistantPatch {
   readonly name?: string
   readonly address?: string
   readonly settings?: { readonly [K in keyof AssistantSettings]?: AssistantSettings[K] }
-}
-
-/** @returns the settings as stored: what differs from the defaults, never undefined. */
-function storedSettings(settings: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(settings).filter(([key, value]) => value !== undefined && (ASSISTANT_DEFAULTS as Record<string, unknown>)[key] !== value))
 }
 
 /** @returns the list with one assistant rebuilt from its stored settings; the rest as stored. */
@@ -123,19 +118,19 @@ export function patchAssistant(form: ConfigFormLike, view: AssistantsView, id: s
   return form.mutate([{ op: 'set', path: ['people'], value: people }], view.revision)
 }
 
-/** Put an assistant's own settings back to the defaults, permission included; its name, address, folder, and temporary quiet hours stay. */
+/** Put an assistant's own settings back to the defaults, permission included; its name, address, folder, temporary quiet hours and IM preferences stay. */
 export function resetAssistant(form: ConfigFormLike, view: AssistantsView, id: string): Promise<boolean> {
   const people = withSettings(view.people, id, (person) => {
     // Temporary quiet hours are not a setting: the assistant set them when asked, and they end on their own.
-    const { tempQuietFrom, tempQuietUntil } = person.settings ?? {}
-    return { naming: { name: person.name, address: person.address ?? '' }, settings: { tempQuietFrom, tempQuietUntil } }
+    const { tempQuietFrom, tempQuietUntil, wechatEnabled, wechatReplyMaxChars, wechatMediaDays } = person.settings ?? {}
+    return { naming: { name: person.name, address: person.address ?? '' }, settings: { tempQuietFrom, tempQuietUntil, wechatEnabled, wechatReplyMaxChars, wechatMediaDays } }
   })
   return form.mutate([{ op: 'set', path: ['people'], value: people }], view.revision)
 }
 
 /** @returns whether an assistant has any setting of its own that differs from the defaults. */
 export function hasOwnSettings(person: Person): boolean {
-  return Object.keys(person.settings ?? {}).some(key => key !== 'tempQuietFrom' && key !== 'tempQuietUntil')
+  return Object.keys(person.settings ?? {}).some(key => key !== 'tempQuietFrom' && key !== 'tempQuietUntil' && !key.startsWith('wechat'))
 }
 
 /** Change what an assistant's workers may touch; the default is not stored. */
@@ -172,7 +167,7 @@ export function requestWechat(form: ConfigFormLike, personId: string, action: We
   return form.mutate([{ op: 'set', path: ['wechatRequest'], value: { ...request } }])
 }
 
-/** Ask the host to archive, restore, or delete one task on an assistant's task board. */
+/** Ask the host to ignore, restore, or delete one task on an assistant's task board. */
 export function requestBoard(form: ConfigFormLike, personId: string, action: BoardRequest['action'], taskId: string): Promise<boolean> {
   const request: BoardRequest = { personId, action, taskId, nonce: newId() }
   return form.mutate([{ op: 'set', path: ['boardRequest'], value: { ...request } }])

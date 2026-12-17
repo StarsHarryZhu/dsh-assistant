@@ -24,7 +24,7 @@ export interface RecordTarget {
 /** What the tools need from the policy. */
 export interface RecordToolDeps {
     target(agent: AgentLike | undefined): RecordTarget | undefined;
-    settings(): SharedSettings;
+    settings(agent: AgentLike | undefined): SharedSettings;
     /** Where a worker stands, when the host has seen it lately; a task given that worker takes it. */
     workState?(worker: string): WorkState | undefined;
 }

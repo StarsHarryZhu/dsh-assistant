@@ -35,12 +35,14 @@ export declare const claimOwnPresets: () => (() => void);
 /** Runs the copy and puts its tools into each preset, whichever of the two comes up first. */
 export declare class OwnSubagents {
     private readonly directory;
+    private readonly listed;
+    private readonly modelsFor?;
     private copy;
     private models;
     /** The presets that are up, each with what to call when the copy comes or goes. */
     private readonly presets;
     /** @param directory - where the copy keeps its workers' bindings and the model notes. */
-    constructor(directory: string);
+    constructor(directory: string, listed: (model: WorkerModel) => Promise<boolean>, modelsFor?: ((sessionId: string) => readonly WorkerModel[]) | undefined);
     /** @returns whether the copy runs. */
     get running(): boolean;
     /**
@@ -64,6 +66,8 @@ export declare class OwnSubagents {
     startWorker(parent: AgentLike, request: WorkerRequest): Promise<string>;
     /** @returns the model notes table, or undefined while the copy is off. */
     notes(): readonly ModelNote[] | undefined;
+    /** Expire notes only through the embedded table, so its cached descriptions agree with disk. */
+    removeNotes(keys: readonly string[]): void;
     /** @param models - the models workers may run, in order. */
     setChildModels(models: readonly WorkerModel[]): void;
 }

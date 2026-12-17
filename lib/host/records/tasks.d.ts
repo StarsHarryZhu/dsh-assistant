@@ -1,16 +1,17 @@
 /**
  * Edits of `tasks.md`, the task board: the assistant's (`task_set`), the
  * host's as a task's worker works and ends (`host/task-status.ts`), and the
- * user's from the board (archive, restore, delete). Pure: text in, text out.
+ * user's from the board (ignore, archive, restore, delete). Pure: text in, text out.
  * The format is `shared/tasks.ts`'s.
  *
- * A finished or failed task is the user's (the user's choice, 2026-12-07): only
- * the user archives or deletes it, and an archived one is left alone. Whether a
+ * A finished or failed task is the user's. The host expires completed tasks
+ * after the assistant's retention period. Archived tasks stay. Whether a
  * task with a worker is working, done, or failed follows that worker (the
  * user's choice, 2026-12-11); the assistant sets only `todo`.
  * @module dsh-assisstant/host/records/tasks
  */
 import type { Task } from '../../shared/tasks.ts';
+import type { BoardRequest } from '../../shared/settings.ts';
 /** What the assistant asks of the board. */
 export interface TaskEdit {
     readonly action: 'add' | 'change' | 'remove';
@@ -41,7 +42,7 @@ export declare const ERROR_LINE = "\u9519\u8BEF\uFF1A";
  */
 export declare function followWorker(task: Task, state: WorkState, now: number): Task;
 /** What the user asks of the board. */
-export type BoardAction = 'archive' | 'unarchive' | 'delete';
+export type BoardAction = BoardRequest['action'];
 /** The outcome: the new text and the task touched, or why not. */
 export type TaskResult = {
     readonly ok: true;
@@ -66,11 +67,12 @@ export declare function editTasks(text: string | undefined, edit: TaskEdit, now:
 /**
  * Apply the user's action from the board.
  * @param text - the file, undefined when absent.
- * @param action - archive (a done or failed task), unarchive (an archived one, back where it was), or delete (any).
+ * @param action - ignore a failure, archive, restore, or delete.
  * @param id - the task's id.
+ * @param now - when the user dismissed a failure.
  * @returns the new text, or undefined when there is nothing to do.
  */
-export declare function boardAction(text: string | undefined, action: BoardAction, id: string): string | undefined;
+export declare function boardAction(text: string | undefined, action: BoardAction, id: string, now?: number): string | undefined;
 /** @returns one task as the model reads it: `#a1b2 working "查机票" (worker session-…)`. */
 export declare function taskLine(task: Task): string;
 /**

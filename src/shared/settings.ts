@@ -7,7 +7,6 @@
  * @module dsh-assisstant/shared/settings
  */
 
-import { DEFAULT_PEAK_HOURS } from './peak.ts'
 import { DEFAULT_PERSONA, PERSONAS } from './personas.ts'
 
 /** The npm package name: the browser bundle's registration id and the Plugins page key for this bundle. */
@@ -30,7 +29,7 @@ export const WORKER_PRESET_ID = 'dsh-assisstant-worker'
 /** The left-sidebar row and main panel id. */
 export const PANEL_ID = 'dsh-assisstant'
 
-/** Default values of the settings every assistant shares (the Plugins page). */
+/** Defaults for preferences earlier versions stored at the top level. */
 export const DEFAULTS = {
   compactRatio: 0.5,
   balanceThreshold: 10,
@@ -41,7 +40,6 @@ export const DEFAULTS = {
   personaMaxChars: 2000,
   profileMaxChars: 6000,
   offPeakWork: true,
-  peakHours: DEFAULT_PEAK_HOURS,
 } as const
 
 /** One model workers may run. */
@@ -53,7 +51,6 @@ export interface WorkerModel {
 /** The models workers may run until the user chooses others. */
 export const DEFAULT_WORKER_MODELS: readonly WorkerModel[] = [{ provider: 'deepseek-account', model: 'deepseek-flash' }]
 
-/** Default values of the settings each assistant has for itself (its settings tab). */
 /** What an assistant's workers may change, in the host's sandbox modes. */
 export const SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access'] as const
 
@@ -73,7 +70,10 @@ export type TakeoverMode = typeof TAKEOVER_MODES[number]
 /** The most standard workspaces an assistant keeps ticked. */
 export const MAX_TAKEOVER_PATHS = 500
 
+/** Factory settings for a new assistant. */
 export const ASSISTANT_DEFAULTS = {
+  ...DEFAULTS,
+  workerModels: DEFAULT_WORKER_MODELS,
   sandboxMode: 'workspace-write',
   reminderLeadMinutes: 30,
   dailyBriefTime: '08:00',
@@ -82,6 +82,7 @@ export const ASSISTANT_DEFAULTS = {
   quietStart: '22:00',
   quietEnd: '08:00',
   watchdogStallMinutes: 10,
+  completedTaskDays: 90,
   wechatEnabled: true,
   wechatReplyMaxChars: 100,
   wechatMediaDays: 30,
@@ -89,8 +90,23 @@ export const ASSISTANT_DEFAULTS = {
   takeover: 'none',
 } as const
 
+export interface ModelPreferences {
+  readonly compactRatio: number
+  /** The models a worker may run; the assistant conversation picks one per task. */
+  readonly workerModels: readonly WorkerModel[]
+  readonly balanceThreshold: number
+  readonly balanceCheckMinutes: number
+  readonly balanceReminder: string
+  readonly personaSelfCorrect: boolean
+  readonly personaCooldownHours: number
+  readonly personaMaxChars: number
+  readonly profileMaxChars: number
+  /** Whether work that can wait waits for DeepSeek's off-peak hours. */
+  readonly offPeakWork: boolean
+}
+
 /** The settings each assistant has for itself. */
-export interface AssistantSettings {
+export interface AssistantSettings extends ModelPreferences {
   /** What this assistant's workers may change; picked in its IM tab. */
   readonly sandboxMode: SandboxMode
   readonly reminderLeadMinutes: number
@@ -109,6 +125,8 @@ export interface AssistantSettings {
   /** End of the temporary quiet hours, epoch milliseconds. */
   readonly tempQuietUntil?: number
   readonly watchdogStallMinutes: number
+  /** Days a task stays in Done after completion or dismissal. Zero disables automatic deletion. */
+  readonly completedTaskDays: number
   readonly wechatEnabled: boolean
   readonly wechatReplyMaxChars: number
   /** Days the files sent from WeChat stay in the inbox `.assistant/IM/WeChat/`; 0 keeps them for good. */
@@ -160,6 +178,8 @@ export interface Person {
   readonly zoneHint?: string
   /** The person's conversation; the host creates it and writes it back. */
   readonly sessionId?: string
+  /** Old profiles can still contain top-level preferences. Never inherit them twice. */
+  readonly individualSettings?: true
   /** What this assistant changed from `ASSISTANT_DEFAULTS`. */
   readonly settings?: Partial<AssistantSettings>
 }
@@ -187,7 +207,7 @@ export interface WechatRequest {
 }
 
 /** What the task board can ask the host to do with a task. */
-export const BOARD_ACTIONS = ['archive', 'unarchive', 'delete'] as const
+export const BOARD_ACTIONS = ['ignore', 'archive', 'unarchive', 'delete'] as const
 
 /** A task board request the page writes; a new nonce makes the host act again. */
 export interface BoardRequest {
@@ -235,12 +255,47 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
+/** One validation path for assistant settings and older profile values. */
+export function preferences(record: Record<string, unknown>): Partial<ModelPreferences> {
+  const bounded = (value: unknown, min: number, max = Infinity): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : undefined
+  return {
+    ...fieldOf('workerModels', Array.isArray(record.workerModels) ? readWorkerModels(record.workerModels) : undefined),
+    ...fieldOf('compactRatio', bounded(record.compactRatio, COMPACT_RATIO_RANGE.min, COMPACT_RATIO_RANGE.max)),
+    ...fieldOf('balanceThreshold', bounded(record.balanceThreshold, 0)),
+    ...fieldOf('balanceCheckMinutes', bounded(atLeast(record.balanceCheckMinutes, 1), 1, MAX_BALANCE_CHECK_MINUTES)),
+    ...fieldOf('balanceReminder', text(record.balanceReminder) === undefined ? undefined : record.balanceReminder as string),
+    ...fieldOf('personaSelfCorrect', typeof record.personaSelfCorrect === 'boolean' ? record.personaSelfCorrect : undefined),
+    ...fieldOf('personaCooldownHours', atLeast(record.personaCooldownHours, 0)),
+    ...fieldOf('personaMaxChars', atLeast(record.personaMaxChars, 200)),
+    ...fieldOf('profileMaxChars', atLeast(record.profileMaxChars, 500)),
+    ...fieldOf('offPeakWork', typeof record.offPeakWork === 'boolean' ? record.offPeakWork : undefined),
+  }
+}
+
+/** Store only deviations from factory settings, including ordered model choices. */
+export function storedSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(settings).filter(([key, value]) => {
+    const fallback = (ASSISTANT_DEFAULTS as Record<string, unknown>)[key]
+    return value !== undefined && (Array.isArray(value) ? JSON.stringify(value) !== JSON.stringify(fallback) : value !== fallback)
+  }))
+}
+
+/** Copy old top-level preferences into each existing assistant just once. */
+export function legacyPreferences(value?: Record<string, unknown> | ModelPreferences): Partial<ModelPreferences> | undefined {
+  if (value === undefined) return undefined
+  const kept = storedSettings(preferences({ ...value }))
+  return Object.keys(kept).length === 0 ? undefined : kept
+}
+
 /**
  * Read the assistant list.
  * @param value - the stored `people` value.
+ * @param legacy - older top-level model, cost and persona preferences.
  * @returns well-formed people in stored order, first entry winning on a duplicate id.
  */
-export function readPeople(value: unknown): Person[] {
+export function readPeople(value: unknown, legacy?: Record<string, unknown> | ModelPreferences): Person[] {
+  const inherited = legacyPreferences(legacy)
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   const people: Person[] = []
@@ -255,7 +310,8 @@ export function readPeople(value: unknown): Person[] {
     const cwd = text(record.cwd)
     const sessionId = text(record.sessionId)
     const zoneHint = text(record.zoneHint)
-    const settings = readAssistantSettings(record.settings)
+    const migrate = inherited !== undefined && record.individualSettings !== true
+    const settings = readAssistantSettings(migrate ? { ...inherited, ...record.settings as object } : record.settings)
     people.push({
       id,
       name,
@@ -263,6 +319,7 @@ export function readPeople(value: unknown): Person[] {
       ...(cwd === undefined ? {} : { cwd }),
       ...(zoneHint === undefined ? {} : { zoneHint }),
       ...(sessionId === undefined ? {} : { sessionId }),
+      ...(migrate || record.individualSettings === true ? { individualSettings: true as const } : {}),
       ...(settings === undefined ? {} : { settings }),
     })
   }
@@ -313,6 +370,7 @@ export function readAssistantSettings(value: unknown): Partial<AssistantSettings
   if (value === null || typeof value !== 'object') return undefined
   const record = value as Record<string, unknown>
   const fields: Partial<AssistantSettings> = {
+    ...preferences(record),
     ...fieldOf('sandboxMode', SANDBOX_MODES.includes(record.sandboxMode as SandboxMode) ? record.sandboxMode as SandboxMode : undefined),
     ...fieldOf('reminderLeadMinutes', atLeast(record.reminderLeadMinutes, 0)),
     ...fieldOf('dailyBriefTime', typeof record.dailyBriefTime === 'string' ? record.dailyBriefTime.trim() : undefined),
@@ -323,6 +381,7 @@ export function readAssistantSettings(value: unknown): Partial<AssistantSettings
     ...fieldOf('tempQuietFrom', instant(record.tempQuietFrom)),
     ...fieldOf('tempQuietUntil', instant(record.tempQuietUntil)),
     ...fieldOf('watchdogStallMinutes', atLeast(record.watchdogStallMinutes, MIN_WATCHDOG_MINUTES)),
+    ...fieldOf('completedTaskDays', atLeast(record.completedTaskDays, 0)),
     ...fieldOf('wechatEnabled', typeof record.wechatEnabled === 'boolean' ? record.wechatEnabled : undefined),
     ...fieldOf('wechatReplyMaxChars', atLeast(record.wechatReplyMaxChars, MIN_WECHAT_REPLY_CHARS)),
     ...fieldOf('wechatMediaDays', mediaDays(record.wechatMediaDays)),

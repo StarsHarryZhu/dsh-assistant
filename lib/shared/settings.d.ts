@@ -21,7 +21,7 @@ export declare const PRESET_ID = "dsh-assisstant";
 export declare const WORKER_PRESET_ID = "dsh-assisstant-worker";
 /** The left-sidebar row and main panel id. */
 export declare const PANEL_ID = "dsh-assisstant";
-/** Default values of the settings every assistant shares (the Plugins page). */
+/** Defaults for preferences earlier versions stored at the top level. */
 export declare const DEFAULTS: {
     readonly compactRatio: 0.5;
     readonly balanceThreshold: 10;
@@ -32,7 +32,6 @@ export declare const DEFAULTS: {
     readonly personaMaxChars: 2000;
     readonly profileMaxChars: 6000;
     readonly offPeakWork: true;
-    readonly peakHours: "09:00-12:00,14:00-18:00";
 };
 /** One model workers may run. */
 export interface WorkerModel {
@@ -41,7 +40,6 @@ export interface WorkerModel {
 }
 /** The models workers may run until the user chooses others. */
 export declare const DEFAULT_WORKER_MODELS: readonly WorkerModel[];
-/** Default values of the settings each assistant has for itself (its settings tab). */
 /** What an assistant's workers may change, in the host's sandbox modes. */
 export declare const SANDBOX_MODES: readonly ["read-only", "workspace-write", "danger-full-access"];
 /** One of `SANDBOX_MODES`. */
@@ -56,7 +54,9 @@ export declare const TAKEOVER_MODES: readonly ["none", "some", "all"];
 export type TakeoverMode = typeof TAKEOVER_MODES[number];
 /** The most standard workspaces an assistant keeps ticked. */
 export declare const MAX_TAKEOVER_PATHS = 500;
+/** Factory settings for a new assistant. */
 export declare const ASSISTANT_DEFAULTS: {
+    readonly workerModels: readonly WorkerModel[];
     readonly sandboxMode: "workspace-write";
     readonly reminderLeadMinutes: 30;
     readonly dailyBriefTime: "08:00";
@@ -65,14 +65,38 @@ export declare const ASSISTANT_DEFAULTS: {
     readonly quietStart: "22:00";
     readonly quietEnd: "08:00";
     readonly watchdogStallMinutes: 10;
+    readonly completedTaskDays: 90;
     readonly wechatEnabled: true;
     readonly wechatReplyMaxChars: 100;
     readonly wechatMediaDays: 30;
     readonly persona: "assistant";
     readonly takeover: "none";
+    readonly compactRatio: 0.5;
+    readonly balanceThreshold: 10;
+    readonly balanceCheckMinutes: 120;
+    readonly balanceReminder: "温馨提示：账户余额只剩 {balance} 元了（低于 {threshold} 元）。";
+    readonly personaSelfCorrect: true;
+    readonly personaCooldownHours: 24;
+    readonly personaMaxChars: 2000;
+    readonly profileMaxChars: 6000;
+    readonly offPeakWork: true;
 };
+export interface ModelPreferences {
+    readonly compactRatio: number;
+    /** The models a worker may run; the assistant conversation picks one per task. */
+    readonly workerModels: readonly WorkerModel[];
+    readonly balanceThreshold: number;
+    readonly balanceCheckMinutes: number;
+    readonly balanceReminder: string;
+    readonly personaSelfCorrect: boolean;
+    readonly personaCooldownHours: number;
+    readonly personaMaxChars: number;
+    readonly profileMaxChars: number;
+    /** Whether work that can wait waits for DeepSeek's off-peak hours. */
+    readonly offPeakWork: boolean;
+}
 /** The settings each assistant has for itself. */
-export interface AssistantSettings {
+export interface AssistantSettings extends ModelPreferences {
     /** What this assistant's workers may change; picked in its IM tab. */
     readonly sandboxMode: SandboxMode;
     readonly reminderLeadMinutes: number;
@@ -91,6 +115,8 @@ export interface AssistantSettings {
     /** End of the temporary quiet hours, epoch milliseconds. */
     readonly tempQuietUntil?: number;
     readonly watchdogStallMinutes: number;
+    /** Days a task stays in Done after completion or dismissal. Zero disables automatic deletion. */
+    readonly completedTaskDays: number;
     readonly wechatEnabled: boolean;
     readonly wechatReplyMaxChars: number;
     /** Days the files sent from WeChat stay in the inbox `.assistant/IM/WeChat/`; 0 keeps them for good. */
@@ -137,6 +163,8 @@ export interface Person {
     readonly zoneHint?: string;
     /** The person's conversation; the host creates it and writes it back. */
     readonly sessionId?: string;
+    /** Old profiles can still contain top-level preferences. Never inherit them twice. */
+    readonly individualSettings?: true;
     /** What this assistant changed from `ASSISTANT_DEFAULTS`. */
     readonly settings?: Partial<AssistantSettings>;
 }
@@ -159,7 +187,7 @@ export interface WechatRequest {
     readonly options?: WechatOptions;
 }
 /** What the task board can ask the host to do with a task. */
-export declare const BOARD_ACTIONS: readonly ["archive", "unarchive", "delete"];
+export declare const BOARD_ACTIONS: readonly ["ignore", "archive", "unarchive", "delete"];
 /** A task board request the page writes; a new nonce makes the host act again. */
 export interface BoardRequest {
     readonly personId: string;
@@ -202,12 +230,19 @@ export interface WechatState {
     /** When the host wrote this state, epoch milliseconds. */
     readonly updatedAt: number;
 }
+/** One validation path for assistant settings and older profile values. */
+export declare function preferences(record: Record<string, unknown>): Partial<ModelPreferences>;
+/** Store only deviations from factory settings, including ordered model choices. */
+export declare function storedSettings(settings: Record<string, unknown>): Record<string, unknown>;
+/** Copy old top-level preferences into each existing assistant just once. */
+export declare function legacyPreferences(value?: Record<string, unknown> | ModelPreferences): Partial<ModelPreferences> | undefined;
 /**
  * Read the assistant list.
  * @param value - the stored `people` value.
+ * @param legacy - older top-level model, cost and persona preferences.
  * @returns well-formed people in stored order, first entry winning on a duplicate id.
  */
-export declare function readPeople(value: unknown): Person[];
+export declare function readPeople(value: unknown, legacy?: Record<string, unknown> | ModelPreferences): Person[];
 /**
  * Read an assistant's stored settings.
  * @param value - the stored `settings` of one assistant list entry.

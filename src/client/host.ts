@@ -163,6 +163,8 @@ export interface PanelActivityItem {
 
 /** `ctx.sessionPanelActivities` of the host's Session panel (0.3.0 and later). */
 export interface PanelActivitiesLike {
+  /** Keep native worker rows available while the Session panel is closed. */
+  hold?(sessionId: string): () => void
   /** Desktop's live activity rows, keyed first by session, then by section. */
   readonly items?: Observable<ReadonlyMap<string, ReadonlyMap<string, readonly Pick<PanelActivityItem, 'id' | 'action'>[]>>>
   register(activity: {

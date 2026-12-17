@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { PLUGIN_ID } from '../shared/settings.ts'
-import type { AssistantSettings, Person, WorkerModel } from '../shared/settings.ts'
+import type { AssistantSettings, Person, ModelPreferences } from '../shared/settings.ts'
 import type { BalanceState } from './balance.ts'
 import type { BeatNote, WakeRequest } from './heartbeat.ts'
 import type { WorkState } from './records/tasks.ts'
@@ -16,23 +16,7 @@ import type { PeakWindow } from '../shared/peak.ts'
 import type { StandardWorkspace } from './takeover.ts'
 import type { AgentLike, HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts'
 
-/** The settings every assistant shares, as plain values. Each assistant's own are on its assistant list entry. */
-export interface SharedSettings {
-  readonly compactRatio: number
-  /** The models a worker may run; the assistant conversation picks one per task. */
-  readonly workerModels: readonly WorkerModel[]
-  readonly balanceThreshold: number
-  readonly balanceCheckMinutes: number
-  readonly balanceReminder: string
-  readonly personaSelfCorrect: boolean
-  readonly personaCooldownHours: number
-  readonly personaMaxChars: number
-  readonly profileMaxChars: number
-  /** Whether work that can wait waits for DeepSeek's off-peak hours. */
-  readonly offPeakWork: boolean
-  /** DeepSeek's peak hours, Beijing time, Monday to Friday: `HH:MM-HH:MM`, comma separated; empty for none. */
-  readonly peakHours: string
-}
+export type SharedSettings = ModelPreferences
 
 /**
  * Wrap a host event listener so a failure in it stays in this plugin. Many of
@@ -114,11 +98,11 @@ export type RouteOutcome =
 
 /** The service. */
 export interface AssistantService {
-  settings(): SharedSettings
+  settings(sessionId?: string): ModelPreferences
   people(): readonly Person[]
   personForSession(sessionId: string): Person | undefined
-  balance(): BalanceState
-  refreshBalance(): Promise<BalanceState>
+  balance(sessionId?: string): BalanceState
+  refreshBalance(sessionId?: string): Promise<BalanceState>
   lastInput(sessionId: string): InputChannel
   markInput(sessionId: string, channel: InputChannel): void
   /** The user's IANA zone: what the profile records, else this computer's as a stand-in. */
@@ -145,7 +129,7 @@ export interface AssistantService {
   /** Cancel the wake-ups and heartbeat notes containing the words, and say what they were. */
   cancelWakes(person: Person, match: string): string[]
   /** DeepSeek's peak hours while work that can wait is to wait for off-peak hours; undefined while it is not. */
-  peakWindows(): readonly PeakWindow[] | undefined
+  peakWindows(person?: Person): readonly PeakWindow[] | undefined
   /** The host's standard workspaces this assistant took over, which its workers may work in besides its own folder. */
   takenOver(person: Person): readonly StandardWorkspace[]
   /** Run the assistant's own complete-subagent until the context ends (its row). */

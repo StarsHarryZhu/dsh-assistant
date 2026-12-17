@@ -12,7 +12,7 @@
  *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
- * - carries out the task board's requests (archive, restore, delete) on `tasks.md`;
+ * - carries out the task board's requests (ignore, restore, delete) on `tasks.md`;
  * - runs the page's WeChat requests against its im-robot and stores each binding
  *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
@@ -27,9 +27,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { ASSISTANT_DEFAULTS, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, MAX_BALANCE_CHECK_MINUTES, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
+import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
-import { parsePeakHours, peakSpanAt } from './shared/peak.ts'
+import { DEFAULT_PEAK_HOURS, parsePeakHours, peakSpanAt } from './shared/peak.ts'
 import { queryBalance } from './host/balance.ts'
 import { BoardRequests } from './host/board.ts'
 import type { BalanceState } from './host/balance.ts'
@@ -94,7 +94,6 @@ export interface Config {
   personaMaxChars: Volatile<number>
   profileMaxChars: Volatile<number>
   offPeakWork: Volatile<boolean>
-  peakHours: Volatile<string>
   people: Volatile<unknown[]>
   wechatRequest: Volatile<unknown>
   wechatState: Volatile<Record<string, unknown>>
@@ -122,8 +121,6 @@ export const Config: z<Config> = z.object({
     .description('Longest profile.md the assistant keeps').volatile(),
   offPeakWork: z.boolean().default(DEFAULTS.offPeakWork)
     .description('Work that can wait waits for DeepSeek\'s off-peak hours').volatile(),
-  peakHours: z.string().default(DEFAULTS.peakHours)
-    .description('DeepSeek\'s peak hours, Beijing time, Monday to Friday: HH:MM-HH:MM, comma separated').volatile(),
   people: z.array(z.any()).default([]).description('The assistant list (managed by the assistant page)').volatile(),
   wechatRequest: z.any().description('The assistant page\'s latest WeChat request').volatile(),
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
@@ -147,7 +144,12 @@ interface HostContext {
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
   get(name: 'workspaceRegistry'): WorkspaceRegistryLike | undefined
-  get(name: 'llm'): { resolveModelInfo?(provider: string, model: string): Promise<Parameters<typeof fingerprintOf>[0]> } | undefined
+  get(name: 'llm'): {
+    listProviders(): readonly { id: string }[]
+    listModels(provider: string): Promise<readonly { id: string }[]>
+    isModelInCatalog(provider: string, model: string): Promise<boolean>
+    resolveModelInfo(provider: string, model: string): Promise<Parameters<typeof fingerprintOf>[0]>
+  } | undefined
   on(name: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): () => void
 }
 
@@ -156,46 +158,15 @@ function live(value: { get(): unknown } | undefined): unknown {
   return value?.get()
 }
 
-/** @returns a finite number within bounds, else the fallback. */
-function numberOr(value: unknown, fallback: number, min = -Infinity, max = Infinity): number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : fallback
-}
-
-/** @returns a non-empty string, else the fallback. */
-function stringOr(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim() !== '' ? value : fallback
-}
-
-/** @returns a boolean, else the fallback. */
-function booleanOr(value: unknown, fallback: boolean): boolean {
-  return typeof value === 'boolean' ? value : fallback
-}
-
-/**
- * Read the user-facing settings with defaults for anything missing.
- * @param config - the loaded config.
- * @returns plain values.
- */
+/** Read pre-migration profiles on both first load and subsequent profile changes. */
 export function readSettings(config: Partial<Config> | undefined): SharedSettings {
-  return {
-    compactRatio: numberOr(live(config?.compactRatio), DEFAULTS.compactRatio, COMPACT_RATIO_RANGE.min, COMPACT_RATIO_RANGE.max),
-    workerModels: readWorkerModels(live(config?.workerModels)),
-    balanceThreshold: numberOr(live(config?.balanceThreshold), DEFAULTS.balanceThreshold, 0),
-    balanceCheckMinutes: numberOr(live(config?.balanceCheckMinutes), DEFAULTS.balanceCheckMinutes, 1, MAX_BALANCE_CHECK_MINUTES),
-    balanceReminder: stringOr(live(config?.balanceReminder), DEFAULTS.balanceReminder),
-    personaSelfCorrect: booleanOr(live(config?.personaSelfCorrect), DEFAULTS.personaSelfCorrect),
-    personaCooldownHours: numberOr(live(config?.personaCooldownHours), DEFAULTS.personaCooldownHours, 0),
-    personaMaxChars: numberOr(live(config?.personaMaxChars), DEFAULTS.personaMaxChars, 200),
-    profileMaxChars: numberOr(live(config?.profileMaxChars), DEFAULTS.profileMaxChars, 500),
-    offPeakWork: booleanOr(live(config?.offPeakWork), DEFAULTS.offPeakWork),
-    peakHours: peakHoursOr(live(config?.peakHours), DEFAULTS.peakHours),
-  }
+  const keys = [...Object.keys(DEFAULTS), 'workerModels'] as (keyof SharedSettings)[]
+  const raw = Object.fromEntries(keys.map(key => [key, live(config?.[key])]))
+  return { ...DEFAULTS, workerModels: DEFAULT_WORKER_MODELS, ...preferences(raw) }
 }
 
-/** @returns peak hours as the setting holds them (empty for none), else the fallback. */
-function peakHoursOr(value: unknown, fallback: string): string {
-  return typeof value === 'string' && parsePeakHours(value) !== undefined ? value.trim() : fallback
-}
+// Published with the plugin. An old user-supplied hours string is deliberately ignored.
+const PEAK_WINDOWS = parsePeakHours(DEFAULT_PEAK_HOURS)
 
 /** @returns this plugin's data folder under the DSH home. */
 export function dataDirectory(): string {
@@ -212,15 +183,31 @@ export function apply(ctx: Context, config: Config): void {
   const warn = (message: string): void => { ctx.logger.warn(message) }
   /** Run work nobody awaits; what it rejects with is logged, never unhandled. */
   const background = (label: string, work: () => unknown): void => { guarded(warn, label, work)() }
-  const settings = (): SharedSettings => readSettings(config)
-  const storedPeople = (): Person[] => readPeople(live(config?.people))
+  const storedPeople = (): Person[] => readPeople(live(config?.people), readSettings(config))
   /** The stored binding states, a fresh copy each time. */
   const wechatStates = (): Record<string, WechatState> => readWechatStates(live(config?.wechatState))
   const writer = new SettingsWriter(() => host.get('settings'), PLUGIN_ID, warn, run => outsideTransactions(host.get('hmr'))(run))
 
   let people = storedPeople()
+  const personForSession = (sessionId?: string): Person | undefined => sessionId === undefined ? undefined : people.find(person => person.sessionId === sessionId)
+  const settings = (sessionId?: string) => assistantSettings(personForSession(sessionId))
+  const selections = () => people.map(person => {
+    const { workerModels, offPeakWork } = assistantSettings(person)
+    return { id: person.id, models: workerModels, offPeakWork, ready: person.sessionId !== undefined && person.cwd !== undefined }
+  })
+  const workerModels = () => people.length === 0 ? [] : readWorkerModels(selections().flatMap(entry => entry.models))
+  // Persist the imported values once. The client uses the same projection even before this write completes.
+  ctx.inject(['settings'], () => {
+    background('importing assistant settings', () => writer.write(() => {
+      const previous = readPeople(live(config?.people))
+      const migrated = storedPeople()
+      return migrated.some((person, index) => person.individualSettings !== previous[index]?.individualSettings) ? { people: migrated } : undefined
+    }))
+  })
   // ---- the assistant's own copies of its two sub-plugins ----
-  const subagents = new OwnSubagents(join(dataDirectory(), 'subagents'))
+  const subagents = new OwnSubagents(join(dataDirectory(), 'subagents'),
+    async model => await host.get('llm')?.isModelInCatalog(model.provider, model.model) === true,
+    sessionId => settings(sessionId).workerModels)
   ctx.effect(claimOwnPresets)
   /** The assistant's own im-robot, while its row is on. */
   let robot: ImRobotLike | undefined
@@ -232,6 +219,7 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   let balance: BalanceState = { status: 'unknown', checkedAt: 0 }
+  const balances = new Map<string, BalanceState>()
   const inputs = new Map<string, InputChannel>()
   /** Sessions whose running turn holds a message from the user. */
   const userTurns = new Set<string>()
@@ -247,20 +235,26 @@ export function apply(ctx: Context, config: Config): void {
     && wechatStates()[person.id]?.status === 'bound'
     && robot !== undefined
 
-  const refreshBalance = async (): Promise<BalanceState> => {
-    balance = await queryBalance({
+  // Everyone uses the same account. Share an in-flight request without advancing
+  // another assistant's polling deadline or overwriting its last reminder.
+  let checking: Promise<BalanceState> | undefined
+  const refreshBalance = async (due = people): Promise<BalanceState> => {
+    checking ??= queryBalance({
       account: host.get('deepseekAccount'),
       credentials: host.get('credentials'),
-    })
+    }).finally(() => { checking = undefined })
+    balance = await checking
+    const current = new Set(people.map(person => person.id))
+    for (const person of due) if (current.has(person.id)) balances.set(person.id, balance)
     return balance
   }
 
   const service: AssistantService = {
     settings,
     people: () => people,
-    personForSession: sessionId => people.find(person => person.sessionId === sessionId),
-    balance: () => balance,
-    refreshBalance,
+    personForSession,
+    balance: sessionId => balances.get(personForSession(sessionId)?.id ?? '') ?? balance,
+    refreshBalance: sessionId => refreshBalance(sessionId === undefined ? people : people.filter(person => person.sessionId === sessionId)),
     lastInput: sessionId => inputs.get(sessionId) ?? 'web',
     markInput: (sessionId, channel) => { inputs.set(sessionId, channel) },
     zoneFor: session => zoneOfFolder(session === undefined ? undefined : service.personForSession(session.id)?.cwd ?? session.header.cwd),
@@ -285,11 +279,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     turnFromUser: sessionId => userTurns.has(sessionId),
     workState: worker => taskTracker.stateOf(worker),
-    peakWindows: () => {
-      const { offPeakWork, peakHours } = settings()
-      const windows = offPeakWork ? parsePeakHours(peakHours) : undefined
-      return windows === undefined || windows.length === 0 ? undefined : windows
-    },
+    peakWindows: person => assistantSettings(person).offPeakWork ? PEAK_WINDOWS : undefined,
     takenOver: person => takenOverWorkspaces(assistantSettings(person), host.get('workspaceRegistry'), people.map(entry => entry.cwd)),
     wakes: person => heartbeat.wakes(person.id),
     addWake: (person, wake) => heartbeat.addWake(person.id, wake),
@@ -305,11 +295,7 @@ export function apply(ctx: Context, config: Config): void {
       const merged = storedPeople().map((person) => {
         if (person.id !== personId) return person
         changed = true
-        const next: Record<string, unknown> = { ...person.settings, ...patch }
-        for (const [key, value] of Object.entries(next)) {
-          // Only what differs from the defaults is stored.
-          if (value === undefined || (ASSISTANT_DEFAULTS as Record<string, unknown>)[key] === value) delete next[key]
-        }
+        const next = storedSettings({ ...person.settings, ...patch })
         const { settings: _old, ...rest } = person
         return { ...rest, ...(Object.keys(next).length === 0 ? {} : { settings: next }) }
       })
@@ -330,7 +316,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   // ---- delegation ----
-  const pushWorkerModels = (): void => { subagents.setChildModels(settings().workerModels) }
+  const pushWorkerModels = (): void => { subagents.setChildModels(workerModels()) }
   pushWorkerModels()
 
   // ---- the conversation's title: its assistant's name ----
@@ -670,7 +656,7 @@ export function apply(ctx: Context, config: Config): void {
     tidy: person => (person.cwd === undefined ? undefined : tidyView(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
     prune: (person) => {
       if (person.cwd === undefined) return
-      pruneRecords(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now())
+      pruneRecords(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now(), assistantSettings(person).completedTaskDays)
       const removed = pruneOldFiles(wechatFolder(person.cwd), assistantSettings(person).wechatMediaDays, Date.now())
       if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${assistantSettings(person).wechatMediaDays} days`)
       pruneOldFiles(join(person.cwd, ASSISTANT_FOLDER, TEMP_FOLDER), TEMP_DAYS, Date.now())
@@ -683,8 +669,8 @@ export function apply(ctx: Context, config: Config): void {
       if (robot === undefined) throw new Error('WeChat is not running')
       robot.send(person.id, text)
     },
-    inPeak: (at) => {
-      const windows = service.peakWindows()
+    inPeak: (at, person) => {
+      const windows = service.peakWindows(person)
       return windows !== undefined && peakSpanAt(windows, at) !== undefined
     },
     warn,
@@ -708,31 +694,38 @@ export function apply(ctx: Context, config: Config): void {
     file: join(dataDirectory(), 'model-research.json'),
     now: Date.now,
     warn,
-    models: () => settings().workerModels,
+    models: workerModels,
+    owners: () => selections().filter(owner => owner.ready),
+    listed: async provider => {
+      const llm = host.get('llm')
+      if (llm === undefined) return undefined
+      if (!llm.listProviders().some(entry => entry.id === provider)) return new Set()
+      return new Set((await llm.listModels(provider)).map(entry => entry.id))
+    },
     notes: () => subagents.notes(),
+    removeNotes: keys => subagents.removeNotes(keys),
     fingerprint: async (model) => {
       try {
         const llm = host.get('llm')
         return llm?.resolveModelInfo === undefined ? undefined : fingerprintOf(await llm.resolveModelInfo(model.provider, model.model))
-      } catch {
-        // A provider that is signed out or gone cannot describe its model now; nothing changes then.
+      } catch (error) {
+        warn(`model info ${model.provider}/${model.model}: ${String(error)}`)
         return undefined
       }
     },
-    offPeak: (at) => {
-      const windows = service.peakWindows()
+    offPeak: (at, id) => {
+      const windows = service.peakWindows(people.find(entry => entry.id === id))
       return windows === undefined || peakSpanAt(windows, at) === undefined
     },
     start: async (preferred, run, models) => {
-      const ready = (person: Person): boolean => person.sessionId !== undefined && person.cwd !== undefined
-      const person = people.find(entry => entry.id === preferred && ready(entry)) ?? people.find(ready)
-      if (person === undefined || !subagents.running) return undefined
-      const resolved = await host.get('sessionController')?.resolveAgent(person.sessionId as string)
+      const person = people.find(entry => entry.id === preferred)
+      if (person?.sessionId === undefined || person.cwd === undefined || !subagents.running) return undefined
+      const resolved = await host.get('sessionController')?.resolveAgent(person.sessionId)
       if (resolved === undefined || !('agent' in resolved)) return undefined
       const worker = await subagents.startWorker(resolved.agent, run)
       // The worker runs now: nothing after this may lose it.
       try {
-        const store = workspaceStore(person.cwd as string)
+        const store = workspaceStore(person.cwd)
         const title = `更新模型信息：${models.map(model => model.slice(model.indexOf('/') + 1)).join('、')}`
         const added = editTasks(store.read(TASKS_FILE), { action: 'add', title, detail: '查这些模型擅长和不擅长什么、各档推理强度适合什么活，记进员工模型的说明里。', worker }, Date.now(), undefined, id => taskTracker.stateOf(id))
         if (added.ok) store.write(TASKS_FILE, added.text)
@@ -743,7 +736,7 @@ export function apply(ctx: Context, config: Config): void {
     },
   })
   const researchSoon = (): void => { background('model research', () => research.check()) }
-  let researchedModels = JSON.stringify(settings().workerModels)
+  let researchedModels = JSON.stringify(selections())
   const firstResearch = setTimeout(researchSoon, 60_000)
   firstResearch.unref?.()
   const hourly = setInterval(researchSoon, 3_600_000)
@@ -753,8 +746,13 @@ export function apply(ctx: Context, config: Config): void {
     clearInterval(hourly)
   })
   host.on('llm/adapters-updated', guarded(warn, 'model research', researchSoon) as never)
+  host.on('llm/models-updated', guarded(warn, 'model research', (provider: string) => {
+    if (workerModels().some(model => model.provider === provider)) researchSoon()
+  }) as never)
 
   const minute = setInterval(guarded(warn, 'minute timer', () => {
+    const due = people.filter(person => Date.now() - (balances.get(person.id)?.checkedAt ?? 0) >= assistantSettings(person).balanceCheckMinutes * 60_000)
+    if (due.length > 0) background('balance timer', () => refreshBalance(due))
     watchdog.tick()
     ledger.alive()
     heartbeat.tick()
@@ -774,18 +772,6 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // ---- the balance ----
-  let timer: ReturnType<typeof setInterval> | undefined
-  let minutes = 0
-  const schedule = (): void => {
-    const next = settings().balanceCheckMinutes
-    if (next === minutes && timer !== undefined) return
-    minutes = next
-    if (timer !== undefined) clearInterval(timer)
-    timer = setInterval(guarded(warn, 'balance timer', refreshBalance), minutes * 60_000)
-    timer.unref?.()
-  }
-  ctx.effect(() => () => { if (timer !== undefined) clearInterval(timer) })
-  schedule()
   ctx.inject(['deepseekAccount'], () => { background('balance', refreshBalance) })
   background('balance', refreshBalance)
 
@@ -795,6 +781,7 @@ export function apply(ctx: Context, config: Config): void {
     for (const person of removedPeople(people, next)) {
       background('WeChat unbinding', () => link.forget(person.id))
       heartbeat.forget(person.id)
+      balances.delete(person.id)
       if (person.sessionId !== undefined) {
         watchdog.forget(person.sessionId)
         ledger.forget(person.sessionId)
@@ -806,9 +793,9 @@ export function apply(ctx: Context, config: Config): void {
       const session = person.sessionId === undefined ? undefined : host.get('agents').get(person.sessionId)?.session
       session?.append('sandbox/mode', { mode: assistantSettings(person).sandboxMode })
     }
-    pushWorkerModels()
-    const ticked = JSON.stringify(settings().workerModels)
+    const ticked = JSON.stringify(selections())
     if (ticked !== researchedModels) {
+      pushWorkerModels()
       researchedModels = ticked
       researchSoon()
     }
@@ -817,7 +804,6 @@ export function apply(ctx: Context, config: Config): void {
     background('WeChat request', () => link.handle(readWechatRequest(live(config?.wechatRequest))))
     background('task board request', () => { board.handle(readBoardRequest(live(config?.boardRequest))) })
     pushRobotOptions()
-    schedule()
   }) as never)
   ctx.inject(['sessionController', 'settings'], () => { background('assistant list', reconcile) })
 }

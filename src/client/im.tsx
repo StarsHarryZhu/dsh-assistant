@@ -10,12 +10,13 @@
  */
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { SANDBOX_MODES, assistantSettings } from '../shared/settings.ts'
+import { SANDBOX_MODES, MIN_WECHAT_REPLY_CHARS, MAX_WECHAT_MEDIA_DAYS, ASSISTANT_DEFAULTS, assistantSettings } from '../shared/settings.ts'
 import type { Person, SandboxMode, WechatState } from '../shared/settings.ts'
-import { assistantsView, requestWechat, setSandboxMode, useForm } from './assistants.ts'
+import { assistantsView, patchAssistant, requestWechat, setSandboxMode, useForm } from './assistants.ts'
 import type { AssistantsView } from './assistants.ts'
 import type { ConfigFormLike, ModelDirectoriesLike, ModelDirectoryLike, ModelSelectionLike, Translate } from './host.ts'
 import { fallbackT } from './locales.ts'
+import { FieldInput, RestoreRow, useAutoSave, type Field } from './form-controls.tsx'
 import { QrCode } from './qr.tsx'
 
 /** How often to ask again for a conversation's model directory. */
@@ -56,18 +57,25 @@ function ImPanel(props: { view: AssistantsView; person: Person; state: WechatSta
   const bound = state?.status === 'bound'
   const status = badge(state, assistantSettings(person).wechatEnabled)
   return (
-    <div className="dsa-im">
-      <div className="dsa-im-head">
-        <WechatMark />
-        <div className="dsa-im-account">
-          <div className="dsa-row">
-            <strong className="dsa-im-name">{person.name}</strong>
-            <span className={`dsa-badge dsa-badge-${status.tone}`}>{t(status.key)}</span>
+    <div className="dsa-im dsa-settings dsa-settings-grid">
+      <div className="dsa-settings-column">
+        <div className="dsa-im-head">
+          <WechatMark />
+          <div className="dsa-im-account">
+            <div className="dsa-row">
+              <strong className="dsa-im-name">{person.name}</strong>
+              <span className={`dsa-badge dsa-badge-${status.tone}`}>{t(status.key)}</span>
+            </div>
+            <span className="dsa-note">{bound && state.user !== undefined ? state.user : t('im.account.none')}</span>
           </div>
-          <span className="dsa-note">{bound && state.user !== undefined ? state.user : t('im.account.none')}</span>
         </div>
+        {bound ? <Connection person={person} state={state} deps={deps} t={t} /> : <Binding person={person} state={state} form={deps.form} t={t} />}
+        {bound && <Conversation view={view} person={person} deps={deps} t={t} />}
       </div>
-      {bound ? <BoundSettings view={view} person={person} state={state} deps={deps} t={t} /> : <Binding person={person} state={state} form={deps.form} t={t} />}
+      <div className="dsa-settings-column">
+        <WechatPreferences view={view} person={person} form={deps.form} t={t} />
+        {bound && <MessageSettings person={person} state={state} deps={deps} t={t} />}
+      </div>
     </div>
   )
 }
@@ -227,25 +235,66 @@ export function PermissionSetting(props: { view: AssistantsView; person: Person;
   )
 }
 
-/** The settings of a bound account. */
-function BoundSettings(props: { view: AssistantsView; person: Person; state: WechatState; deps: ImDeps; t: Translate }): ReactNode {
-  const { view, person, state, deps, t } = props
-  const [confirmRemove, setConfirmRemove] = useState(false)
+const WECHAT_FIELDS = [
+  { key: 'wechatEnabled', kind: 'boolean', group: 'wechat' },
+  { key: 'wechatReplyMaxChars', kind: 'number', group: 'wechat', min: MIN_WECHAT_REPLY_CHARS },
+  { key: 'wechatMediaDays', kind: 'number', group: 'media', min: 0, max: MAX_WECHAT_MEDIA_DAYS },
+] as const satisfies readonly Field[]
+
+/** These options also work before the first binding and survive a reconnection. */
+function WechatPreferences(props: { view: AssistantsView; person: Person; form: ConfigFormLike; t: Translate }): ReactNode {
+  const { view, person, form, t } = props
+  const settings = assistantSettings(person)
+  const { wechatEnabled, wechatReplyMaxChars, wechatMediaDays } = settings
+  const write = (changed: Partial<typeof settings>) => patchAssistant(form, assistantsView(form.getSnapshot()), person.id, { settings: changed })
+  const auto = useAutoSave<number | boolean>({ wechatEnabled, wechatReplyMaxChars, wechatMediaDays }, write, view.writable)
+  const changed = WECHAT_FIELDS.some(field => settings[field.key] !== ASSISTANT_DEFAULTS[field.key])
+  const restore = () => write(Object.fromEntries(WECHAT_FIELDS.map(({ key }) => [key, ASSISTANT_DEFAULTS[key]])))
+  return (
+    <section className="dsa-group">
+      <h3>{t('im.replies')}</h3>
+      {!view.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
+      {WECHAT_FIELDS.map(field => <FieldInput key={field.key} field={field} value={auto.values[field.key]} label={t(`settings.${field.key}`)}
+        onChange={(value, ready) => { auto.change(field.key, value as number | boolean, ready) }} />)}
+      <RestoreRow disabled={!changed || !view.writable} status={auto.status} confirm={t('im.restore')}
+        onRestore={() => { auto.restore(restore) }} t={t} />
+    </section>
+  )
+}
+
+function Conversation(props: { view: AssistantsView; person: Person; deps: ImDeps; t: Translate }): ReactNode {
+  const { view, person, deps, t } = props
   const directory = useDirectory(deps, person.sessionId)
+  return (
+    <section className="dsa-group">
+      <h3>{t('im.conversation')}</h3>
+      {directory === undefined
+        ? (
+          <>
+            <Setting label={t('im.model')} value={t('im.followComposer')} />
+            <Setting label={t('im.effort')} value={t('im.followComposer')} />
+          </>
+        )
+        : <ModelSettings directory={directory} t={t} />}
+      <PermissionSetting view={view} person={person} form={deps.form} t={t} />
+    </section>
+  )
+}
+
+interface BoundProps {
+  person: Person
+  state: WechatState
+  deps: ImDeps
+  t: Translate
+}
+
+function MessageSettings({ person, state, deps, t }: BoundProps): ReactNode {
   const sendMode = state.sendMode ?? 'queue'
   const commands = state.commands ?? true
   return (
-    <>
+    <section className="dsa-group">
+      <h3>{t('im.messages')}</h3>
       <div className="dsa-group">
-        {directory === undefined
-          ? (
-            <>
-              <Setting label={t('im.model')} value={t('im.followComposer')} />
-              <Setting label={t('im.effort')} value={t('im.followComposer')} />
-            </>
-          )
-          : <ModelSettings directory={directory} t={t} />}
-        <PermissionSetting view={view} person={person} form={deps.form} t={t} />
         <Setting label={t('im.sendMode')} value={sendMode}
           options={[{ value: 'queue', label: t('im.sendMode.queue') }, { value: 'steer', label: t('im.sendMode.steer') }]}
           onChange={(value) => { void requestWechat(deps.form, person.id, 'options', { sendMode: value === 'steer' ? 'steer' : 'queue' }) }} />
@@ -259,6 +308,14 @@ function BoundSettings(props: { view: AssistantsView; person: Person; state: Wec
         <Setting label={t('im.groupCommands')} value={t('im.groupCommands.value')} />
       </div>
       <p className="dsa-note">{t('im.fixed.hint')}</p>
+    </section>
+  )
+}
+
+function Connection({ person, state, deps, t }: BoundProps): ReactNode {
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  return (
+    <>
       {state.lastError !== undefined && <p className="dsa-error">{state.lastError}</p>}
       {state.notice !== undefined && <p className="dsa-error">{state.notice}</p>}
       {state.diagnosis !== undefined && (

@@ -55,7 +55,11 @@ export class OwnSubagents {
   private readonly presets = new Map<Context, () => void>()
 
   /** @param directory - where the copy keeps its workers' bindings and the model notes. */
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    private readonly listed: (model: WorkerModel) => Promise<boolean>,
+    private readonly modelsFor?: (sessionId: string) => readonly WorkerModel[],
+  ) {}
 
   /** @returns whether the copy runs. */
   get running(): boolean {
@@ -78,6 +82,10 @@ export class OwnSubagents {
       terms: WORKER_TERMS,
       // The settings row has the models looked up itself (`model-research.ts`), so the assistant is never asked to.
       notesResearch: 'host',
+      ...(this.modelsFor === undefined ? {} : { modelsFor: this.modelsFor }),
+      // A worker may still hold a tool definition from before a settings change.
+      canWriteNote: async model => await this.listed(model) && this.copy === copy
+        && this.models.some(entry => entry.provider === model.provider && entry.model === model.model),
     })
     if (copy === undefined) return
     copy.setChildModels(this.models)
@@ -120,6 +128,12 @@ export class OwnSubagents {
   /** @returns the model notes table, or undefined while the copy is off. */
   notes(): readonly ModelNote[] | undefined {
     return this.copy?.notes()
+  }
+
+  /** Expire notes only through the embedded table, so its cached descriptions agree with disk. */
+  removeNotes(keys: readonly string[]): void {
+    if (this.copy === undefined) throw new Error('The model notes table is unavailable')
+    this.copy.removeNotes(keys)
   }
 
   /** @param models - the models workers may run, in order. */

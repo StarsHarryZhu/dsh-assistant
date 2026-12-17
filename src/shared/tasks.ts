@@ -7,8 +7,8 @@
  *
  * Line format, one section per status:
  * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done task
- * ending `· 完成 <UTC>` instead and a failed one `· 报错 <UTC>`, which an
- * archived task keeps so that restoring it puts it back, then its details as lines
+ * ending `· 完成 <UTC>` instead, a failed one `· 报错 <UTC>`, and a failure
+ * the user dismissed `· 忽视 <UTC>`. Archiving keeps the marker. Details are lines
  * indented by two spaces. The id is the host's, four lowercase letters and
  * digits; the board refers to a task by it.
  * @module dsh-assisstant/shared/tasks
@@ -33,6 +33,8 @@ export interface Task {
   readonly at: number
   /** For an archived task: it had failed, so restoring it puts it back among the failed. */
   readonly failed?: true
+  /** The user moved a failed task to Done, keeping its detail and worker for reference. */
+  readonly ignored?: true
 }
 
 /** The longest detail a task keeps, in characters. */
@@ -47,9 +49,9 @@ export const TASK_SECTIONS: readonly (readonly [TaskStatus, string])[] = [
   ['archived', '已归档'],
 ]
 
-const HEADER = '# 任务\n\n> 助理维护：交给员工的工作。已完成的任务可以在「任务看板」里归档或删除。\n'
+const HEADER = '# 任务\n\n> 助理维护：交给员工的工作。已完成的任务按助理设置保留，也可以在「任务看板」里删除。\n'
 /** A task's line; `小帮手` is what earlier versions wrote for 员工. */
-const TASK_LINE = /^- \[#([a-z0-9]{4})\] (.+?)(?: · (?:员工|小帮手) (\S+))? · (更新|完成|报错) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/u
+const TASK_LINE = /^- \[#([a-z0-9]{4})\] (.+?)(?: · (?:员工|小帮手) (\S+))? · (更新|完成|报错|忽视) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$/u
 const ID = /^[a-z0-9]{4}$/u
 
 /** @returns "YYYY-MM-DDTHH:MMZ". */
@@ -75,7 +77,7 @@ export function taskDetail(text: string): string {
  * @returns every well-formed task, in file order; other lines are skipped.
  */
 export function parseTasks(text: string | undefined): Task[] {
-  const tasks: { id: string; title: string; status: TaskStatus; worker?: string; detail: string[]; at: number; failed?: true }[] = []
+  const tasks: (Omit<Task, 'detail'> & { detail: string[] })[] = []
   let status: TaskStatus | undefined
   let current: (typeof tasks)[number] | undefined
   const seen = new Set<string>()
@@ -95,7 +97,11 @@ export function parseTasks(text: string | undefined): Task[] {
         continue
       }
       seen.add(id)
-      current = { id, title: title.trim(), status, ...(worker === undefined ? {} : { worker }), detail: [], at, ...(status === 'archived' && word === '报错' ? { failed: true as const } : {}) }
+      current = {
+        id, title: title.trim(), status, ...(worker === undefined ? {} : { worker }), detail: [], at,
+        ...(status === 'archived' && word === '报错' ? { failed: true } : {}),
+        ...((status === 'done' || status === 'archived') && word === '忽视' ? { ignored: true } : {}),
+      }
       tasks.push(current)
       continue
     }
@@ -106,6 +112,34 @@ export function parseTasks(text: string | undefined): Task[] {
     if (raw.trim() !== '') current = undefined
   }
   return tasks.map(({ detail, ...task }) => ({ ...task, detail: detail.join('\n') }))
+}
+
+/**
+ * Remove only expired entries and their indented detail lines from Done.
+ * Keep other sections and unrecognized text verbatim during unattended cleanup.
+ * @returns the edited text, or undefined when no write is needed.
+ */
+export function pruneCompletedTasks(text: string | undefined, days: number, now: number): string | undefined {
+  if (!text || !Number.isInteger(days) || days <= 0 || !Number.isFinite(now)) return undefined
+  const cutoff = now - days * 86_400_000
+  let done = false
+  let skipping = false
+  let changed = false
+  const kept = text.split('\n').filter(line => {
+    if (skipping && line.startsWith('  ')) return false
+    skipping = false
+    const heading = /^##\s+(.+?)\s*$/u.exec(line)?.[1]
+    if (heading !== undefined) done = heading === '已完成'
+    if (!done) return true
+    const match = TASK_LINE.exec(line.trimEnd())
+    if (!match || (match[4] !== '完成' && match[4] !== '忽视')) return true
+    const at = Date.parse(`${match[5]}:00Z`)
+    if (!Number.isFinite(at) || utc(at) !== `${match[5]}Z` || at > cutoff) return true
+    skipping = true
+    changed = true
+    return false
+  })
+  return changed ? kept.join('\n') : undefined
 }
 
 /**
@@ -120,7 +154,8 @@ export function writeTasks(tasks: readonly Task[]): string {
       .sort((a, b) => b.at - a.at)
       .flatMap((task) => {
         const worker = task.worker === undefined ? '' : ` · 员工 ${task.worker}`
-        const when = task.status === 'error' || (task.status === 'archived' && task.failed === true) ? '报错'
+        const when = task.ignored ? '忽视'
+          : task.status === 'error' || (task.status === 'archived' && task.failed === true) ? '报错'
           : task.status === 'done' || task.status === 'archived' ? '完成' : '更新'
         const detail = task.detail === '' ? [] : task.detail.split('\n').map(line => `  ${line}`)
         return [`- [#${task.id}] ${task.title}${worker} · ${when} ${utc(task.at)}`, ...detail]

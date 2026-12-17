@@ -83,6 +83,10 @@ export interface EmbedOptions {
      * the `delegate` description then only says they are being looked up. Omitted, the parent is told to start it.
      */
     readonly notesResearch?: NotesResearch;
+    /** Model choices for the root conversation, inherited by all its children. */
+    readonly modelsFor?: (sessionId: string) => readonly ChildModelInput[];
+    /** Recheck live availability before a tool writes its result. */
+    readonly canWriteNote?: (model: ChildModel) => Promise<boolean>;
 }
 /** A child a package starts itself. */
 export interface WorkerRequest {
@@ -114,6 +118,8 @@ export interface EmbeddedSubagents extends CompleteSubagentService {
     startWorker(parent: AgentLike, request: WorkerRequest): Promise<string>;
     /** @returns the model notes table, as the tools read it. */
     notes(): readonly ModelNote[];
+    /** Remove expired notes from this copy only. */
+    removeNotes(models: readonly string[]): void;
 }
 export declare const Config: z<Config>;
 /**

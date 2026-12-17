@@ -1,20 +1,27 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { ModelResearch, RETRY_MS, RUN_LIMIT_MS, STALE_DAYS, fingerprintOf, researchPrompt } from '../src/host/model-research.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { ModelResearch, RETENTION_MS, RETRY_MS, RUN_LIMIT_MS, STALE_DAYS, fingerprintOf, researchPrompt } from '../src/host/model-research.ts'
 import type { NoteDate, ResearchStart } from '../src/host/model-research.ts'
 
 const DAY_MS = 86_400_000
 const NOW = Date.parse('2026-12-11T12:00:00Z')
 const FLASH = { provider: 'deepseek-account', model: 'deepseek-flash' }
 const PRO = { provider: 'deepseek-account', model: 'deepseek-pro' }
+const FLASH_KEY = 'deepseek-account/deepseek-flash'
+const PRO_KEY = 'deepseek-account/deepseek-pro'
 
 /** A research over a fake world: the ticked models, their notes and descriptions, the hour, and the starts. */
-function world(options: { notes?: NoteDate[]; peak?: boolean; file?: string } = {}) {
+function world(options: { notes?: NoteDate[]; peak?: boolean; file?: string; owners?: { id: string; models: typeof FLASH[] }[] } = {}) {
   const state = {
     now: NOW,
     models: [FLASH, PRO],
+    listed: new Set([FLASH.model, PRO.model]),
+    catalogError: false,
+    lookups: [] as string[],
+    removals: [] as string[][],
+    catalogs: [] as string[],
     notes: options.notes ?? [] as NoteDate[] | undefined,
     prints: { 'deepseek-account/deepseek-flash': 'flash-1', 'deepseek-account/deepseek-pro': 'pro-1' } as Record<string, string | undefined>,
     peak: options.peak ?? false,
@@ -28,8 +35,21 @@ function world(options: { notes?: NoteDate[]; peak?: boolean; file?: string } = 
     now: () => state.now,
     warn: (message) => { state.warnings.push(message) },
     models: () => state.models,
+    ...(options.owners === undefined ? {} : { owners: () => options.owners! }),
+    listed: async provider => {
+      state.catalogs.push(provider)
+      if (state.catalogError) throw new Error('catalog offline')
+      return state.listed
+    },
     notes: () => state.notes,
-    fingerprint: async model => state.prints[`${model.provider}/${model.model}`],
+    removeNotes: keys => {
+      state.removals.push([...keys])
+      state.notes = state.notes?.filter(note => !keys.includes(note.model))
+    },
+    fingerprint: async model => {
+      state.lookups.push(model.model)
+      return state.prints[`${model.provider}/${model.model}`]
+    },
     offPeak: () => !state.peak,
     start: async (preferred, run, models) => {
       if (state.refuse) return undefined
@@ -43,6 +63,109 @@ function world(options: { notes?: NoteDate[]; peak?: boolean; file?: string } = 
 const today = (at: number): string => new Date(at).toISOString().slice(0, 10)
 
 describe('the host\'s model research', () => {
+  it('batches only models allowed under the current owner and checks the rest after settlement', async () => {
+    const { state, research } = world({ owners: [{ id: 'one', models: [FLASH] }, { id: 'two', models: [PRO] }] })
+    research.used('two')
+    await research.check()
+    expect(state.starts).toMatchObject([{ preferred: 'two', models: [PRO_KEY], run: { model: PRO_KEY } }])
+    state.notes = [{ model: PRO_KEY, checked: today(NOW) }]
+    expect(research.settled('w1', { status: 'done' })).toBe(true)
+    await vi.waitFor(() => expect(state.starts[1]).toMatchObject({ preferred: 'one', models: [FLASH_KEY], run: { model: FLASH_KEY } }))
+    expect(state.removals).toEqual([])
+  })
+
+  it('starts retention at the first absence, even for an old note, and removes just that entry after 90 days across restarts', async () => {
+    const notes = [{ model: FLASH_KEY, checked: '2024-01-01' }, { model: PRO_KEY, checked: today(NOW) }]
+    const { state, research, file, again } = world({ notes, peak: true })
+    writeFileSync(file, JSON.stringify({ version: 1, fingerprints: { [FLASH_KEY]: 'old' }, failed: { [FLASH_KEY]: NOW - DAY_MS } }))
+    state.listed.delete(FLASH.model)
+    await research.check()
+    expect(state.lookups).toEqual([PRO.model])
+    expect(state.catalogs).toEqual([PRO.provider])
+    expect(JSON.parse(readFileSync(file, 'utf8')).inactiveSince).toEqual({ [FLASH_KEY]: NOW })
+    state.now += 90 * DAY_MS - 1
+    state.models = [PRO]
+    state.listed.add(FLASH.model)
+    const restarted = again()
+    await restarted.check()
+    expect(state.removals).toEqual([])
+    expect(state.notes).toEqual(notes)
+    state.now++
+    await restarted.check()
+    await restarted.check()
+    expect(state.removals).toEqual([[FLASH_KEY]])
+    expect(state.notes).toEqual([notes[1]])
+    expect(state.starts).toEqual([])
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ fingerprints: { [PRO_KEY]: 'pro-1' }, failed: {}, inactiveSince: {} })
+    state.models = [FLASH, PRO]
+    await restarted.check()
+    expect(state.starts[0]?.models).toEqual([FLASH_KEY])
+  })
+
+  it('reuses notes on re-selection and resets the countdown before a second absence', async () => {
+    const { state, research, again, file } = world({ notes: [FLASH_KEY, PRO_KEY].map(model => ({ model, checked: today(NOW) })) })
+    await research.check()
+    state.models = [FLASH]
+    await research.check()
+    state.now += 55 * DAY_MS
+    state.models = [FLASH, PRO]
+    await research.check()
+    expect(JSON.parse(readFileSync(file, 'utf8')).inactiveSince).toEqual({})
+    state.models = [FLASH]
+    await research.check()
+    state.now += 36 * DAY_MS
+    state.peak = true
+    await again().check()
+    expect(state.starts).toHaveLength(0)
+    expect(state.removals).toEqual([])
+    expect(state.notes).toHaveLength(2)
+  })
+
+  it('never researches an absent model or runs the research on it, even with no notes', async () => {
+    const { state, research } = world()
+    state.listed.delete(FLASH.model)
+    await research.check()
+    expect(state.lookups).toEqual([PRO.model])
+    expect(state.starts[0]).toMatchObject({ models: [PRO_KEY], run: { model: PRO_KEY } })
+    expect(state.starts[0]?.run.prompt).not.toContain(FLASH_KEY)
+  })
+
+  it('does not treat a catalog failure as absence or remove notes without confirmation', async () => {
+    const { state, research } = world({ notes: [{ model: FLASH_KEY, checked: '2024-01-01' }] })
+    state.models = [FLASH]
+    state.catalogError = true
+    await research.check()
+    state.now += RETENTION_MS
+    state.catalogError = false
+    state.listed.clear()
+    await research.check()
+    expect(state.notes).toHaveLength(1)
+    state.now += RETENTION_MS
+    state.catalogError = true
+    await research.check()
+    expect(state.removals).toEqual([])
+    expect(state.warnings.join(' ')).toContain('catalog offline')
+    state.catalogError = false
+    await research.check()
+    expect(state.removals).toEqual([[FLASH_KEY]])
+    expect(state.lookups).toEqual([])
+    expect(state.starts).toEqual([])
+  })
+
+  it('rechecks changes during discovery and tracks a withdrawal while a worker is running', async () => {
+    const { state, research, file } = world()
+    const checking = research.check()
+    state.models = [FLASH]
+    await research.check()
+    await checking
+    expect(state.starts.map(entry => entry.models)).toEqual([[FLASH_KEY]])
+    state.models = [PRO]
+    await research.check()
+    expect(JSON.parse(readFileSync(file, 'utf8')).inactiveSince).toEqual({ [FLASH_KEY]: NOW })
+    research.settled('w1', { status: 'error' })
+    expect(JSON.parse(readFileSync(file, 'utf8')).failed).toEqual({})
+  })
+
   it('looks up models without notes at once, even in the peak hours, with one worker for all of them', async () => {
     const { state, research } = world({ peak: true })
     await research.check()

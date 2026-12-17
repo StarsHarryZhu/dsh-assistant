@@ -73,7 +73,7 @@ export declare function settleSections<T extends PresentationLike>(assembly: T, 
 /** The assistant's persona section: the tone its settings picked, before its own prompt. */
 export declare const PERSONA_SECTION = "dsh-assisstant:persona";
 /** @returns the assistant's text for the low-balance reminder, or an empty string. */
-export declare function balanceText(service: AssistantService): string;
+export declare function balanceText(service: AssistantService, sessionId?: string): string;
 /** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */
 export declare function permissionText(mode: SandboxMode): string;
 /** @returns the chat app's rules while one is connected, by where the user last wrote; else an empty string. */

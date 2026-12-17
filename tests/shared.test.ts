@@ -61,6 +61,14 @@ describe('settings readers', () => {
     expect(ASSISTANT_DEFAULTS).toMatchObject({ heartbeatMinutes: 60, heartbeatIdleWake: true, quietStart: '22:00', quietEnd: '08:00', dailyBriefTime: '08:00' })
   })
 
+  it('defaults to 90 days for completed tasks, preserves zero and rejects invalid days', () => {
+    expect(assistantSettings(undefined).completedTaskDays).toBe(90)
+    for (const days of [0, 1, 120]) {
+      expect(readAssistantSettings({ completedTaskDays: days })).toEqual({ completedTaskDays: days })
+    }
+    for (const days of [-1, 0.5, '0', null, Infinity]) expect(readAssistantSettings({ completedTaskDays: days })).toBeUndefined()
+  })
+
   it('reads a persona it knows, the default for any other, and drops the birthday greeting it no longer has', () => {
     expect(ASSISTANT_DEFAULTS).toMatchObject({ persona: 'assistant' })
     expect(ASSISTANT_DEFAULTS).not.toHaveProperty('birthdayGreeting')

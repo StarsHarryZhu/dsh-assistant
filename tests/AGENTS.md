@@ -37,16 +37,16 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `plugin.test.ts` — the settings row, the two sub-plugins' rows coming and going, its peak hours, and waking an assistant after a start of the app with what was cut off.
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `task-status.test.ts` — reading the host's settlement notice, moving a worker's tasks as it works and ends, keeping its state for a task named later, and passing every message on unless asked to keep it back.
-- `model-research.test.ts` — when the host looks the worker models up (missing, changed, old notes; off-peak; one at a time; retries; a lost worker) and the research worker's task.
+- `model-research.test.ts` — when the host looks the worker models up (missing, changed, old notes; off-peak; grouped by eligible owner, one at a time, retries, a lost worker and a 90-day inactivity timer) and the research worker's task.
 - `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
 - `takeover.test.ts` — which standard workspaces an assistant takes over in each mode, what it reads about them, their settings, and registering and releasing them as writable folders.
 - `schedule.test.ts` — the task board's calendar: weeks, local days, spans, repeats, what is over, and the window's edges.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.
-- `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
+- `own-plugins.test.ts` — the assistant's own complete-subagent and im-robot with the real vendored code: model lists by root session, stale note writes, which agents see which tools in either start order, presets and copies coming back, their folders, an installed copy kept out of the presets while the own one is off, and what is taken over from installed ones.
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
 - `patch.test.ts` — the bundle patch (the sub-plugins' rows and titles, the worker's skill rows, and the built-in skill folder expression run the way the loader runs it), the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
 - `workflow.test.ts` — the prompts: the rules the design depends on, the choice of a worker's model by the model notes, asking before forcing a model, switching a worker stopped by its model, looking an unknown error up instead of guessing or dropping it, and other plugins' tools among them.
-- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the Session panel's task groups and live worker links, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, both settings pages with the off-peak group, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
+- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the Session panel's task groups and live worker links, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, four settings categories, legacy preference migration and the two-column IM view, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
 - `agents-md.test.ts` — this documentation set.
 
 ## 4. Progress

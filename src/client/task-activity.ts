@@ -22,7 +22,8 @@ import { readPeople } from '../shared/settings.ts'
 import { parseTasks } from '../shared/tasks.ts'
 import type { TaskStatus } from '../shared/tasks.ts'
 import { BOARD_REFRESH_MS, readFile } from './board.tsx'
-import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, PanelGotoAction, WorkspaceFilesLike } from './host.ts'
+import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, WorkspaceFilesLike } from './host.ts'
+import { watchWorkerLinks, type WorkerLinks } from './worker-links.ts'
 import { fallbackT } from './locales.ts'
 
 /** A status the panel shows a section for. */
@@ -40,7 +41,6 @@ export const TASK_GROUPS: readonly { readonly status: GroupStatus; readonly id: 
 ]
 
 const NONE: readonly PanelActivityItem[] = []
-type WorkerLinks = ReadonlyMap<string, PanelGotoAction>
 
 /**
  * The panel's rows for one status of `tasks.md`.
@@ -63,7 +63,7 @@ export function taskItems(text: string | undefined, status: GroupStatus, links: 
       time: status === 'todo' ? null : task.at,
       details: {
         title: task.title,
-        statusText: fallbackT(`board.status.${status}`),
+        statusText: fallbackT(task.ignored ? 'board.status.ignored' : `board.status.${status}`),
         description: [...(task.detail === '' ? [] : task.detail.split('\n')), ...worker],
       },
     }
@@ -90,29 +90,6 @@ interface Reader {
   timer?: ReturnType<typeof setInterval>
 }
 
-/** Share one subscription across the four sections. The hub also reports our
- * own rows, so only changes to native worker navigation can invalidate them. */
-function watchWorkerLinks(items: NonNullable<PanelActivitiesLike['items']>, sessionId: string, reader: Reader): () => void {
-  let previous: readonly Pick<PanelActivityItem, 'id' | 'action'>[] | undefined
-  const update = (): boolean => {
-    const rows = items.getSnapshot().get(sessionId)?.get('subagents')
-    if (rows === previous) return false
-    previous = rows
-    const links = new Map<string, PanelGotoAction>()
-    for (const row of rows ?? NONE) {
-      if (row.action?.kind === 'goto') links.set(row.id, row.action)
-    }
-    // Running workers update their timings and usage without changing the handler.
-    if (links.size === reader.links.size && [...links].every(([id, action]) => reader.links.get(id)?.onClick === action.onClick)) return false
-    reader.links = links
-    return true
-  }
-  update()
-  return items.subscribe(() => {
-    if (update()) for (const listener of reader.listeners) listener()
-  })
-}
-
 /**
  * Register the sections.
  * @param activities - the host's `sessionPanelActivities`.
@@ -128,7 +105,10 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
       if (reader.loaded && text === reader.text) return
       // Wait for the file read so the panel has finished mounting its activities.
       if (text !== undefined && reader.stopLinks === undefined && activities.items !== undefined) {
-        reader.stopLinks = watchWorkerLinks(activities.items, sessionId, reader)
+        reader.stopLinks = watchWorkerLinks(activities.items, sessionId, links => {
+          reader.links = links
+          for (const listener of reader.listeners) listener()
+        })
       }
       reader.loaded = true
       reader.text = text

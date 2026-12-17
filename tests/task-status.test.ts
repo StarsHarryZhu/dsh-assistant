@@ -73,6 +73,14 @@ describe('the tracker', () => {
     expect(read().cccc?.status).toBe('archived')
   })
 
+  it('does not reopen an ignored failure when its worker reports again', () => {
+    const ignored = { ...task('aaaa', 'w1', 'done'), ignored: true as const, detail: '错误：原始错误' }
+    const { tracker, read } = setup([ignored])
+    tracker.started('r1', 'w1')
+    tracker.observe('r1', notice('w1', 'failed before it finished.'))
+    expect(read().aaaa).toEqual(ignored)
+  })
+
   it('keeps a worker\'s last state for a task named after it, for a while', () => {
     const { tracker, advance } = setup([])
     tracker.observe('r1', notice('w1', FINISHED, 'Status: done'))

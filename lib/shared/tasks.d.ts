@@ -7,8 +7,8 @@
  *
  * Line format, one section per status:
  * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done task
- * ending `· 完成 <UTC>` instead and a failed one `· 报错 <UTC>`, which an
- * archived task keeps so that restoring it puts it back, then its details as lines
+ * ending `· 完成 <UTC>` instead, a failed one `· 报错 <UTC>`, and a failure
+ * the user dismissed `· 忽视 <UTC>`. Archiving keeps the marker. Details are lines
  * indented by two spaces. The id is the host's, four lowercase letters and
  * digits; the board refers to a task by it.
  * @module dsh-assisstant/shared/tasks
@@ -30,6 +30,8 @@ export interface Task {
     readonly at: number;
     /** For an archived task: it had failed, so restoring it puts it back among the failed. */
     readonly failed?: true;
+    /** The user moved a failed task to Done, keeping its detail and worker for reference. */
+    readonly ignored?: true;
 }
 /** The longest detail a task keeps, in characters. */
 export declare const MAX_TASK_DETAIL = 600;
@@ -45,6 +47,12 @@ export declare function taskDetail(text: string): string;
  * @returns every well-formed task, in file order; other lines are skipped.
  */
 export declare function parseTasks(text: string | undefined): Task[];
+/**
+ * Remove only expired entries and their indented detail lines from Done.
+ * Keep other sections and unrecognized text verbatim during unattended cleanup.
+ * @returns the edited text, or undefined when no write is needed.
+ */
+export declare function pruneCompletedTasks(text: string | undefined, days: number, now: number): string | undefined;
 /**
  * Write `tasks.md`: every section, newest first within each.
  * @param tasks - the tasks.

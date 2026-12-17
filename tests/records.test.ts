@@ -170,6 +170,23 @@ describe('record_delete', () => {
 })
 
 describe('what is over', () => {
+  it('removes only expired Done rows including ignored failures, preserving archived tasks and other text', () => {
+    const { root, file } = setup()
+    const store = new RecordStore(root)
+    const before = '# 任务\n\n## 工作中\n- [#work] 工作中 · 更新 2025-01-01T00:00Z\n## 未开始\n- [#todo] 排队 · 更新 2025-01-01T00:00Z\n## 报错\n- [#err1] 出错 · 报错 2025-01-01T00:00Z\n## 已完成\n'
+    const expired = '- [#done] 到期 · 员工 w1 · 完成 2026-08-04T12:00Z\n  详情一\n  详情二\n- [#skip] 已忽视 · 忽视 2026-08-04T11:59Z\n  错误：保留期已过\n'
+    const recent = '- [#keep] 还差一分钟 · 完成 2026-08-04T12:01Z\n  详情\n'
+    const after = '手写内容\n- [#bad1] 无效日期 · 完成 2026-02-31T00:00Z\n## 已归档\n- [#arch] 已归档 · 完成 2025-01-01T00:00Z\n'
+    const original = before + expired + recent + after
+    store.write('tasks.md', original)
+    pruneRecords(store, ZONE, NOW, 0)
+    expect(file('tasks.md')).toBe(original)
+    pruneRecords(store, ZONE, NOW)
+    expect(file('tasks.md')).toBe(before + recent + after)
+    pruneRecords(store, ZONE, NOW, 30)
+    expect(file('tasks.md')).toBe(before + after)
+  })
+
   it('is deleted by its date without the model, leaving files with nothing over untouched', () => {
     const { root, file } = setup()
     const store = new RecordStore(root)

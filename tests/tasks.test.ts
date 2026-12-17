@@ -22,7 +22,7 @@ const NOW = Date.parse('2026-12-07T15:00:00Z')
 
 const FILE = `# 任务
 
-> 助理维护：交给员工的工作。已完成的任务可以在「任务看板」里归档或删除。
+> 助理维护：交给员工的工作。已完成的任务按助理设置保留，也可以在「任务看板」里删除。
 
 ## 工作中
 
@@ -145,6 +145,8 @@ describe('the assistant\'s edits', () => {
     expect(editTasks(withError, { action: 'remove', match: 'c7d8' }, NOW)).toMatchObject({ ok: false })
     expect(editTasks(FILE, { action: 'change', match: 'z9y8', status: 'todo' }, NOW)).toMatchObject({ ok: false })
     expect(editTasks(FILE, { action: 'remove', match: 'z9y8' }, NOW)).toMatchObject({ ok: false })
+    const renamed = editTasks(FILE, { action: 'change', match: 'c7d8', title: '酒店预订' }, NOW)
+    expect(renamed.ok && renamed.task.at).toBe(Date.parse('2026-12-06T09:00Z'))
     // Handing a done task to a worker again opens it again.
     const reopened = editTasks(FILE, { action: 'change', match: 'c7d8', worker: 'session-w9' }, NOW)
     expect(reopened.ok && reopened.task.status).toBe('working')
@@ -158,9 +160,9 @@ describe('the assistant\'s edits', () => {
     expect(text).toContain('- #a1b2 working "查一月去东京的机票" (worker session-w1)')
     expect(text).toContain('- #k3f9 todo "整理十二月账单"')
     expect(text).not.toContain('订酒店')
-    expect(text).toContain('1 done task stays for the user to archive.')
+    expect(text).toContain('1 done task stays on the board.')
     const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const, detail: '订新宿的酒店\n错误：员工被中途停下了，没有做完。' } : task)))
-    expect(openTasksText(withError)).toContain('Failed (retry with a new worker, or tell the user; the user archives them):\n- #c7d8 error "订酒店" (worker session-w0): 员工被中途停下了，没有做完。')
+    expect(openTasksText(withError)).toContain('Failed (retry with a new worker, or tell the user; the user may dismiss them):\n- #c7d8 error "订酒店" (worker session-w0): 员工被中途停下了，没有做完。')
   })
 
   it('moves a task with its worker, keeping one reason at the end of its detail', () => {
@@ -174,6 +176,21 @@ describe('the assistant\'s edits', () => {
 })
 
 describe('the user\'s requests from the board', () => {
+  it('ignores only failures and keeps the worker and error in Done through archive and restore', () => {
+    const request = { personId: 'p1', action: 'ignore', taskId: 'c7d8', nonce: 'n1' }
+    expect(readBoardRequest(request)).toEqual(request)
+    for (const id of ['a1b2', 'k3f9', 'c7d8', 'z9y8']) expect(boardAction(FILE, 'ignore', id)).toBeUndefined()
+    const failed = writeTasks(parseTasks(FILE).map(task => task.id === 'c7d8' ? { ...task, status: 'error' as const, detail: '错误：HTTP 403' } : task))
+    const done = boardAction(failed, 'ignore', 'c7d8', NOW)
+    const expected = { status: 'done', ignored: true, worker: 'session-w0', detail: '错误：HTTP 403', at: NOW }
+    expect(parseTasks(done).find(task => task.id === 'c7d8')).toMatchObject(expected)
+    expect(openTasksText(done)).not.toContain('HTTP 403')
+    expect(boardAction(done, 'ignore', 'c7d8')).toBeUndefined()
+    const restored = boardAction(boardAction(done, 'archive', 'c7d8'), 'unarchive', 'c7d8')
+    expect(parseTasks(restored).find(task => task.id === 'c7d8')).toMatchObject(expected)
+    expect(editTasks(restored, { action: 'change', match: 'c7d8', status: 'todo' }, NOW)).toMatchObject({ ok: false })
+  })
+
   it('archives a failed task and restores it among the failed', () => {
     const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const } : task)))
     const archived = boardAction(withError, 'archive', 'c7d8')
@@ -251,7 +268,7 @@ describe('task_set', () => {
     // A worker the host has already seen finish leaves its task done at once.
     const late = await (tool as Tool).execute({ action: 'add', title: '订酒店', worker: 'session-done' }, {})
     expect(late.message).toMatch(/^Added: #[a-z0-9]{4} done "订酒店"/u)
-    expect(late.message).toContain('1 done task stays for the user to archive.')
+    expect(late.message).toContain('1 done task stays on the board.')
     expect((await (tool as Tool).execute({ action: 'remove', match: '订酒店' }, {})).ok).toBe(false)
     expect((await (tool as Tool).execute({ action: 'remove', match: '查机票' }, {})).ok).toBe(true)
   })

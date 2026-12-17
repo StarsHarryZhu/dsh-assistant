@@ -46,7 +46,7 @@ export interface RecordTarget {
 /** What the tools need from the policy. */
 export interface RecordToolDeps {
   target(agent: AgentLike | undefined): RecordTarget | undefined
-  settings(): SharedSettings
+  settings(agent: AgentLike | undefined): SharedSettings
   /** Where a worker stands, when the host has seen it lately; a task given that worker takes it. */
   workState?(worker: string): WorkState | undefined
 }
@@ -417,7 +417,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('profile_set', args)),
       execute: (args, exec) => run(exec, (target) => {
-        const limit = deps.settings().profileMaxChars
+        const limit = deps.settings(exec.agent as AgentLike | undefined).profileMaxChars
         const zone = args.field === ZONE_FIELD
         if (zone && validZone(args.value.trim()) === undefined) return { ok: false, message: `"${args.value}" is not a time zone, so nothing was recorded. Use one IANA name, such as Asia/Shanghai or America/New_York.` }
         // A birthday is one date, kept in one form; an empty value removes it.
@@ -445,7 +445,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('persona_set', args)),
       execute: (args, exec) => run(exec, (target, now) => {
-        const settings = deps.settings()
+        const settings = deps.settings(exec.agent as AgentLike | undefined)
         const result = setPersonaField(target.store.read(PERSONA_FILE), args.field as PersonaField, args.value, args.evidence, local(now, target.zone).iso, {
           selfCorrect: settings.personaSelfCorrect,
           cooldownHours: settings.personaCooldownHours,
@@ -464,7 +464,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       description: 'Keep the task board the user reads: the work you hand to workers and what each is doing. '
         + 'Add a task when you plan or hand out work, and give it the worker that has it: from then on the host keeps its status, '
         + 'working while the worker works, done or failed when it ends. Change its title or detail as it moves, and remove one only when it is dropped before it is done. '
-        + 'Done and failed tasks stay until the user archives or deletes them on the board.',
+        + 'Leave finished tasks to the user. The host handles retention of completed tasks.',
       parameters: {
         action: { type: 'string', required: true, enum: ['add', 'change', 'remove'], description: 'add: a new task. change: new status, detail, title, or worker, given below. remove: dropped before it was done.' },
         match: { type: 'string', description: 'For change and remove: the task\'s id, such as #a1b2, or its title.' },

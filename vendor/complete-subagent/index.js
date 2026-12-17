@@ -132,6 +132,21 @@ function start(ctx, config, own) {
     };
     const serves = presetScope(readPresets(config?.presets), presetSources);
     const store = new BindingStore(own === undefined ? defaultStoreDirectory() : join(own.dataDirectory, 'children'));
+    const choices = (agent) => {
+        if (own?.modelsFor === undefined)
+            return models();
+        if (agent === undefined)
+            return [];
+        let root = agent.session.id;
+        let parent = agent.session.header.parentSession ?? store.get(root)?.parent;
+        const visited = new Set();
+        while (parent !== undefined && !visited.has(parent)) {
+            visited.add(parent);
+            root = parent;
+            parent = store.get(root)?.parent ?? host.get('agents')?.get(root)?.session.header.parentSession;
+        }
+        return own.modelsFor(root);
+    };
     const notes = new ModelNotes(own === undefined ? defaultNotesFile() : join(own.dataDirectory, 'model-notes.json'));
     const outages = new ModelOutages();
     const pendingRoutes = new Map();
@@ -260,7 +275,14 @@ function start(ctx, config, own) {
     let disposed = false;
     const buildDelegation = (list) => [
         ...tools.map(tool => [tool, createDelegateTool(tool, list, deps)]),
-        [NOTES_TOOL, createNotesTool(list, { notes, llm: deps.llm })],
+        [NOTES_TOOL, createNotesTool(list, {
+                notes, llm: deps.llm,
+                canWriteNote: own?.modelsFor === undefined ? own?.canWriteNote : async (entry, agent) => {
+                    if (own.canWriteNote !== undefined && !await own.canWriteNote(entry))
+                        return false;
+                    return choices(agent).some(model => model.provider === entry.provider && model.model === entry.model);
+                },
+            })],
         [SWITCH_TOOL, createSwitchTool(list, {
                 store,
                 outages,
@@ -272,6 +294,24 @@ function start(ctx, config, own) {
             })],
     ];
     const register = (site, tool, definition) => site.host.tools.register(localize(definition, terms), { when: ({ agent }) => visible(tool, agent) });
+    // A 0.3 registry passes the calling scope to included sources. Keep the
+    // same definition object across a model step and its subsequent dispatch.
+    const unscoped = {};
+    const variants = new WeakMap();
+    const variantNames = new Set([...tools, NOTES_TOOL, SWITCH_TOOL].map(tool => toolName(tool, terms)));
+    const forScope = (scope = unscoped) => {
+        const list = choices(agentOf({ scope }));
+        const previous = variants.get(scope);
+        if (previous?.list === list)
+            return previous.definitions;
+        const key = JSON.stringify(list);
+        // Unrelated profile writes can return a fresh array for the same selection.
+        const definitions = previous?.key === key
+            ? previous.definitions
+            : buildDelegation(readModels(list)).map(([, definition]) => localize(definition, terms));
+        variants.set(scope, { list, key, definitions });
+        return definitions;
+    };
     /** Bring the delegation tools of every site up to the current model list. */
     const refresh = () => {
         const list = models();
@@ -280,6 +320,20 @@ function start(ctx, config, own) {
         if (stale.length === 0)
             return;
         // Build first, so a definition that fails to build leaves the old tools in place.
+        if (own?.modelsFor !== undefined) {
+            for (const site of stale) {
+                if (site.key === undefined) {
+                    if (site.host.tools.include === undefined)
+                        throw new Error('Per-conversation model lists require tools.include');
+                    site.tools.push(site.host.tools.include({
+                        get: (name, scope) => variantNames.has(name) ? forScope(scope).find(definition => definition.name === name) : undefined,
+                        getAll: forScope,
+                    }));
+                }
+                site.key = key;
+            }
+            return;
+        }
         const definitions = buildDelegation(list);
         for (const site of stale) {
             for (const dispose of site.tools.splice(0))
@@ -339,7 +393,7 @@ function start(ctx, config, own) {
             required: true,
             text: context => guarded('the outages context', '', () => {
                 const agent = agentOf(context);
-                return agent === undefined || !serves(agent.session) ? '' : words(outageContext(outages.pendingFor(agent.id), models(), child => outages.refused(child)));
+                return agent === undefined || !serves(agent.session) ? '' : words(outageContext(outages.pendingFor(agent.id), readModels(choices(agent)), child => outages.refused(child)));
             }),
         })];
     return {
@@ -354,9 +408,10 @@ function start(ctx, config, own) {
                 ...request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort },
             };
             // Nothing cancels a start the package makes on its own; the host still bounds it.
-            return startChild(deps, { tool: 'delegate', parent, models: models(), ownModel: false, args, signal: new AbortController().signal });
+            return startChild(deps, { tool: 'delegate', parent, models: readModels(choices(parent)), ownModel: false, args, signal: new AbortController().signal });
         },
         notes: () => notes.all(),
+        removeNotes: keys => notes.remove(keys),
         setChildModels(list) {
             if (childPreset === undefined || disposed)
                 return;

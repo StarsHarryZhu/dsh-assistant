@@ -18,6 +18,8 @@ function fakeHost() {
   const root = temp()
   const layers = new Map<string, Map<string, { tool: Tool; when?: (context: { agent: unknown }) => boolean }>>()
   const presets = new Map<string, string>()
+  type Source = { get(name: string, scope?: object): Tool | undefined; getAll(scope?: object): readonly Tool[] }
+  const sources = new Map<string, Source>()
   const started: { childId: string; agentPreset?: string; maxDepth: number; agentOptions?: unknown }[] = []
   const seen = (name: string, agent?: { id: string }) => layers.get(presets.get(agent?.id ?? '') ?? '')?.get(name) ?? layers.get('')?.get(name)
   class PolicyService {
@@ -42,6 +44,10 @@ function fakeHost() {
     const ctx = new FakeContext({
       ...shared,
       tools: {
+        include(source: Source) {
+          sources.set(preset, source)
+          return () => sources.delete(preset)
+        },
         register(tool: Tool, options: { when?: (context: { agent: unknown }) => boolean } = {}) {
           if (layer.has(tool.name)) throw new Error(`${tool.name} is already registered`)
           layer.set(tool.name, { tool, ...options })
@@ -65,7 +71,7 @@ function fakeHost() {
       const found = seen(name, who)
       return found !== undefined && (found.when?.({ agent: who }) ?? true)
     }).sort(),
-    tool: (name: string, who: { id: string }) => seen(name, who)?.tool as Tool,
+    tool: (name: string, who: { id: string }) => (sources.get(presets.get(who.id) ?? '')?.get(name, who) ?? seen(name, who)?.tool) as Tool,
     registered: () => [...new Set([...layers.values()].flatMap(layer => [...layer.keys()]))],
   }
 }
@@ -79,7 +85,7 @@ describe('the assistant\'s own complete-subagent', () => {
     it(`serves the two presets only, when ${order}`, async () => {
       const host = fakeHost()
       const directory = temp()
-      const own = new OwnSubagents(directory)
+      const own = new OwnSubagents(directory, async () => true)
       const [assistant, worker] = [host.context('dsh-assisstant'), host.context('dsh-assisstant-worker')]
       own.setChildModels([{ provider: 'p', model: 'a' }])
       if (order.startsWith('the presets')) for (const preset of [assistant, worker]) own.mount(preset as never)
@@ -106,7 +112,7 @@ describe('the assistant\'s own complete-subagent', () => {
 
   it('puts its tools back into a preset that comes up again, and takes everything out when it ends', () => {
     const host = fakeHost()
-    const own = new OwnSubagents(temp())
+    const own = new OwnSubagents(temp(), async () => true)
     const root = host.context()
     own.start(root as never)
     const assistant = host.context('dsh-assisstant')
@@ -126,7 +132,7 @@ describe('the assistant\'s own complete-subagent', () => {
 
   it('tells each preset when it has started, before its tools arrive, and when it has stopped', () => {
     const host = fakeHost()
-    const own = new OwnSubagents(temp())
+    const own = new OwnSubagents(temp(), async () => true)
     const talking = host.agent('s1', 'dsh-assisstant')
     const told: string[] = []
     own.mount(host.context('dsh-assisstant') as never, () => { told.push(`${own.running}:${host.offered(talking).length}`) })
@@ -138,6 +144,64 @@ describe('the assistant\'s own complete-subagent', () => {
     expect(told.at(-1)?.startsWith('false')).toBe(true)
     expect(own.running).toBe(false)
     expect(host.offered(talking)).toEqual([])
+  })
+
+  it('scopes the live delegation, note and switching schemas to the root assistant, also for returning children', async () => {
+    const host = fakeHost()
+    const a = { provider: 'p', model: 'a' }
+    const b = { provider: 'p', model: 'b' }
+    let first = [a]
+    const own = new OwnSubagents(temp(), async () => true, id => id === 'one' ? first : [b])
+    own.setChildModels([a, b])
+    own.start(host.context() as never)
+    own.mount(host.context('dsh-assisstant') as never)
+    own.mount(host.context('dsh-assisstant-worker') as never)
+    const one = host.agent('one', 'dsh-assisstant')
+    const two = host.agent('two', 'dsh-assisstant')
+    const direct = host.agent('worker', 'dsh-assisstant-worker', { parentSession: 'one', origin: 'subagent' })
+    for (const name of ['delegate', 'model_notes_set', 'switch_worker_model']) {
+      const definition = host.tool(name, one)
+      expect(host.tool(name, one)).toBe(definition)
+      expect(definition.parameters.properties.model?.enum).toEqual(['p/a'])
+      expect(host.tool(name, direct).parameters.properties.model?.enum).toEqual(['p/a'])
+      expect(host.tool(name, two).parameters.properties.model?.enum).toEqual(['p/b'])
+    }
+    const request = { description: 'Research', prompt: 'Check the model.' }
+    await expect(own.startWorker(one as never, { ...request, model: 'p/b' })).rejects.toThrow()
+    await own.startWorker(one as never, request)
+    expect(host.started[0]).toMatchObject({ agentOptions: a })
+    const nested = host.agent('nested', 'dsh-assisstant-worker', { parentSession: host.started[0]?.childId })
+    expect(host.tool('model_notes_set', nested).parameters.properties.model?.enum).toEqual(['p/a'])
+    const old = host.tool('model_notes_set', direct)
+    const pending = old.execute({ model: 'p/a', strengths: 'old', weaknesses: 'none' }, { agent: direct, signal: new AbortController().signal })
+    first = [b]
+    await expect(pending).rejects.toThrow(/no longer available/)
+    expect(host.tool('delegate', one).parameters.properties.model?.enum).toEqual(['p/b'])
+    expect(host.tool('delegate', two).parameters.properties.model?.enum).toEqual(['p/b'])
+  })
+
+  it('keeps inactive notes unchanged even for an old tool, and expires them in memory and on disk', async () => {
+    const host = fakeHost()
+    const folder = temp()
+    let listed = true
+    const own = new OwnSubagents(folder, async () => listed)
+    own.setChildModels([{ provider: 'p', model: 'a' }])
+    own.start(host.context() as never)
+    own.mount(host.context('dsh-assisstant') as never)
+    const agent = host.agent('s1', 'dsh-assisstant')
+    const tool = host.tool('model_notes_set', agent)
+    const write = (strengths: string) => tool.execute({ model: 'p/a', strengths, weaknesses: 'none' }, { agent, signal: new AbortController().signal })
+    await write('original')
+    listed = false
+    await expect(write('offline')).rejects.toThrow(/no longer available/)
+    listed = true
+    const pending = write('late')
+    own.setChildModels([{ provider: 'p', model: 'b' }])
+    await expect(pending).rejects.toThrow()
+    expect(own.notes()).toMatchObject([{ model: 'p/a', strengths: 'original' }])
+    own.removeNotes(['p/a'])
+    expect(own.notes()).toEqual([])
+    expect(JSON.parse(readFileSync(join(folder, 'model-notes.json'), 'utf8')).notes).toEqual([])
   })
 
   it('leaves no way in for an installed one: its presets stay claimed, and its tools are known by name', () => {

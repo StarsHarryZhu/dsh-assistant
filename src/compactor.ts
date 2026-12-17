@@ -57,7 +57,7 @@ export function apply(ctx: Context): void {
           const compaction = host.get('compaction')
           if (compaction === undefined) return
           const pressure = host.tokenMeter.contextPressure(session)
-          if (!due(pressure, host.dshAssisstant.settings().compactRatio)) return
+          if (!due(pressure, host.dshAssisstant.settings(session.id).compactRatio)) return
           const agent = host.agents.get(session.id)
           if (agent === undefined) return
           running.add(session.id)

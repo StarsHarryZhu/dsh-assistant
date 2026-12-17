@@ -71,5 +71,8 @@ export declare class ModelNotes {
      * @param note - the complete note.
      */
     set(note: ModelNote): void;
+    /** Drop only the expired entries selected by the embedding package. */
+    remove(models: readonly string[]): void;
+    private write;
     private load;
 }

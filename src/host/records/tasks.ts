@@ -1,11 +1,11 @@
 /**
  * Edits of `tasks.md`, the task board: the assistant's (`task_set`), the
  * host's as a task's worker works and ends (`host/task-status.ts`), and the
- * user's from the board (archive, restore, delete). Pure: text in, text out.
+ * user's from the board (ignore, archive, restore, delete). Pure: text in, text out.
  * The format is `shared/tasks.ts`'s.
  *
- * A finished or failed task is the user's (the user's choice, 2026-12-07): only
- * the user archives or deletes it, and an archived one is left alone. Whether a
+ * A finished or failed task is the user's. The host expires completed tasks
+ * after the assistant's retention period. Archived tasks stay. Whether a
  * task with a worker is working, done, or failed follows that worker (the
  * user's choice, 2026-12-11); the assistant sets only `todo`.
  * @module dsh-assisstant/host/records/tasks
@@ -13,6 +13,7 @@
 
 import { MAX_TASK_DETAIL, newTaskId, parseTasks, taskDetail, taskIdOf, taskTitle, writeTasks } from '../../shared/tasks.ts'
 import type { Task } from '../../shared/tasks.ts'
+import type { BoardRequest } from '../../shared/settings.ts'
 
 /** What the assistant asks of the board. */
 export interface TaskEdit {
@@ -55,7 +56,7 @@ export function followWorker(task: Task, state: WorkState, now: number): Task {
 }
 
 /** What the user asks of the board. */
-export type BoardAction = 'archive' | 'unarchive' | 'delete'
+export type BoardAction = BoardRequest['action']
 
 /** The outcome: the new text and the task touched, or why not. */
 export type TaskResult =
@@ -116,9 +117,10 @@ export function editTasks(text: string | undefined, edit: TaskEdit, now: number,
   const found = find(tasks, edit.match)
   if (typeof found === 'string') return { ok: false, message: found }
   if (found.status === 'archived') return { ok: false, message: `#${found.id} "${found.title}" was archived by the user; leave it as it is.` }
+  if (found.ignored) return { ok: false, message: `#${found.id} was dismissed by the user. Leave it in Done.` }
   if (edit.action === 'remove') {
     if (found.status === 'done' || found.status === 'error') {
-      return { ok: false, message: `#${found.id} "${found.title}" ${found.status === 'done' ? 'is done' : 'failed'}, and such tasks are the user's to archive or delete on the task board; leave it.` }
+      return { ok: false, message: `#${found.id} "${found.title}" ${found.status === 'done' ? 'is done' : 'failed'}, and only the user manages finished tasks on the board; leave it.` }
     }
     return { ok: true, text: writeTasks(tasks.filter(task => task.id !== found.id)), task: found, cut: false }
   }
@@ -133,7 +135,8 @@ export function editTasks(text: string | undefined, edit: TaskEdit, now: number,
     status: edit.status ?? (kept === undefined && found.status === 'working' ? 'todo' : found.status),
     ...(kept === undefined ? {} : { worker: kept }),
     detail: detail ?? found.detail,
-    at: now,
+    // Cosmetic edits must not restart the completed-task retention window.
+    at: found.status === 'done' && edit.status === undefined ? found.at : now,
   }
   const handed = kept !== undefined && kept !== found.worker && edit.status === undefined
   const changed = handed ? followWorker(base, stateOf(kept) ?? { status: 'working' }, now) : base
@@ -143,14 +146,19 @@ export function editTasks(text: string | undefined, edit: TaskEdit, now: number,
 /**
  * Apply the user's action from the board.
  * @param text - the file, undefined when absent.
- * @param action - archive (a done or failed task), unarchive (an archived one, back where it was), or delete (any).
+ * @param action - ignore a failure, archive, restore, or delete.
  * @param id - the task's id.
+ * @param now - when the user dismissed a failure.
  * @returns the new text, or undefined when there is nothing to do.
  */
-export function boardAction(text: string | undefined, action: BoardAction, id: string): string | undefined {
+export function boardAction(text: string | undefined, action: BoardAction, id: string, now = Date.now()): string | undefined {
   const tasks = parseTasks(text)
   const task = tasks.find(entry => entry.id === id)
   if (task === undefined) return undefined
+  if (action === 'ignore') {
+    if (task.status !== 'error') return undefined
+    return writeTasks(tasks.map(entry => entry.id === id ? { ...entry, status: 'done', ignored: true, at: now } : entry))
+  }
   if (action === 'delete') return writeTasks(tasks.filter(entry => entry.id !== id))
   if (action === 'archive') {
     if (task.status !== 'done' && task.status !== 'error') return undefined
@@ -187,8 +195,8 @@ export function openTasksText(text: string | undefined): string {
   }
   const parts = [
     open.length === 0 ? 'No task on the board is open.' : `Open on the board:\n${list(open, taskLine)}`,
-    failed.length === 0 ? '' : `Failed (retry with a new worker, or tell the user; the user archives them):\n${list(failed, task => `${taskLine(task)}${reason(task)}`)}`,
-    done === 0 ? '' : `${done} done task${done === 1 ? '' : 's'} stay${done === 1 ? 's' : ''} for the user to archive.`,
+    failed.length === 0 ? '' : `Failed (retry with a new worker, or tell the user; the user may dismiss them):\n${list(failed, task => `${taskLine(task)}${reason(task)}`)}`,
+    done === 0 ? '' : `${done} done task${done === 1 ? '' : 's'} stay${done === 1 ? 's' : ''} on the board.`,
   ]
   return parts.filter(part => part !== '').join('\n')
 }

@@ -136,7 +136,7 @@ export class TaskTracker {
       const tasks = parseTasks(text)
       let changed = false
       const next = tasks.map((task) => {
-        if (task.worker !== worker || task.status === 'archived') return task
+        if (task.worker !== worker || task.status === 'archived' || task.ignored) return task
         const moved = followWorker(task, state, now)
         if (moved.status === task.status && moved.detail === task.detail) return task
         changed = true

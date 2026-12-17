@@ -211,7 +211,7 @@ describe('the assistant policy', () => {
     writeFileSync(own(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
     expect(board()).toContain('#a1b2 working "查机票" (worker w1)')
     expect(board()).not.toContain('订酒店')
-    expect(board()).toContain('1 done task stays for the user to archive.')
+    expect(board()).toContain('1 done task stays on the board.')
   })
 
   it('says when nothing is recorded yet', () => {

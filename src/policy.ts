@@ -175,9 +175,9 @@ function personaTexts(): ReadonlyMap<string, string> {
 }
 
 /** @returns the assistant's text for the low-balance reminder, or an empty string. */
-export function balanceText(service: AssistantService): string {
-  const { balanceThreshold, balanceReminder } = service.settings()
-  const reminder = reminderFor(service.balance(), balanceThreshold, balanceReminder)
+export function balanceText(service: AssistantService, sessionId?: string): string {
+  const { balanceThreshold, balanceReminder } = service.settings(sessionId)
+  const reminder = reminderFor(service.balance(sessionId), balanceThreshold, balanceReminder)
   if (reminder === undefined) return ''
   return `# Balance\n\nThe account balance is low. In your next reply to a message from the user, add this sentence once, word for word, as the last line: ${reminder}\nDo not mention the balance otherwise, and never for it alone.`
 }
@@ -303,7 +303,7 @@ export function apply(ctx: Context, config: Config): void {
   context('calendar', 105, agent => calendarText(new Date(), zoneOf(agent)), true)
   context('workspace', 106, (agent) => {
     const person = personOf(agent)
-    const settings = service.settings()
+    const settings = service.settings(person?.sessionId)
     return workspaceText(folderOf(agent), {
       name: person?.name,
       address: person?.address,
@@ -446,7 +446,7 @@ export function apply(ctx: Context, config: Config): void {
           fromUser: agent?.session.id === session.id && service.turnFromUser(session.id),
         }
     },
-    settings: () => service.settings(),
+    settings: agent => service.settings(assistantSessionOf(agent)?.id),
     workState: worker => service.workState(worker),
   })) ctx.effect(() => host.tools.register(tool))
 
@@ -483,7 +483,7 @@ export function apply(ctx: Context, config: Config): void {
     const today = zonedToUtc(local(Date.now(), zone).iso, '00:00', zone)
     return scheduleView(parseSchedule(scheduleOf(agent)), today, zone)
   })
-  context('balance', 108, () => balanceText(service))
+  context('balance', 108, agent => balanceText(service, agent?.session.id))
   context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id)))
   context('permission', 110, agent => permissionText(assistantSettings(personOf(agent)).sandboxMode))
   context('takeover', 112, agent => takeoverText(takenOver(agent), assistantSettings(personOf(agent)).sandboxMode))
@@ -503,7 +503,7 @@ export function apply(ctx: Context, config: Config): void {
   context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${inAssistantFolder(TASKS_FILE)})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
   context('failure', 115, agent => (agent === undefined ? '' : ownFailureText(failures.get(agent.session.id), zoneOf(agent))))
   context('off-peak', 113, (agent) => {
-    const windows = service.peakWindows()
+    const windows = service.peakWindows(personOf(agent))
     return windows === undefined ? '' : offPeakText(windows, Date.now(), zoneOf(agent))
   })
   context('heartbeat', 111, (agent) => {
@@ -534,9 +534,10 @@ export function apply(ctx: Context, config: Config): void {
           : `The balance cannot be read right now; reminder threshold ${value.threshold} yuan.`,
       }],
     },
-    execute: async () => {
-      const state = await service.refreshBalance()
-      const threshold = service.settings().balanceThreshold
+    execute: async (_args, exec) => {
+      const id = (exec.agent as AgentLike | undefined)?.session.id
+      const state = await service.refreshBalance(id)
+      const threshold = service.settings(id).balanceThreshold
       return state.status === 'known'
         ? { known: true, yuan: state.yuan, threshold, low: state.yuan < threshold }
         : { known: false, threshold, low: false }
