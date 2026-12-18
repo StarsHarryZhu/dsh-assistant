@@ -300,22 +300,42 @@ describe('the assistant policy', () => {
     expect(balanceText(service)).toContain('next reply to a message from the user')
   })
 
-  it('states the chat app\'s rules by where the user last wrote, and nothing while none is connected', () => {
-    const service = fakeService({}, [{ id: 'mom', name: '阿福', sessionId: 's' }])
-    expect(channelText(service, 's')).toBe('')
-    expect(channelText(service, 'other')).toBe('')
+  it('describes only the messages claimed for the open turn before context assembly', () => {
+    const { ctx, service } = mount('assistant')
+    const agent = fakeAgent(fakeSession('r1'))
+    const channel = () => channelText(service, 'r1')
+    const claim = (source: unknown) => ctx.emit('agent/inbox/claimed', { agent, message: { source } })
+    expect(channel()).toBe('')
     service.chatConnected = () => true
-    const fromApp = channelText(service, 's')
-    expect(fromApp).toContain('came from the app')
-    expect(fromApp).toContain('without WeChat markers')
-    expect(fromApp).toContain('yours to choose with `im_route`')
-    expect(fromApp).toContain('every other reply stays in the app')
-    service.markInput('s', 'wechat')
-    const fromChat = channelText(service, 's')
-    expect(fromChat).toContain('goes back there by itself')
-    expect(fromChat).toContain('at most 100 characters each')
-    expect(fromChat).toContain('<keep> and </keep>')
-    expect(fromChat).toContain('send false to keep a reply to a WeChat message in the app only')
+    expect(channelText(service, 'other')).toBe('')
+    service.replies.follow('r1', { type: 'turn/start' })
+    claim({ kind: 'user', rpcId: 'im-robot:mom:1', clientTimeZone: 'Asia/Shanghai' })
+    expect(channel()).toContain('goes back there by itself')
+    expect(channel()).toContain('100 characters')
+    expect(channel()).toContain('<keep> and </keep>')
+    expect(service.turnFromUser('r1')).toBe(false)
+    service.replies.follow('r1', { type: 'turn/end' })
+    service.replies.follow('r1', { type: 'turn/start' })
+    expect(channel()).toContain('No WeChat message')
+    claim({ kind: 'subagent-settled', senderSessionId: 'w' })
+    expect(channel()).toContain('worker report')
+    expect(channel()).not.toContain('goes back there by itself')
+    claim({ kind: 'user' })
+    expect(channel()).toContain('without WeChat markers')
+  })
+
+  it('falls back to the proposed step inputs before the host refreshes the runtime context', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dsa-claim-'))
+    const { ctx, service } = mount('assistant', { cwd })
+    const agent = fakeAgent(fakeSession('r1', { cwd }))
+    service.chatConnected = () => true
+    service.replies.follow('r1', { type: 'turn/start' })
+    const message = { source: { kind: 'user', rpcId: 'im-robot:mom:2' } }
+    ctx.emit('agent/inbox/inserted', { agent, message })
+    expect(channelText(service, 'r1')).toContain('No WeChat message')
+    await Promise.all(ctx.emit('agent/pre-step', { agent, messages: [message] }, async () => ({ kind: 'enter', messages: [message] })))
+    expect(channelText(service, 'r1')).toContain('goes back there by itself')
+    expect(service.turnFromUser('r1')).toBe(false)
   })
 
   it('shows the heartbeat, the quiet hours, and the wake-ups as they stand', () => {
@@ -407,7 +427,7 @@ describe('a turn holding the user\'s message', () => {
     Object.assign(mounted.service, { turnFromUser: () => fromUser })
     const steers: { source: { kind: string }; content: { text: string }[] }[] = []
     const agent = { ...fakeAgent(fakeSession('r1')), steer: (message: (typeof steers)[number]) => { steers.push(message) } }
-    const event = (type: string, text?: string) => mounted.ctx.emit('session/event', agent.session, { type, data: text === undefined ? {} : { message: { content: [{ type: 'text', text }] } } })
+    const event = (type: string, text?: string) => mounted.service.replies.follow('r1', { type, data: text === undefined ? {} : { message: { content: [{ type: 'text', text }] } } })
     const stopping = () => mounted.ctx.emit('agent/turn-stopping', { agent, turn: 1 })
     return { steers, event, stopping }
   }

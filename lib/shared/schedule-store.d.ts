@@ -9,6 +9,8 @@
 import type { Repeat } from './ddl.ts';
 /** The format's version, written into the file. */
 export declare const SCHEDULE_VERSION = 1;
+/** The same 30-day bound applies to files and tool arguments. */
+export declare const MAX_MINUTES_BEFORE: number;
 /** One reminder: sent by the host at its time, word for word. */
 export interface Reminder {
     readonly id: string;
@@ -46,6 +48,8 @@ export interface ScheduleItem {
  * @returns every well-formed item, a repeated id read once; anything else is skipped.
  */
 export declare function parseSchedule(text: string | undefined): ScheduleItem[];
+/** Also used by the host to compare the original JSON to its decoded records before edits. */
+export declare function scheduleItems(parsed: unknown): ScheduleItem[];
 /**
  * Write `schedule.json`: repeating items, then dated ones by time, then undated to-dos.
  * @param items - the items.

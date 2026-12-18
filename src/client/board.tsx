@@ -16,7 +16,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { parseSchedule } from '../shared/schedule-store.ts'
 import type { DdlEntry } from '../shared/ddl.ts'
-import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, inAssistantFolder } from '../shared/files.ts'
+import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from '../shared/files.ts'
 import { addMonths, monthGrid, undatedItems } from '../shared/schedule.ts'
 import type { DayItem, MonthDay } from '../shared/schedule.ts'
 import { PLUGIN_ID } from '../shared/settings.ts'
@@ -27,12 +27,11 @@ import { addDays, calendarWindow, local, processZone, readProfileZone, weekdayOf
 import { weekLayout, weekStart } from '../shared/week-layout.ts'
 import type { WeekLayout } from '../shared/week-layout.ts'
 import { assistantsView, requestBoard, useForm } from './assistants.ts'
-import type { ConfigFormLike, PanelActivitiesLike, Translate, WorkspaceFilesLike } from './host.ts'
+import type { ConfigFormLike, PanelActivitiesLike, Translate } from './host.ts'
 import { watchWorkerLinks, type WorkerLinks } from './worker-links.ts'
 import { fallbackT } from './locales.ts'
 
-/** How often the open board reads the files again. */
-export const BOARD_REFRESH_MS = 5000
+import type { BoardFiles, FileSnapshot } from './board-files.ts'
 
 /** How many items a day's cell shows before "+N". */
 const CELL_ITEMS = 3
@@ -56,8 +55,7 @@ type Scale = 'week' | 'month'
 export interface BoardDeps {
   readonly form: ConfigFormLike
   activities(): PanelActivitiesLike | undefined
-  /** The live `ctx.remote.workspaceFiles`. */
-  files(): WorkspaceFilesLike | undefined
+  readonly files: BoardFiles
 }
 
 /** The board's files as last read. */
@@ -84,47 +82,22 @@ export function createBoardView(deps: BoardDeps) {
   }
 }
 
-/**
- * Read one file; a missing one reads as undefined.
- * @throws Error with the service's reason when it cannot be read.
- */
-export async function readFile(files: WorkspaceFilesLike, sessionId: string, path: string): Promise<string | undefined> {
-  const result = await files.read(sessionId, path, {})
-  if (result.ok) return result.value?.text
-  if (result.error?.code === 'workspace-file/not-found') return undefined
-  throw new Error(result.error?.message ?? result.error?.code ?? 'unknown')
-}
-
-/** @returns the board's files, read now and again every few seconds while mounted. */
-function useFiles(deps: BoardDeps, sessionId: string, revision: number): Files {
+/** Keep the last good board visible during a temporary read failure. */
+function useFiles(source: BoardFiles, sessionId: string): Files {
   const [files, setFiles] = useState<Files>({ status: 'loading' })
   useEffect(() => {
-    let live = true
-    let busy = false
-    const load = async (): Promise<void> => {
-      const service = deps.files()
-      if (busy || !live) return
-      if (service === undefined) {
-        setFiles(current => (current.status === 'ready' ? current : { status: 'unavailable', reason: 'workspaceFiles' }))
-        return
-      }
-      busy = true
-      try {
-        const [schedule, tasks, profile] = await Promise.all([CALENDAR_FILE, TASKS_FILE, PROFILE_FILE].map(name => readFile(service, sessionId, inAssistantFolder(name))))
-        if (live) setFiles({ status: 'ready', ...(schedule === undefined ? {} : { schedule }), ...(tasks === undefined ? {} : { tasks }), ...(profile === undefined ? {} : { profile }) })
-      } catch (error) {
-        if (live) setFiles(current => (current.status === 'ready' ? current : { status: 'unavailable', reason: error instanceof Error ? error.message : String(error) }))
-      } finally {
-        busy = false
-      }
-    }
-    void load()
-    const timer = setInterval(() => { void load() }, BOARD_REFRESH_MS)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [deps, sessionId, revision])
+    const values = new Map<string, FileSnapshot>()
+    const paths = [CALENDAR_FILE, TASKS_FILE, PROFILE_FILE]
+    const stops = paths.map(path => source.watch(sessionId, path, value => {
+      values.set(path, value)
+      if (values.size !== paths.length) return
+      const reason = [...values.values()].find(entry => entry.error)?.error
+      setFiles(current => reason
+        ? { ...current, status: current.status === 'ready' ? 'ready' : 'unavailable', reason }
+        : { status: 'ready', schedule: values.get(CALENDAR_FILE)?.text, tasks: values.get(TASKS_FILE)?.text, profile: values.get(PROFILE_FILE)?.text })
+    }))
+    return () => { for (const stop of stops) stop() }
+  }, [source, sessionId])
   return files
 }
 
@@ -139,11 +112,10 @@ function storedPart(): 'schedule' | 'tasks' {
 
 function Board(props: { person: Person; sessionId: string; deps: BoardDeps; t: Translate }): ReactNode {
   const { person, sessionId, deps, t } = props
-  const [revision, refresh] = useState(0)
-  const files = useFiles(deps, sessionId, revision)
+  const files = useFiles(deps.files, sessionId)
   const act = (task: Task, action: BoardRequest['action']): void => {
     void requestBoard(deps.form, person.id, action, task.id).then(saved => {
-      if (saved) refresh(value => value + 1)
+      if (saved) deps.files.refresh(sessionId, TASKS_FILE)
     })
   }
   const [part, setPart] = useState<'schedule' | 'tasks'>(storedPart)
@@ -164,7 +136,7 @@ function Board(props: { person: Person; sessionId: string; deps: BoardDeps; t: T
         ))}
       </div>
       {files.status === 'loading' && <p className="dsa-note">{t('board.loading')}</p>}
-      {files.status === 'unavailable' && <p className="dsa-error">{t('board.unavailable', { reason: files.reason ?? '' })}</p>}
+      {files.reason !== undefined && <p className="dsa-error">{t('board.unavailable', { reason: files.reason ?? '' })}</p>}
       {files.status === 'ready' && (part === 'schedule'
         ? <Schedule text={files.schedule} zone={zoneOf(files)} t={t} />
         : <Tasks sessionId={sessionId} activities={deps.activities()} text={files.tasks} zone={zoneOf(files)} act={act} t={t} />)}
@@ -194,7 +166,11 @@ function itemText(item: DayItem, t: Translate): string {
 
 function Schedule(props: { text: string | undefined; zone: string; t: Translate }): ReactNode {
   const { zone, t } = props
-  const now = Date.now()
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => { setNow(Date.now()) }, 60_000)
+    return () => clearInterval(timer)
+  }, [])
   const window = calendarWindow(now, zone)
   const today = local(now, zone).iso
   const first = window.from.slice(0, 7)

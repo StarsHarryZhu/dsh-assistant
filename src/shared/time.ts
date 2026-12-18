@@ -264,3 +264,34 @@ export function calendarWindow(now: number, zone: string): { readonly from: stri
   }
   return { from: first(-1), to: first(CALENDAR_MONTHS - 1) }
 }
+
+/**
+ * @param settings - the assistant's quiet hours.
+ * @param time - a local `HH:MM`.
+ * @returns whether that time of day falls in the daily quiet hours.
+ */
+export function inDailyQuiet(settings: { quietStart: string; quietEnd: string }, time: string): boolean {
+  const { quietStart: start, quietEnd: end } = settings
+  if (!CLOCK_TIME.test(start) || !CLOCK_TIME.test(end) || start === end) return false
+  return start < end ? start <= time && time < end : time >= start || time < end
+}
+
+const DAY_MINUTES = 24 * 60
+
+/** Share the exact local-time grid with the settings warning. Cache only the latest configuration. */
+let previousGrid: { key: string; slots: readonly string[] } | undefined
+export function heartbeatSlots(settings: { heartbeatMinutes: number; quietStart: string; quietEnd: string }): readonly string[] {
+  const key = JSON.stringify([settings.heartbeatMinutes, settings.quietStart, settings.quietEnd])
+  if (key === previousGrid?.key) return previousGrid.slots
+  const interval = settings.heartbeatMinutes
+  if (!Number.isInteger(interval) || interval <= 0) return []
+  const remainder = DAY_MINUTES % interval
+  const first = remainder > 0 && remainder * 10 < interval ? interval : 0
+  const slots: string[] = []
+  for (let minute = first; minute < DAY_MINUTES; minute += interval) {
+    const time = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+    if (!inDailyQuiet(settings, time)) slots.push(time)
+  }
+  previousGrid = { key, slots }
+  return slots
+}

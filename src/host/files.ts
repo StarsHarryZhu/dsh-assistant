@@ -17,6 +17,16 @@ export function readText(path: string): string | undefined {
   }
 }
 
+/** Only absence permits creating a record. An unreadable file must never become an empty one. */
+export function readOptionalText(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
 /** @returns a JSON file's value, or undefined when it cannot be read or is not JSON. */
 export function readJson(path: string): unknown {
   const text = readText(path)

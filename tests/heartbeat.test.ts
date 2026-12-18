@@ -1,10 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { Heartbeat, WINDOW_NUDGE, clearAutomationTasks, heartbeatText } from '../src/host/heartbeat.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { Heartbeat, WINDOW_NUDGE, clearAutomationTasks, heartbeatText, nextHeartbeat } from '../src/host/heartbeat.ts'
+import { deliverReminders } from '../src/host/reminder-delivery.ts'
 import { parsePeakHours, peakSpanAt } from '../src/shared/peak.ts'
 import type { PeakWindow } from '../src/shared/peak.ts'
+import { ASSISTANT_DEFAULTS } from '../src/shared/settings.ts'
 import type { AssistantSettings, Person } from '../src/shared/settings.ts'
 import type { StartReport } from '../src/host/unfinished.ts'
 import { writeSchedule } from '../src/shared/schedule-store.ts'
@@ -23,8 +25,6 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
     items: options.items ?? [] as ScheduleItem[],
     /** What went out as reminders: "MM-DDTHH:MM|text+text" by the Shanghai clock. */
     reminders: [] as string[],
-    /** The schedule moves from ddl.md at the next look. */
-    migrate: false,
     running: false,
     chat: false,
     people: [person],
@@ -56,11 +56,6 @@ function setup(settings: Partial<AssistantSettings> = {}, options: { now?: strin
     read: path => (path === '/w/.assistant/schedule.json' ? writeSchedule(world.items) : path === '/w/.assistant/profile.md' ? world.profile : undefined),
     remind: (_person, _sessionId, due) => {
       world.reminders.push(`${new Date(world.now + 8 * 3_600_000).toISOString().slice(5, 16)}|${due.map(entry => entry.reminder.text).join('+')}`)
-    },
-    migrate: () => {
-      const moved = world.migrate
-      world.migrate = false
-      return moved
     },
     running: () => world.running,
     chatConnected: () => world.chat,
@@ -419,6 +414,106 @@ describe('the heartbeat itself', () => {
   })
 })
 
+describe('heartbeats on a fixed local clock', () => {
+  const plain = { quietStart: '', quietEnd: '', dailyBriefTime: '', heartbeatMinutes: 60 }
+  const times = (notes: string[]) => notes.map(note => /Local time (\S+) \S+ (\d\d:\d\d)/u.exec(note)?.[2])
+
+  it('keeps clock slots after a late creation, extra wakes, a brief and a busy turn', () => {
+    const { world, beat, until, person } = setup({ ...plain, heartbeatMinutes: 30, dailyBriefTime: '12:25' }, { now: '2026-11-05T12:07' })
+    beat.addWake('mom', { at: at('2026-11-05T12:20'), reason: 'check', throughQuiet: false })
+    until('2026-11-05T12:25')
+    expect(beat.addNote(person, 1, 'Next.')).toMatchObject({ at: at('2026-11-05T12:30') })
+    until('2026-11-05T12:59')
+    expect(world.notes[2]).toContain('Next.')
+    world.running = true
+    until('2026-11-05T13:02')
+    world.running = false
+    until('2026-11-05T13:30')
+    expect(times(world.notes)).toEqual(['12:20', '12:25', '12:30', '13:03', '13:30'])
+  })
+
+  it.each([
+    [60, '22:59', '01:00', ['23:00', '00:00', '01:00']],
+    [100, '23:19', '01:40', ['23:20', '00:00', '01:40']],
+    [110, '23:49', '01:50', ['23:50', '01:50']],
+    [1440, '23:59', '00:01', ['00:00']],
+  ] as const)('handles midnight with a %i minute interval', (heartbeatMinutes, start, end, expected) => {
+    const { world, beat, person, until } = setup({ ...plain, heartbeatMinutes }, { now: '2026-11-05T' + start })
+    const last = beat.addNote(person, expected.length, 'Final.')
+    const day = '2026-11-06T'
+    expect(last?.at).toBe(at(day + expected.at(-1)))
+    until(day + end)
+    expect(times(world.notes)).toEqual(expected)
+    expect(world.notes.at(-1)).toContain('Final.')
+  })
+
+  it.each([
+    ['12:53', '13:00'],
+    ['12:54', '13:00'],
+    ['12:55', '14:00'],
+    ['12:59', '14:00'],
+  ])('skips the next slot only below 10%% after a %s restart wake', (start, expected) => {
+    const date = '2026-11-05T'
+    const { world, beat, make, person, until } = setup(plain, { now: date + '09:00' })
+    world.now = at(date + start)
+    world.start = { own: false, workers: [] }
+    beat.tick()
+    expect(world.notes).toHaveLength(1)
+    expect(world.notes[0]).toContain('Wake-up.')
+    expect(world.notes[0]).toContain('Next heartbeat around 11/05 周四 ' + expected)
+    const restored = make()
+    expect(restored.addNote(person, 1, 'After restart.')).toEqual({ beat: 1, at: at(date + expected) })
+    until(date + '14:00', restored)
+    expect(times(world.notes)).toEqual(expected === '13:00' ? [start, '13:00', '14:00'] : [start, '14:00'])
+    expect(world.notes[1]).toContain('After restart.')
+  })
+
+  it('merges a restart right on a slot and keeps the following slot', () => {
+    const { world, beat, until } = setup(plain)
+    world.now = at('2026-11-05T13:00')
+    world.start = { own: false, workers: [] }
+    beat.tick()
+    beat.tick()
+    until('2026-11-05T14:00')
+    expect(times(world.notes)).toEqual(['13:00', '14:00'])
+    expect(world.notes[0]).toContain('This app has just started')
+    expect(world.notes[0]).toContain('Heartbeat 1.')
+  })
+
+  it('uses the real gap to a scheduled minute and preserves a separate wake at a skipped slot', () => {
+    const settings = { ...ASSISTANT_DEFAULTS, ...plain, heartbeatMinutes: 5 }
+    const next = at('2026-11-05T13:00')
+    for (const gap of [29_999, 30_000, 30_001]) {
+      expect(nextHeartbeat(settings, ZONE, next - gap, next - gap)).toBe(gap < 30_000 ? next + 5 * MINUTE : next)
+    }
+    const { world, beat, until } = setup(plain, { now: '2026-11-05T12:57' })
+    world.start = { own: false, workers: [] }
+    beat.addWake('mom', { at: next, reason: 'Important.', throughQuiet: false })
+    until('2026-11-05T13:00')
+    expect(world.notes.at(-1)).toContain('Important.')
+    expect(world.notes.at(-1)).toContain('Next heartbeat around 11/05 周四 14:00')
+  })
+
+  it('skips quiet times without re-anchoring at quiet end, even when all slots are quiet', () => {
+    const { world, beat, person, until } = setup({ ...plain, quietStart: '12:45', quietEnd: '13:15' })
+    expect(beat.addNote(person, 1, 'After quiet.')?.at).toBe(at('2026-11-05T14:00'))
+    until('2026-11-05T14:00')
+    expect(times(world.notes)).toEqual(['14:00'])
+    const daily = { ...ASSISTANT_DEFAULTS, heartbeatMinutes: 1440 }
+    expect(nextHeartbeat(daily, ZONE, world.now)).toBeUndefined()
+    const untilDay = at('2026-11-08T09:12')
+    expect(nextHeartbeat({ ...daily, ...plain, tempQuietUntil: untilDay }, ZONE, world.now)).toBe(at('2026-11-08T10:00'))
+  })
+
+  it('uses local midnight, skips nonexistent clock times and never doubles a repeated hour', () => {
+    const settings = { ...ASSISTANT_DEFAULTS, ...plain }
+    const zone = 'America/New_York'
+    expect(nextHeartbeat(settings, 'Asia/Kathmandu', Date.parse('2026-12-16T18:14Z'))).toBe(Date.parse('2026-12-16T18:15Z'))
+    expect(nextHeartbeat({ ...settings, heartbeatMinutes: 120 }, zone, Date.parse('2026-03-08T05:01Z'))).toBe(Date.parse('2026-03-08T08:00Z'))
+    expect(nextHeartbeat(settings, zone, Date.parse('2026-11-01T05:00Z'))).toBe(Date.parse('2026-11-01T07:00Z'))
+  })
+})
+
 describe('clearing what is over', () => {
   it('happens once a local day, quiet hours or not, and a failure is only logged', () => {
     const { world, until } = setup({ quietStart: '22:00', quietEnd: '08:00', heartbeatMinutes: 0 }, { now: '2026-11-05T21:00' })
@@ -452,6 +547,20 @@ describe('keeping WeChat open', () => {
     again.tick()
     expect(world.chats).toHaveLength(1)
     expect(world.notes).toEqual([])
+  })
+
+  it('waits for an idle turn and rechecks whether the window still needs a nudge', () => {
+    for (const renewed of [true, false]) {
+      const { world, until } = setup(quietDefaults)
+      world.windowClosesAt = at('2026-11-05T18:00')
+      world.running = true
+      until('2026-11-05T16:00')
+      expect(world.chats).toEqual([])
+      if (renewed) world.windowClosesAt = at('2026-11-06T18:00')
+      world.running = false
+      until('2026-11-05T16:01')
+      expect(world.chats).toEqual(renewed ? [] : [`11-05T16:01|${WINDOW_NUDGE}`])
+    }
   })
 
   it('asks half an hour before quiet hours that hold that moment', () => {
@@ -765,8 +874,8 @@ describe('clearing the automation tasks earlier versions left', () => {
 
 describe('the schedule moved from ddl.md', () => {
   it('is told once, at the next look outside quiet hours, and survives a restart until then', () => {
-    const { world, make, until } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', reminderLeadMinutes: 45 }, { now: '2026-11-05T22:10' })
-    world.migrate = true
+    const { world, make, until, beat, person } = setup({ heartbeatMinutes: 0, dailyBriefTime: '', reminderLeadMinutes: 45 }, { now: '2026-11-05T22:10' })
+    beat.recordImport(person)
     until('2026-11-05T22:30')
     expect(world.notes).toEqual([])
     const later = make()
@@ -776,5 +885,154 @@ describe('the schedule moved from ddl.md', () => {
     expect(world.notes[0]).toContain('their usual is 45 minutes before')
     until('2026-11-06T12:00', later)
     expect(world.notes).toHaveLength(1)
+  })
+})
+
+describe('heartbeat handoffs and checkpoints', () => {
+  const settings = { heartbeatMinutes: 0, quietStart: '', quietEnd: '', dailyBriefTime: '' }
+  const a = { id: 'a', sessionId: 'sa', cwd: '/a', name: 'a', settings }
+  const b = { ...a, id: 'b', sessionId: 'sb', cwd: '/b', name: 'b' }
+  const world = () => ({
+    directory: mkdtempSync(join(tmpdir(), 'dsa-beat-ack-')),
+    now: () => at('2026-12-18T10:00'),
+    people: () => [a, b], zoneFor: () => ZONE, running: () => false, chatConnected: () => false,
+    sendNote: vi.fn(), read: () => undefined, warn: vi.fn(),
+  })
+
+  function weeklyReminder() {
+    const deps = world()
+    const start = deps.now()
+    let now = start
+    const chat = vi.fn()
+    const app = vi.fn(async () => {})
+    const read = () => writeSchedule([{
+      id: 'i1', title: 'class', kind: '日程', repeat: { rule: { kind: 'weekly', weekdays: [1] }, time: '10:01' },
+      reminders: [{ id: 'r1', minutesBefore: 3 * 1440, wechat: true, text: 'class' }],
+    }])
+    const make = () => new Heartbeat({ ...deps, people: () => [a], now: () => now, read,
+      remind: (person, _session, due, delivery) => deliverReminders(person.cwd, due, delivery,
+        { app, chat, boundAt: 0, now: () => now, warn: deps.warn }) })
+    const advance = async (beat: Heartbeat, minutes: number) => {
+      now += minutes * MINUTE
+      beat.tick()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    return { deps, start, app, chat, make, advance }
+  }
+
+  it('delivers a delayed repeat once per channel even after another restart and resumes other work', async () => {
+    const { deps, start, app, chat, make, advance } = weeklyReminder()
+    const first = make()
+    first.observe(a)
+    first.addWake(a.id, { at: start + MINUTE, reason: 'pending work', throughQuiet: false })
+    await advance(first, 1440 + 2)
+    expect(app).toHaveBeenCalledOnce()
+    const second = make()
+    for (let i = 0; i < 5; i++) await advance(second, 1)
+    expect(chat).toHaveBeenCalledOnce()
+    expect(app).toHaveBeenCalledOnce()
+    expect(deps.sendNote).toHaveBeenCalledOnce()
+    await advance(second, 6 * 1440 - 6)
+    expect(app).toHaveBeenCalledTimes(2)
+    expect(chat).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains a partial handoff across a day asleep until the reminder cursor catches up', async () => {
+    const { app, chat, make, advance } = weeklyReminder()
+    app.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+    const beat = make()
+    beat.observe(a)
+    for (const minutes of [1, 1441, 1, 4]) await advance(beat, minutes)
+    expect(chat).toHaveBeenCalledOnce()
+    expect(app).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not extend an absolute reminder indefinitely when the host keeps rejecting it', async () => {
+    const deps = world()
+    let now = deps.now()
+    const at = now + MINUTE
+    const read = () => writeSchedule([{ id: 'i1', title: 'later', kind: '日程',
+      reminders: [{ id: 'r1', at, text: 'remind', wechat: false }] }])
+    const remind = vi.fn(async () => [] as string[])
+    const beat = new Heartbeat({ ...deps, read, remind, people: () => [a], now: () => now })
+    beat.observe(a)
+    for (const minutes of [1, 1, 1438, 6, 6]) {
+      now += minutes * MINUTE
+      beat.tick()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    expect(remind).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries a failed at-start reminder on the next clock minute despite timer jitter, then expires it', async () => {
+    const deps = world()
+    const start = deps.now() + MINUTE
+    let now = deps.now()
+    const read = () => writeSchedule([{ id: 'i1', title: 'meeting', kind: '日程', start,
+      reminders: [{ id: 'r1', minutesBefore: 0, text: 'meeting', wechat: false }] }])
+    const remind = vi.fn(async () => [] as string[])
+    const make = () => new Heartbeat({ ...deps, read, remind, people: () => [a], now: () => now })
+    const first = make()
+    first.observe(a)
+    now = start + 300
+    first.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    const next = make()
+    now = start + MINUTE + 5
+    next.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(remind).toHaveBeenCalledTimes(2)
+    now += 5 * MINUTE
+    next.tick()
+    expect(remind).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not let a synchronous failure skip the next assistant', () => {
+    const deps = world()
+    const beat = new Heartbeat({ ...deps, zoneFor: person => { if (person === a) throw new Error('unavailable'); return ZONE } })
+    beat.observe(b)
+    beat.addWake(b.id, { at: deps.now(), reason: 'do it', throughQuiet: false })
+    expect(beat.tick()).toEqual(['sb'])
+    expect(deps.warn).toHaveBeenCalledWith(expect.stringContaining('unavailable'))
+    expect(deps.sendNote).toHaveBeenCalledOnce()
+  })
+
+  it('does not consume a scheduled wake or a beat note until the host accepts it', async () => {
+    const deps = world()
+    const beat = new Heartbeat(deps)
+    beat.observe(a)
+    beat.addWake(a.id, { at: deps.now(), reason: 'deliver me', throughQuiet: false })
+    beat.addNote(a, 1, 'and me')
+    deps.sendNote.mockRejectedValueOnce(new Error('try again'))
+    beat.tick()
+    beat.tick()
+    expect(deps.sendNote).toHaveBeenCalledOnce()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(beat.wakes(a.id)).toHaveLength(1)
+    expect(beat.notes(a.id)).toHaveLength(1)
+    const restart = new Heartbeat(deps)
+    restart.tick()
+    expect(deps.sendNote).toHaveBeenCalledTimes(2)
+    expect(restart.wakes(a.id)).toEqual([])
+    expect(restart.notes(a.id)).toEqual([])
+  })
+
+  it('coalesces idle checkpoints but flushes the last observed minute', () => {
+    const deps = world()
+    let now = deps.now()
+    const beat = new Heartbeat({ ...deps, people: () => [a], now: () => now })
+    beat.observe(a)
+    const cursor = () => JSON.parse(readFileSync(join(deps.directory, 'a.json'), 'utf8')).lastCheckedAt
+    const start = cursor()
+    for (let n = 0; n < 14; n++) { now += MINUTE; beat.tick() }
+    expect(cursor()).toBe(start)
+    now += MINUTE
+    beat.tick()
+    expect(cursor()).toBe(now)
+    now += MINUTE
+    beat.tick()
+    beat.flush()
+    expect(cursor()).toBe(now)
+    expect(deps.sendNote).not.toHaveBeenCalled()
   })
 })

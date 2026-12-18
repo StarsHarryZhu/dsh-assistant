@@ -81,6 +81,22 @@ describe('list_update', () => {
 })
 
 describe('memo_set', () => {
+  it('leaves the original file untouched when a read fails in a writable folder', async () => {
+    const { call, file } = setup()
+    await call('memo_set', { key: 'old', value: 'important' })
+    const before = file('memo.md')
+    // Simulate an I/O error even when the test runner can bypass file permissions.
+    const read = vi.spyOn(RecordStore.prototype, 'readForChange').mockImplementation(() => { throw new Error('EIO') })
+    try {
+      const result = await call('memo_set', { key: 'new', value: 'new value' })
+      expect(result.ok).toBe(false)
+      expect(result.message).toContain('EIO')
+      expect(file('memo.md')).toBe(before)
+    } finally {
+      read.mockRestore()
+    }
+  })
+
   it('adds, replaces, and deletes by name', async () => {
     const { call, file } = setup()
     await call('memo_set', { key: '备用钥匙', value: '鞋柜第二层' })

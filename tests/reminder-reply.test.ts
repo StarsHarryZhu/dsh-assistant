@@ -17,6 +17,15 @@ describe('a reminder\'s reply', () => {
     expect(reminderReply([user(reminderNote(['a']), 'host-note'), user(reminderNote(['b']), 'host-note')])).toBe('a\n\nb')
   })
 
+  it('ignores the injected clock together with runtime context but never a real input or worker', () => {
+    const note = user(reminderNote(['该出发了。']), 'host-note')
+    const clock = user('Time', 'dsh-assisstant-clock')
+    expect(reminderReply([reply('好'), note, clock, CONTEXT])).toBe('该出发了。')
+    for (const kind of ['user', 'subagent-settled', 'agent-message']) {
+      expect(reminderReply([note, user('More', kind), clock, CONTEXT])).toBeUndefined()
+    }
+  })
+
   it('is left to the model when anything else came with it, or nothing did', () => {
     const note = user(reminderNote(['半小时后看牙医。']), 'host-note')
     expect(reminderReply([reply('好'), note, user('帮我查下天气', 'user')])).toBeUndefined()

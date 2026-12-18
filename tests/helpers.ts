@@ -9,7 +9,8 @@ import { dirname, join } from 'node:path'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import type { Person } from '../src/shared/settings.ts'
 import type { BalanceState } from '../src/host/balance.ts'
-import type { AssistantService, SharedSettings, InputChannel } from '../src/host/service.ts'
+import { AnswerGuard } from '../src/host/answer-guard.ts'
+import type { AssistantService, SharedSettings } from '../src/host/service.ts'
 
 /** A recorded listener. */
 type Listener = (...args: never[]) => unknown
@@ -138,19 +139,18 @@ export function fakeAgent(session: ReturnType<typeof fakeSession>, route: Record
 export function fakeService(overrides: Partial<SharedSettings> = {}, people: Person[] = []) {
   const settings: SharedSettings = { ...DEFAULTS, ...overrides }
   let balance: BalanceState = { status: 'unknown', checkedAt: 0 }
-  const inputs = new Map<string, InputChannel>()
+  const replies = new AnswerGuard()
   const service: AssistantService & { setBalance(state: BalanceState): void } = {
     settings: () => settings,
     people: () => people,
     personForSession: sessionId => people.find(person => person.sessionId === sessionId),
     balance: () => balance,
     refreshBalance: async () => balance,
-    lastInput: sessionId => inputs.get(sessionId) ?? 'web',
-    markInput: (sessionId, channel) => { inputs.set(sessionId, channel) },
+    replies,
     zoneFor: () => 'America/New_York',
     chatConnected: () => false,
     routeChat: () => ({ status: 'unavailable' }),
-    turnFromUser: () => false,
+    turnFromUser: id => replies.current(id)?.fromUser === true,
     workState: () => undefined,
     wakes: () => [],
     addWake: () => undefined,

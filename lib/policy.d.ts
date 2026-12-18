@@ -76,7 +76,7 @@ export declare const PERSONA_SECTION = "dsh-assisstant:persona";
 export declare function balanceText(service: AssistantService, sessionId?: string): string;
 /** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */
 export declare function permissionText(mode: SandboxMode): string;
-/** @returns the chat app's rules while one is connected, by where the user last wrote; else an empty string. */
+/** @returns the chat app's rules while one is connected, by what this turn actually received; else an empty string. */
 export declare function channelText(service: AssistantService, sessionId: string): string;
 /** What the assistant must know while the own complete-subagent's row is off. */
 export declare const NO_DELEGATION = "# Background work is off\n\nThe user has switched off \u5B8C\u5168\u5B50\u4EE3\u7406 (Complete Subagent), the part of this app that does background work, so there is no `delegate` and no worker can start. Keep talking and recording as usual. When a request needs a worker, say in one plain sentence that background work is switched off and that they can switch it on in the left sidebar under \u63D2\u4EF6, on the page of \u52A9\u7406; never pretend it is under way.";

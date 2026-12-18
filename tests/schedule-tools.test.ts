@@ -2,7 +2,7 @@
  * The schedule over `schedule.json`: its tools end to end over real files, the
  * reminders due at each look, the view the assistant reads, and the move from `ddl.md`.
  */
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -174,6 +174,22 @@ describe('delete_schedule and the reminder tools', () => {
 })
 
 describe('reminders due', () => {
+  it('keeps the short scan after temporary quiet has expired and still catches a long quiet period ending now', () => {
+    const now = Date.parse('2026-12-18T17:00Z')
+    const time = vi.fn(() => '12:00')
+    const repeated: ScheduleItem = { id: 'i', title: 'class', kind: '日程',
+      repeat: { rule: { kind: 'daily' }, get time() { return time() } },
+      reminders: [{ id: 'r', minutesBefore: 30 * 1440, text: 'class', wechat: false }] }
+    const scan = (tempQuietUntil?: number) => dueReminders([repeated], { ...NO_QUIET,
+      tempQuietFrom: now - 40 * 86400000, tempQuietUntil }, now - 60_000, now, ZONE, () => false)
+    expect(scan()).toHaveLength(1)
+    const regular = time.mock.calls.length
+    time.mockClear()
+    expect(scan(now - 10 * 86400000)).toHaveLength(1)
+    expect(time).toHaveBeenCalledTimes(regular)
+    expect(scan(now).length).toBeGreaterThan(10)
+  })
+
   const item = (fields: Partial<ScheduleItem>): ScheduleItem => ({ id: 'i1', title: '看牙医', kind: '日程', reminders: [], ...fields })
   const keys = (items: ScheduleItem[], from: number, now: number, quiet = NO_QUIET, sent = new Set<string>()) => dueReminders(items, quiet, from, now, ZONE, key => sent.has(key)).map(due => due.key)
 
@@ -282,5 +298,48 @@ describe('the schedule file', () => {
       ['买新眼镜', undefined, undefined, 0],
     ])
     expect(new Set(items.map(item => item.id)).size).toBe(4)
+  })
+})
+
+describe('safe schedule changes', () => {
+  const item = { id: 'old1', title: 'old', kind: '日程', start: 0, reminders: [] }
+  it.each([
+    { version: 2, items: [item] },
+    { version: 1, items: [item, item] },
+    { version: 1, items: [item, { broken: true }] },
+    { version: 1, items: [{ ...item, reminders: [{ id: 'r', text: 'lost' }] }] },
+    { version: 1, items: [{ ...item, reminders: [{ id: 'old1', text: 'lost', at: 1, wechat: false }] }] },
+  ])('does not write over an unsupported or lossy schedule %#', async value => {
+    const { root, call } = setup()
+    const path = join(root, 'schedule.json')
+    const text = JSON.stringify(value)
+    writeFileSync(path, text)
+    expect((await call('add_schedule', { title: 'new', kind: '日程' })).ok).toBe(false)
+    expect(readFileSync(path, 'utf8')).toBe(text)
+    expect(() => pruneSchedule(text, NOW, ZONE)).toThrow('schedule.json')
+    expect(() => markSent(text, ['r'], NOW)).toThrow('schedule.json')
+  })
+
+  it('validates a replacement before committing the delete and add together', async () => {
+    const { items, call } = setup()
+    const original = { title: '看牙医', kind: '日程', date: '2026-11-05', time: '14:30', reminders: [{ minutes_before: 30, text: '该出发了' }] }
+    await call('add_schedule', original)
+    const before = items()
+    const change = { ...original, replace_id: '#' + before[0]!.id, date: '2026-11-06' }
+    for (const invalid of [{ time: '26:12' }, { replace_id: '#bad' }, { reminders: undefined }, { reminders: [{ text: 'missing time' }] }]) {
+      expect((await call('add_schedule', JSON.parse(JSON.stringify({ ...change, ...invalid })))).ok).toBe(false)
+      expect(items()).toEqual(before)
+    }
+    expect((await call('add_schedule', change)).ok).toBe(true)
+    expect(items()).toMatchObject([{ title: '看牙医', start: Date.parse('2026-11-06T19:30Z'), reminders: [{ text: '该出发了' }] }])
+  })
+
+  it('keeps the 30-day lead accurate across DST and a delayed check', () => {
+    const event = Date.parse('2026-11-10T15:00Z')
+    const due = event - 30 * 86400000
+    const daily = { ...item, start: undefined, repeat: { rule: { kind: 'daily' as const }, time: '10:00' },
+      reminders: [{ id: 'r', text: 'soon', minutesBefore: 43200, wechat: false }] }
+    expect(dueReminders([daily], NO_QUIET, due - 60000, due + 60000, ZONE, () => false).map(r => r.key)).toEqual([`r|${due}`])
+    expect(dueReminders([daily], NO_QUIET, due - 3 * 86400000, due, ZONE, () => false)).toHaveLength(3)
   })
 })

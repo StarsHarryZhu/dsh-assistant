@@ -92,6 +92,10 @@ function collectModules() {
     if (!file.endsWith('.js')) continue
     found.push({ id: relative(CLIENT_OUT, file).split(sep).join('/'), body: readFileSync(file, 'utf8') })
   }
+  // The sidebar runs in a module factory with no package-relative URL.
+  const icon = readFileSync(join(ROOT, PACKAGE.icon))
+  if (icon.length > 256 * 1024) fail('the plugin icon exceeds the Desktop limit of 256 KiB')
+  found.push({ id: 'client/icon.png', body: `module.exports = "data:image/png;base64,${icon.toString('base64')}";` })
   for (const [id, source] of Object.entries(STYLESHEETS)) {
     found.push({ id, body: `"use strict";\nmodule.exports = ${JSON.stringify(readFileSync(source, 'utf8'))};\n` })
   }

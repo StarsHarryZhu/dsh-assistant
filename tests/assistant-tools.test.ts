@@ -419,6 +419,7 @@ describe('media_copy', () => {
     const elsewhere = mkdtempSync(join(tmpdir(), 'dsa-elsewhere-'))
     symlinkSync(elsewhere, join(root, 'away'))
     expect(copyFromInbox(root, '20261105-213502-报告.pdf', 'away').ok).toBe(false)
+    expect(copyFromInbox(root, '20261105-213502-报告.pdf', 'away/subfolder').ok).toBe(false)
     expect(readdirSync(elsewhere)).toEqual([])
   })
 
@@ -469,5 +470,23 @@ describe('no assistant', () => {
     const service = fakeService()
     const tools = assistantTools({ service, person: () => undefined, zone: () => ZONE }) as Tool[]
     expect((await tools[0]!.execute({ send: true }, {})).ok).toBe(false)
+  })
+})
+
+describe('release review safeguards', () => {
+  it.each(['local', 'standard'])('enforces read-only for media copied to %s folders', async kind => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-review-media-')))
+    const cwd = join(root, 'assistant')
+    const inbox = join(cwd, '.assistant', 'IM', 'WeChat')
+    const standard = join(root, 'standard')
+    mkdirSync(inbox, { recursive: true })
+    mkdirSync(standard)
+    writeFileSync(join(inbox, 'demo.txt'), 'demo')
+    const { service, call } = setup({ id: 'test', name: 'Test', cwd, sessionId: 's', settings: { sandboxMode: 'read-only', takeover: 'all' } })
+    service.takenOver = () => [{ path: standard, title: 'standard' }]
+    const to = kind === 'local' ? join(cwd, 'docs') : standard
+    const result = await call('media_copy', { file: 'demo.txt', to })
+    expect(existsSync(join(to, 'demo.txt'))).toBe(false)
+    expect(result.ok).toBe(false)
   })
 })

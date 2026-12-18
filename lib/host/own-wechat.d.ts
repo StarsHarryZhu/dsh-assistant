@@ -6,13 +6,14 @@
  * assistant never see each other's accounts, whichever version is installed and
  * whether either is on or off.
  *
- * It answers WeChat on its own only for turns a WeChat message started; everything
- * else reaches WeChat through the assistant's `im_route`, so nothing goes twice, and
- * a reply that is only the silent marker never goes at all.
+ * Only turns containing a WeChat input reply there automatically. The assistant
+ * chooses the destination of later replies with `im_route`. Scheduled reminders
+ * and window notices use the host's separate send path.
  * @module dsh-assisstant/host/own-wechat
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ImBindingStatus, ImRobotLike } from './types.ts';
+export { bindingOfRequest } from '../../vendor/im-robot/turns.js';
 /** The services the copy needs before it can start. */
 export declare const WECHAT_SERVICES: string[];
 /** What the copy tells this package. */
@@ -21,8 +22,8 @@ export interface OwnWechatOptions {
     readonly directory: string;
     /** A binding changed. */
     readonly status: (bindingId: string, status: ImBindingStatus) => void;
-    /** A message from WeChat is about to enter this conversation. */
-    readonly inbound: (sessionId: string) => void;
+    /** A follow-up tool call may carry incidental text. Preserve the original answer. */
+    readonly choosingRoute: (sessionId: string) => boolean;
 }
 /**
  * Start the copy and resume its accounts, until the context ends.

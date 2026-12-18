@@ -37,3 +37,15 @@ export const INBOX_FOLDER = 'IM'
 export function inAssistantFolder(name: string): string {
   return `${ASSISTANT_FOLDER}/${name}`
 }
+
+/** The picker normally supplies an absolute path. Host validation also resolves links. */
+export function containsFolder(parent: string, child: string): boolean {
+  const clean = (path: string): string => path.replaceAll('\\', '/').replace(/\/+$/u, '')
+  const root = clean(parent)
+  const candidate = clean(child)
+  return candidate === root || candidate.startsWith(`${root}/`)
+}
+
+export function foldersOverlap(a: string, b: string): boolean {
+  return containsFolder(a, b) || containsFolder(b, a)
+}

@@ -4,8 +4,8 @@
  * conversation with one note when something is due:
  *
  * - the daily brief at its set time, every day, even when today is free;
- * - a timed item's reminder at its lead time, read from `ddl.md` each time, so a
- *   changed or cancelled item needs nothing kept in step;
+ * - a reminder read from `schedule.json`, sent as written without the model
+ *   when it is the only input, including on WeChat if configured,
  * - a wake-up the model set for itself (`wake_after`);
  * - the heartbeat itself every `heartbeatMinutes`, which reaches the model only
  *   while `heartbeatIdleWake` is on when nothing else is due;
@@ -30,8 +30,10 @@
  * repeats nothing and misses nothing that is still ahead.
  * @module dsh-assisstant/host/heartbeat
  */
-import type { Person } from '../shared/settings.ts';
+import type { AssistantSettings, Person } from '../shared/settings.ts';
+import type { Delivery } from './reminder-delivery.ts';
 import type { DueReminder } from './records/calendar.ts';
+import type { RunCleanup } from './records/tidy.ts';
 import type { ScheduleLike } from './types.ts';
 import type { StartReport } from './unfinished.ts';
 /**
@@ -75,15 +77,17 @@ export interface HeartbeatDeps {
      * Send a note into the assistant conversation.
      * @param reachQuiet - quiet hours are on, and the turn may reach the user in them.
      */
-    sendNote(sessionId: string, text: string, reachQuiet: boolean): void;
+    sendNote(sessionId: string, text: string, reachQuiet: boolean): void | Promise<void>;
     /** Send reminders whose time has come, word for word, without the model: in the app, and on WeChat for those that say so. */
-    remind?(person: Person, sessionId: string, due: readonly DueReminder[]): void;
+    remind?(person: Person & {
+        cwd: string;
+    }, sessionId: string, due: readonly DueReminder[], delivery: Delivery): void | Promise<string[]>;
     /** Make the assistant folder where it is missing; called first on every look, so one deleted by accident comes back within a minute. */
     prepare?(person: Person): void;
-    /** Move a Markdown schedule from earlier versions into `schedule.json`; true when it did now. */
-    migrate?(person: Person): boolean;
-    /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
-    prune?(person: Person): void;
+    /** Remove expired files and records. The supplied runner tracks each category. */
+    prune?(person: Person & {
+        cwd: string;
+    }, run: RunCleanup, now: number, zone: string): void;
     /** What the records hold, for the model to tidy; undefined when nothing is recorded. */
     tidy?(person: Person): string | undefined;
     /** What this assistant is still to be told after a start of the app; undefined when nothing. */
@@ -100,6 +104,12 @@ export interface HeartbeatDeps {
     /** The folder of the state files. */
     directory: string;
 }
+/**
+ * First regular heartbeat strictly after an instant in the assistant's zone.
+ * Rebuild the same wall-clock times every day. Only midnight can be too close
+ * to yesterday's final slot. Skips never shift later times.
+ */
+export declare function nextHeartbeat(settings: AssistantSettings, zone: string, after: number, lastStartAt?: number): number | undefined;
 /** Most wake-ups one assistant may have waiting. */
 export declare const MAX_WAKES = 50;
 /** Most notes for later heartbeats one assistant may have waiting. */
@@ -114,8 +124,8 @@ export interface NoteParts {
     readonly zone: string;
     /** The heartbeat's number; undefined between two heartbeats, as for the wake-up after a start or one through quiet hours. */
     readonly beat?: number | undefined;
-    /** When the next heartbeat comes, or undefined when they are off. */
-    readonly nextBeat: number | undefined;
+    /** Next regular heartbeat, null when all slots are quiet, undefined when off. */
+    readonly nextBeat: number | null | undefined;
     /** Set for the daily brief: today's labels, empty when today is free. */
     readonly brief?: readonly string[] | undefined;
     /** Set once after the schedule moved from `ddl.md`: the usual reminder lead, in minutes. */
@@ -142,9 +152,19 @@ export declare function heartbeatText(parts: NoteParts): string;
 export declare class Heartbeat {
     private readonly deps;
     private readonly states;
+    private readonly inFlight;
+    private readonly savedThrough;
     constructor(deps: HeartbeatDeps);
+    /** Start the checking window as soon as a conversation exists, before the first minute boundary. */
+    observe(person: Person): void;
+    /** Only a moving cursor can wait. Everything affecting delivery is persisted immediately. */
+    flush(): void;
+    /** Keep the timer synchronous, but consume work only after its handoff. */
+    private submit;
     private pathOf;
     private stateOf;
+    /** The migration must stop if its notification cannot survive a restart. */
+    recordImport(person: Person): void;
     private save;
     /** @returns the wake-ups an assistant has waiting, soonest first. */
     wakes(personId: string): readonly WakeRequest[];
@@ -179,8 +199,10 @@ export declare class Heartbeat {
      */
     tick(): string[];
     private tickOne;
-    /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */
-    private migrate;
+    /** Checkpoint each channel separately. Other scheduled work can run during a prolonged outage. */
+    private submitReminders;
+    /** Retry failed categories after five minutes, then hourly while the failure persists. */
+    private prune;
     /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */
     private tidyView;
     /**
@@ -191,6 +213,4 @@ export declare class Heartbeat {
     private nudgeIfClosing;
     /** Store the state, forgetting reminders of events long past. */
     private saveQuietly;
-    /** @returns when the heartbeat after one at `last` fires, not before `from`: after quiet hours when it falls inside them. */
-    private nextBeat;
 }

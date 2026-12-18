@@ -85,16 +85,7 @@ export function quietSpanAt(settings: QuietSettings, at: number, zone: string): 
   return { start, end }
 }
 
-/**
- * @param settings - the assistant's quiet hours.
- * @param time - a local `HH:MM`.
- * @returns whether that time of day falls in the daily quiet hours.
- */
-export function inDailyQuiet(settings: QuietSettings, time: string): boolean {
-  const { quietStart: start, quietEnd: end } = settings
-  if (!CLOCK_TIME.test(start) || !CLOCK_TIME.test(end) || start === end) return false
-  return start < end ? start <= time && time < end : time >= start || time < end
-}
+export { inDailyQuiet } from '../shared/time.ts'
 
 /** How long before the chat app's reply window closes the user is asked to write once more. */
 export const NUDGE_LEAD_MS = 2 * 60 * MINUTE_MS

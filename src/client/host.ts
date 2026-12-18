@@ -81,10 +81,13 @@ export interface ModelDirectoriesLike {
   directoryFor(sessionId: string): ModelDirectoryLike
 }
 
-/** One page of a workspace file (`WorkspaceFileText`), reduced to its text. */
+/** One page of a workspace file (`WorkspaceFileText`). */
 export interface WorkspaceFileTextLike {
   readonly text: string
   readonly eof?: boolean
+  readonly offset?: number
+  readonly lines?: number
+  readonly version?: string
 }
 
 /** `ctx.remote.workspaceFiles`, reduced to reading a file of a session's workspace. */

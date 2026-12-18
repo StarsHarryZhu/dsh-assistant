@@ -17,12 +17,11 @@
  * @module dsh-assisstant/client/task-activity
  */
 
-import { TASKS_FILE, inAssistantFolder } from '../shared/files.ts'
-import { readPeople } from '../shared/settings.ts'
+import { TASKS_FILE } from '../shared/files.ts'
 import { parseTasks } from '../shared/tasks.ts'
 import type { TaskStatus } from '../shared/tasks.ts'
-import { BOARD_REFRESH_MS, readFile } from './board.tsx'
-import type { ConfigFormLike, PanelActivitiesLike, PanelActivityItem, PanelActivityStatus, WorkspaceFilesLike } from './host.ts'
+import type { BoardFiles } from './board-files.ts'
+import type { PanelActivitiesLike, PanelActivityItem, PanelActivityStatus } from './host.ts'
 import { watchWorkerLinks, type WorkerLinks } from './worker-links.ts'
 import { fallbackT } from './locales.ts'
 
@@ -73,9 +72,7 @@ export function taskItems(text: string | undefined, status: GroupStatus, links: 
 
 /** What the sections read. */
 export interface TaskActivityDeps {
-  readonly form: ConfigFormLike
-  /** The live `ctx.remote.workspaceFiles`. */
-  files(): WorkspaceFilesLike | undefined
+  readonly files: BoardFiles
 }
 
 /** One session's `tasks.md` as last read, shared by the sections. */
@@ -83,11 +80,10 @@ interface Reader {
   /** Whether a reading has finished; until then the sections show nothing. */
   loaded: boolean
   text: string | undefined
-  busy: boolean
+  stopFile?: () => void
   links: WorkerLinks
   stopLinks?: () => void
   readonly listeners: Set<() => void>
-  timer?: ReturnType<typeof setInterval>
 }
 
 /**
@@ -99,7 +95,7 @@ interface Reader {
 export function registerTaskActivity(activities: PanelActivitiesLike, deps: TaskActivityDeps): () => void {
   const readers = new Map<string, Reader>()
 
-  const read = async (sessionId: string, reader: Reader): Promise<void> => {
+  const watch = (sessionId: string, reader: Reader): (() => void) => {
     const show = (text: string | undefined): void => {
       if (readers.get(sessionId) !== reader) return
       if (reader.loaded && text === reader.text) return
@@ -114,38 +110,25 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
       reader.text = text
       for (const listener of reader.listeners) listener()
     }
-    const service = deps.files()
-    const assistant = readPeople(deps.form.getSnapshot().value?.people).some(person => person.sessionId === sessionId)
-    if (!assistant || service === undefined) {
-      show(undefined)
-      return
-    }
-    if (reader.busy) return
-    reader.busy = true
-    try {
-      show(await readFile(service, sessionId, inAssistantFolder(TASKS_FILE)))
-    } catch {
-      // Keep what was shown; the next reading may succeed.
-    } finally {
-      reader.busy = false
-    }
+    return deps.files.watch(sessionId, TASKS_FILE, value => {
+      if (!value.error) show(value.text)
+    })
   }
 
   const subscribe = (sessionId: string, listener: () => void): (() => void) => {
     let reader = readers.get(sessionId)
     if (reader === undefined) {
-      const created: Reader = { loaded: false, text: undefined, busy: false, links: new Map(), listeners: new Set() }
+      const created: Reader = { loaded: false, text: undefined, links: new Map(), listeners: new Set() }
       reader = created
       readers.set(sessionId, created)
-      void read(sessionId, created)
-      created.timer = setInterval(() => { void read(sessionId, created) }, BOARD_REFRESH_MS)
+      created.stopFile = watch(sessionId, created)
     }
     const held = reader
     held.listeners.add(listener)
     return () => {
       held.listeners.delete(listener)
       if (held.listeners.size > 0 || readers.get(sessionId) !== held) return
-      clearInterval(held.timer)
+      held.stopFile?.()
       held.stopLinks?.()
       readers.delete(sessionId)
     }
@@ -179,7 +162,7 @@ export function registerTaskActivity(activities: PanelActivitiesLike, deps: Task
   return () => {
     for (const dispose of disposers) dispose()
     for (const reader of readers.values()) {
-      clearInterval(reader.timer)
+      reader.stopFile?.()
       reader.stopLinks?.()
     }
     readers.clear()

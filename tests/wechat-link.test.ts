@@ -56,7 +56,7 @@ describe('the WeChat link', () => {
     expect(writes.map(write => write.state?.status)).toEqual(['qr', 'scanned', 'bound'])
     expect(bound).toEqual(['mom:s-mom'])
     expect(writes[0]?.state).toEqual({ status: 'qr', qr: 'https://qr', expiresAt: 99, updatedAt: 42 })
-    expect(writes[2]?.state).toEqual({ status: 'bound', user: 'wx***1', connected: true, updatedAt: 42 })
+    expect(writes[2]?.state).toEqual({ status: 'bound', boundAt: 42, user: 'wx***1', connected: true, updatedAt: 42 })
   })
 
   const bound: WechatState = { status: 'bound', user: 'wx***1', connected: true, updatedAt: 1 }

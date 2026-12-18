@@ -1,9 +1,11 @@
-/** Bundled client modules (32):
+/** Bundled client modules (34):
  *   client/assistants.js
+ *   client/board-files.js
  *   client/board.js
  *   client/form-controls.js
  *   client/hidden-sessions.js
  *   client/host.js
+ *   client/icon.png
  *   client/im.js
  *   client/image-row.js
  *   client/index.js

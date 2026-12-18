@@ -27,3 +27,6 @@ export declare const INBOX_FOLDER = "IM";
  * @returns its path from the workspace, with forward slashes: `.assistant/schedule.json`.
  */
 export declare function inAssistantFolder(name: string): string;
+/** The picker normally supplies an absolute path. Host validation also resolves links. */
+export declare function containsFolder(parent: string, child: string): boolean;
+export declare function foldersOverlap(a: string, b: string): boolean;

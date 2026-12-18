@@ -9,14 +9,17 @@
  * @module dsh-assisstant/host/records/tidy
  */
 import type { RecordStore } from './store.ts';
+/** Each category can complete or retry independently. */
+export type RunCleanup = (name: string, clean: () => void) => void;
 /**
  * Delete what its date says is over.
  * @param store - the user's records.
  * @param zone - the user's IANA zone.
  * @param now - the current instant.
  * @param completedTaskDays - days to retain completed tasks for this assistant, or zero to keep them.
+ * @param run - the heartbeat isolates failures and skips categories already completed today.
  */
-export declare function pruneRecords(store: RecordStore, zone: string, now: number, completedTaskDays?: number): void;
+export declare function pruneRecords(store: RecordStore, zone: string, now: number, completedTaskDays?: number, run?: RunCleanup): void;
 /**
  * @param text - free text.
  * @param written - the day it was written, "YYYY-MM-DD".

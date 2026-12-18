@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { PLUGIN_ID } from '../shared/settings.ts'
 import type { AssistantSettings, Person, ModelPreferences } from '../shared/settings.ts'
+import type { AnswerGuard } from './answer-guard.ts'
 import type { BalanceState } from './balance.ts'
 import type { BeatNote, WakeRequest } from './heartbeat.ts'
 import type { WorkState } from './records/tasks.ts'
@@ -48,24 +49,25 @@ export function guarded<A extends unknown[]>(warn: (message: string) => void, la
  * Send a host note into an assistant conversation as a turn of its own, resuming a
  * cold session. Its source is not `user`, so the host's conversation view draws
  * one folded notice instead of the user's own words, and session
- * titles ignore it; im-robot counts the turn as a follow-up and pushes the
- * answer to WeChat.
+ * titles ignore it. The model must explicitly route a follow-up to WeChat.
+ * Only the specific admitted note carries a quiet-hours exception.
  * @param controller - the session controller.
  * @param sessionId - the assistant conversation.
  * @param text - the note.
  */
-export async function sendHostNote(controller: Pick<SessionControllerLike, 'resolveAgent'>, sessionId: string, text: string): Promise<void> {
+export async function sendHostNote(controller: Pick<SessionControllerLike, 'resolveAgent'>, sessionId: string, text: string, throughQuiet = false): Promise<void> {
   const result = await controller.resolveAgent(sessionId)
   if ('error' in result) throw result.error
-  result.agent.followup(hostNote(text))
+  const accepted = await result.agent.followup(hostNote(text, throughQuiet))
+  if (accepted === false) throw new Error('The session declined the system note')
 }
 
 /**
  * @param text - the note.
  * @returns a host note message, which the host's view draws as one folded notice.
  */
-export function hostNote(text: string): HostNoteLike {
-  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'host-note', plugin: PLUGIN_ID } }
+export function hostNote(text: string, throughQuiet = false): HostNoteLike {
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'host-note', plugin: PLUGIN_ID, ...(throughQuiet ? { throughQuiet: true } : {}) } }
 }
 
 /**
@@ -80,7 +82,7 @@ export function noteAgent(agent: AgentLike, text: string): void {
   else agent.followup(message)
 }
 
-/** Where a session's latest user input came from. */
+/** The user channels a running turn can receive. */
 export type InputChannel = 'web' | 'wechat'
 
 /** What became of routing a turn's reply. */
@@ -103,12 +105,11 @@ export interface AssistantService {
   personForSession(sessionId: string): Person | undefined
   balance(sessionId?: string): BalanceState
   refreshBalance(sessionId?: string): Promise<BalanceState>
-  lastInput(sessionId: string): InputChannel
-  markInput(sessionId: string, channel: InputChannel): void
+  readonly replies: AnswerGuard
   /** The user's IANA zone: what the profile records, else this computer's as a stand-in. */
   zoneFor(session: SessionLike | undefined): string
-  /** Whether a chat app is connected and switched on for this assistant. */
-  chatConnected(person: Person): boolean
+  /** A binding accepts queued replies offline. Only a live connection warrants a second model step. */
+  chatConnected(person: Person, requireOnline?: boolean): boolean
   /**
    * Route the running turn's final reply: to the chat app as well (at the end
    * of quiet hours, unless this turn may reach them inside them), followed by

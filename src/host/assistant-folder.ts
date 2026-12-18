@@ -12,10 +12,11 @@
  * @module dsh-assisstant/host/assistant-folder
  */
 
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, rmSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { readJson, writeJson } from './files.ts'
+import { readJson, readOptionalText, writeJson } from './files.ts'
 import { ASSISTANT_FOLDER, CALENDAR_FILE, INBOX_FOLDER, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from '../shared/files.ts'
+import { scheduleForChange } from './records/calendar.ts'
 import { LISTS_FOLDER } from './records/lists.ts'
 import { LOGS_FOLDER } from './records/logs.ts'
 import { MEMO_FILE } from './records/memos.ts'
@@ -42,9 +43,11 @@ export function ensureAssistantFolder(cwd: string): boolean {
   if (!existsSync(cwd)) return false
   const root = assistantFolder(cwd)
   let made = false
-  for (const folder of ASSISTANT_SUBFOLDERS) {
+  for (const folder of ['', INBOX_FOLDER, ...ASSISTANT_SUBFOLDERS]) {
     const path = join(root, folder)
-    if (existsSync(path)) continue
+    const entry = lstatSync(path, { throwIfNoEntry: false })
+    if (entry?.isDirectory()) continue
+    if (entry) throw new Error(`Expected a plain directory at ${path}`)
     mkdirSync(path, { recursive: true })
     made = true
   }
@@ -68,8 +71,34 @@ const ROOT_RECORD_FOLDERS = [LISTS_FOLDER, LOGS_FOLDER, PROJECTS_FOLDER]
 /** Finder's view settings, which never keep a folder from being empty. */
 const FINDER_FILE = '.DS_Store'
 
-/** Folders whose files all move into the assistant folder's `temp/`: earlier versions' pictures and chat files from before the inbox. */
-const ROOT_TEMP_FOLDERS = ['exports', 'temp']
+/** Only the old schedule pictures and timestamped downloads are ours. */
+export function inboxDownload(name: string): boolean {
+  return /^\d{8}-\d{6}-.+$/u.test(name)
+}
+
+export function temporaryAsset(name: string): boolean {
+  return /^日程-\d{4}-\d{2}-\d{2}\.png$/u.test(name) || /^\d{8}-\d{6}-(?:image|file|voice|video)(?:-\d+)?\.[a-z0-9]+$/iu.test(name)
+}
+
+export function legacyDdl(text: string): boolean {
+  return /^# DDL\s*$/mu.test(text) && /^## (?:待完成|已完成)\s*$/mu.test(text)
+}
+
+function recordMatches(file: string, name: string, text: string): boolean {
+  switch (file) {
+    case CALENDAR_FILE:
+      try { scheduleForChange(text); return true } catch { return false }
+    case TASKS_FILE: return text.startsWith('# 任务\n') && /^> (?:助理|小帮手)维护/mu.test(text)
+    case PROFILE_FILE: return text.startsWith('# Profile\n') && /^- Time zone:/mu.test(text)
+    case PERSONA_FILE: return text.startsWith('# Persona\n') && text.includes('## Adjustable')
+    case MEMO_FILE: return text.startsWith('# Memos\n')
+    case `${OLD_CALENDAR_FILE}.migrated`: return legacyDdl(text)
+    case LISTS_FOLDER: return text.startsWith(`# ${name}\n`) && /^- \[[ xX]\] /mu.test(text)
+    case LOGS_FOLDER: return text.startsWith(`# ${name}\n`) && /^- \d{4}-\d\d-\d\d \d\d:\d\d · /mu.test(text)
+    case PROJECTS_FOLDER: return text.startsWith('# ') && text.includes('\n- Goal:') && text.includes('\n## To-do\n') && text.includes('\n## Notes\n')
+    default: return false
+  }
+}
 
 /**
  * Move what an assistant of an earlier version kept in the workspace into the
@@ -84,23 +113,24 @@ export function moveIntoAssistantFolder(cwd: string): MoveOutcome {
   const moved: string[] = []
   const kept: string[] = []
   const root = assistantFolder(cwd)
-  const move = (from: string, to: string): void => {
+  const move = (from: string, to: string, recognized: () => boolean): void => {
     const source = join(cwd, from)
     const target = join(root, to)
-    if (existsSync(target)) {
+    if (lstatSync(target, { throwIfNoEntry: false })) {
       kept.push(from)
       return
     }
+    if (!recognized()) return
     mkdirSync(join(target, '..'), { recursive: true })
-    renameSync(source, target)
+    // An exclusive link on this workspace's filesystem cannot overwrite a concurrent file.
+    linkSync(source, target)
+    unlinkSync(source)
     moved.push(from)
   }
   const files = (folder: string): string[] => {
-    try {
-      return readdirSync(join(cwd, folder)).filter(name => name !== FINDER_FILE && statSync(join(cwd, folder, name)).isFile())
-    } catch {
-      return []
-    }
+    const path = join(cwd, folder)
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) return []
+    return readdirSync(path, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name !== FINDER_FILE).map(entry => entry.name)
   }
   // Finder's own `.DS_Store` does not keep a folder: it is only the folder's view settings.
   const dropIfEmpty = (folder: string): void => {
@@ -115,38 +145,26 @@ export function moveIntoAssistantFolder(cwd: string): MoveOutcome {
   }
 
   for (const name of ROOT_FILES) {
-    if (isFile(join(cwd, name))) move(name, name)
+    const path = join(cwd, name)
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) move(name, name, () => recordMatches(name, name, readOptionalText(path) ?? ''))
+  }
+  const transfer = (folder: string, destination: string, match: (name: string) => boolean): void => {
+    const before = moved.length
+    for (const name of files(folder)) move(join(folder, name), join(destination, name), () => match(name))
+    if (moved.length > before) dropIfEmpty(folder)
   }
   for (const folder of ROOT_RECORD_FOLDERS) {
-    for (const name of files(folder).filter(name => name.endsWith('.md'))) move(join(folder, name), join(folder, name))
-    dropIfEmpty(folder)
+    transfer(folder, folder, name => name.endsWith('.md') && recordMatches(folder, name.slice(0, -3), readOptionalText(join(cwd, folder, name)) ?? ''))
   }
-  let apps: string[] = []
-  try {
-    apps = readdirSync(join(cwd, INBOX_FOLDER)).filter(name => statSync(join(cwd, INBOX_FOLDER, name)).isDirectory())
-  } catch {
-    // No inbox yet.
+  if (lstatSync(join(cwd, INBOX_FOLDER), { throwIfNoEntry: false })?.isDirectory()) {
+    const folder = join(INBOX_FOLDER, WECHAT_FOLDER)
+    const before = moved.length
+    transfer(folder, folder, inboxDownload)
+    if (moved.length > before) dropIfEmpty(INBOX_FOLDER)
   }
-  for (const app of apps) {
-    const folder = join(INBOX_FOLDER, app)
-    for (const name of files(folder)) move(join(folder, name), join(folder, name))
-    dropIfEmpty(folder)
-  }
-  if (apps.length > 0) dropIfEmpty(INBOX_FOLDER)
-  for (const folder of ROOT_TEMP_FOLDERS) {
-    for (const name of files(folder)) move(join(folder, name), join(TEMP_FOLDER, name))
-    dropIfEmpty(folder)
-  }
+  transfer('exports', TEMP_FOLDER, name => temporaryAsset(name) && !inboxDownload(name))
+  transfer('temp', TEMP_FOLDER, temporaryAsset)
   return { moved, kept }
-}
-
-/** @returns whether the path is a regular file. */
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile()
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -172,7 +190,7 @@ export class FolderLayout {
   /** Remember an assistant as laid out. */
   mark(id: string): void {
     if (this.done.has(id)) return
+    writeJson(this.file, { laidOut: [...this.done, id].sort() })
     this.done.add(id)
-    writeJson(this.file, { laidOut: [...this.done].sort() })
   }
 }

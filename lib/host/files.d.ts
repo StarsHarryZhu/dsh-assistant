@@ -6,6 +6,8 @@
  */
 /** @returns a file's text, or undefined when it cannot be read (absent, a folder, no permission). */
 export declare function readText(path: string): string | undefined;
+/** Only absence permits creating a record. An unreadable file must never become an empty one. */
+export declare function readOptionalText(path: string): string | undefined;
 /** @returns a JSON file's value, or undefined when it cannot be read or is not JSON. */
 export declare function readJson(path: string): unknown;
 /**

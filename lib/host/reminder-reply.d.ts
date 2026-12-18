@@ -9,6 +9,8 @@
  * leaves it to the model, which the note tells to reply with the text as written.
  * @module dsh-assisstant/host/reminder-reply
  */
+/** Clock snapshots are metadata, just like the host's runtime context. */
+export declare const CLOCK_SOURCE = "dsh-assisstant-clock";
 /** How a reminder note starts. In English: only the model reads it, if at all. */
 export declare const REMINDER_PREFIX = "[assistant-reminder]";
 /**

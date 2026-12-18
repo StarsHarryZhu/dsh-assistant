@@ -22,7 +22,6 @@
  * @module dsh-assisstant
  */
 
-import { renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -39,17 +38,16 @@ import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
-import { ASSISTANT_FOLDER, CALENDAR_FILE, OLD_CALENDAR_FILE, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from './shared/files.ts'
+import { ASSISTANT_FOLDER, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from './shared/files.ts'
 import { TEMP_DAYS } from './host/week-image.ts'
-import { parseSchedule, writeSchedule } from './shared/schedule-store.ts'
-import { itemsFromDdl, markSent } from './host/records/calendar.ts'
-import type { DueReminder } from './host/records/calendar.ts'
-import { reminderNote, reminderReply, replyStream } from './host/reminder-reply.ts'
+import { deliverReminders } from './host/reminder-delivery.ts'
+import { reminderReply, replyStream } from './host/reminder-reply.ts'
 import { parseTasks } from './shared/tasks.ts'
 import { editTasks, taskLine } from './host/records/tasks.ts'
-import { RecordStore, workspaceStore } from './host/records/store.ts'
-import { readText } from './host/files.ts'
-import { FolderLayout, ensureAssistantFolder, moveIntoAssistantFolder } from './host/assistant-folder.ts'
+import { workspaceStore } from './host/records/store.ts'
+import { readOptionalText } from './host/files.ts'
+import { inboxDownload, temporaryAsset } from './host/assistant-folder.ts'
+import { WorkspaceMigration } from './host/migration.ts'
 import { pruneRecords, tidyView } from './host/records/tidy.ts'
 import { TaskTracker, settledState, watchSettlements } from './host/task-status.ts'
 import { ModelResearch, fingerprintOf } from './host/model-research.ts'
@@ -57,7 +55,8 @@ import { OwnSubagents, adoptWorkers, claimOwnPresets } from './host/own-subagent
 import { adoptAccounts, startWechat } from './host/own-wechat.ts'
 import { SettingsWriter, guarded, noteAgent, outsideTransactions, sendHostNote } from './host/service.ts'
 import { TitlePin } from './host/title.ts'
-import type { AssistantService, SharedSettings, InputChannel } from './host/service.ts'
+import { AnswerGuard } from './host/answer-guard.ts'
+import type { AssistantService, SharedSettings } from './host/service.ts'
 import type {
   AgentLike,
   AgentPresetsLike,
@@ -72,7 +71,7 @@ import type {
   SettingsLike,
   WorkspaceRegistryLike,
 } from './host/types.ts'
-import { takenOverWorkspaces } from './host/takeover.ts'
+import { folderConflicts, takenOverWorkspaces } from './host/takeover.ts'
 import { WechatLink } from './host/wechat-link.ts'
 import { WorkLedger, launchId } from './host/unfinished.ts'
 import type { TurnEnd } from './host/unfinished.ts'
@@ -95,6 +94,7 @@ export interface Config {
   profileMaxChars: Volatile<number>
   offPeakWork: Volatile<boolean>
   people: Volatile<unknown[]>
+  folderConflicts: Volatile<Record<string, string>>
   wechatRequest: Volatile<unknown>
   wechatState: Volatile<Record<string, unknown>>
   boardRequest: Volatile<unknown>
@@ -121,6 +121,7 @@ export const Config: z<Config> = z.object({
     .description('Longest profile.md the assistant keeps').volatile(),
   offPeakWork: z.boolean().default(DEFAULTS.offPeakWork)
     .description('Work that can wait waits for DeepSeek\'s off-peak hours').volatile(),
+  folderConflicts: z.dict(z.string()).default({}).description('Overlapping assistant workspace ids (checked by the host)').volatile(),
   people: z.array(z.any()).default([]).description('The assistant list (managed by the assistant page)').volatile(),
   wechatRequest: z.any().description('The assistant page\'s latest WeChat request').volatile(),
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
@@ -220,20 +221,18 @@ export function apply(ctx: Context, config: Config): void {
 
   let balance: BalanceState = { status: 'unknown', checkedAt: 0 }
   const balances = new Map<string, BalanceState>()
-  const inputs = new Map<string, InputChannel>()
-  /** Sessions whose running turn holds a message from the user. */
-  const userTurns = new Set<string>()
+  const replies = new AnswerGuard()
   // im-robot replaces the entire route on each call. A final send:true can
   // reassert the destination without naming the files this turn already chose.
   const turnFiles = new Map<string, readonly string[]>()
-  /** Sessions whose next turn may reach the user in quiet hours: a wake-up they asked for, or their own new binding. */
-  const quietPasses = new Set<string>()
   const zoneOfFolder = (cwd: string | undefined): string =>
     (cwd === undefined ? undefined : readProfileZone(workspaceStore(cwd).read(PROFILE_FILE))) ?? processZone()
-  const chatConnected = (person: Person): boolean =>
-    assistantSettings(person).wechatEnabled
-    && wechatStates()[person.id]?.status === 'bound'
-    && robot !== undefined
+  const chatConnected = (person: Person, requireOnline = false): boolean => {
+    if (!assistantSettings(person).wechatEnabled || wechatStates()[person.id]?.status !== 'bound' || !robot) return false
+    if (!requireOnline) return true
+    const status = robot.status(person.id)
+    return status.bound && status.enabled && status.connected && status.sessionId === person.sessionId
+  }
 
   // Everyone uses the same account. Share an in-flight request without advancing
   // another assistant's polling deadline or overwriting its last reminder.
@@ -255,29 +254,32 @@ export function apply(ctx: Context, config: Config): void {
     personForSession,
     balance: sessionId => balances.get(personForSession(sessionId)?.id ?? '') ?? balance,
     refreshBalance: sessionId => refreshBalance(sessionId === undefined ? people : people.filter(person => person.sessionId === sessionId)),
-    lastInput: sessionId => inputs.get(sessionId) ?? 'web',
-    markInput: (sessionId, channel) => { inputs.set(sessionId, channel) },
+    replies,
     zoneFor: session => zoneOfFolder(session === undefined ? undefined : service.personForSession(session.id)?.cwd ?? session.header.cwd),
     chatConnected,
     routeChat: (person, sessionId, send, selected) => {
       if (!chatConnected(person) || robot === undefined) return { status: 'unavailable' }
       if (!send) {
         turnFiles.delete(sessionId)
-        return robot.route(person.id, { chat: false }) ? { status: 'kept' } : { status: 'no-turn' }
+        if (!robot.route(person.id, { chat: false })) return { status: 'no-turn' }
+        replies.routed(sessionId)
+        return { status: 'kept' }
       }
       const files = selected ?? turnFiles.get(sessionId) ?? []
       const quiet = quietSpanAt(assistantSettings(person), Date.now(), zoneOfFolder(person.cwd))
-      const held = quiet !== undefined && !userTurns.has(sessionId) && !quietPasses.has(sessionId)
+      const turn = replies.current(sessionId)
+      const held = quiet !== undefined && !turn?.fromUser && !turn?.throughQuiet
       const route = { chat: true, ...(held ? { notBefore: quiet.end } : {}), ...(files.length === 0 ? {} : { files }) }
       if (!robot.route(person.id, route)) {
         turnFiles.delete(sessionId)
         return { status: 'no-turn' }
       }
+      replies.routed(sessionId)
       if (files.length === 0) turnFiles.delete(sessionId)
       else turnFiles.set(sessionId, files)
       return held ? { status: 'held', until: quiet.end } : { status: 'routed' }
     },
-    turnFromUser: sessionId => userTurns.has(sessionId),
+    turnFromUser: sessionId => replies.current(sessionId)?.fromUser === true,
     workState: worker => taskTracker.stateOf(worker),
     peakWindows: person => assistantSettings(person).offPeakWork ? PEAK_WINDOWS : undefined,
     takenOver: person => takenOverWorkspaces(assistantSettings(person), host.get('workspaceRegistry'), people.map(entry => entry.cwd)),
@@ -352,6 +354,7 @@ export function apply(ctx: Context, config: Config): void {
   for (const agent of host.get('agents').list()) watchAgent(agent)
   host.on('agent/created', guarded(warn, 'task board', ({ agent }: { agent: AgentLike }) => { watchAgent(agent) }) as never)
   host.on('agent/disposed', guarded(warn, 'task board', ({ agent }: { agent: AgentLike }) => {
+    replies.close(agent.session.id)
     watched.get(agent)?.()
     watched.delete(agent)
   }) as never)
@@ -365,7 +368,16 @@ export function apply(ctx: Context, config: Config): void {
   const reconcile = async (): Promise<void> => {
     const controller = host.get('sessionController')
     if (controller === undefined) return
+    let conflicts = folderConflicts(people)
+    if (JSON.stringify(conflicts) !== JSON.stringify(live(config?.folderConflicts) ?? {})) {
+      await writer.write(() => {
+        const current = folderConflicts(storedPeople())
+        return JSON.stringify(current) === JSON.stringify(live(config.folderConflicts) ?? {}) ? undefined : { folderConflicts: current }
+      })
+      conflicts = folderConflicts(people)
+    }
     for (const person of needingSessions(people)) {
+      if (conflicts[person.id]) continue
       if (creating.has(person.id)) continue
       creating.add(person.id)
       try {
@@ -405,8 +417,7 @@ export function apply(ctx: Context, config: Config): void {
       turnFiles.delete(sessionId)
       const person = people.find(entry => entry.id === personId)
       if (person !== undefined) background('WeChat options', () => robot?.setBindingOptions(person.id, robotOptions(person)))
-      quietPasses.add(sessionId)
-      note(sessionId, introductionText())
+      note(sessionId, introductionText(), true)
     },
   })
   link.seen(readWechatRequest(live(config?.wechatRequest)))
@@ -444,7 +455,7 @@ export function apply(ctx: Context, config: Config): void {
     const own = startWechat(row, {
       directory: join(dataDirectory(), 'wechat'),
       status: (bindingId, status) => { background('WeChat status', () => link.syncStatus(bindingId, status)) },
-      inbound: guarded(warn, 'WeChat input', (sessionId: string) => { service.markInput(sessionId, 'wechat') }),
+      choosingRoute: sessionId => replies.current(sessionId)?.choosing === true,
     })
     robot = own
     row.effect(() => () => {
@@ -481,10 +492,13 @@ export function apply(ctx: Context, config: Config): void {
   }))
 
   // ---- system notes, the watchdog, and the heartbeat ----
-  const note = (sessionId: string, text: string): void => {
+  const submitNote = async (sessionId: string, text: string, throughQuiet = false): Promise<void> => {
     const controller = host.get('sessionController')
-    if (controller === undefined) return
-    sendHostNote(controller, sessionId, text).catch((error: unknown) => { warn(`could not send a system note to ${sessionId}: ${String(error)}`) })
+    if (!controller) throw new Error('Session controller is unavailable')
+    await sendHostNote(controller, sessionId, text, throughQuiet)
+  }
+  const note = (sessionId: string, text: string, throughQuiet = false): void => {
+    submitNote(sessionId, text, throughQuiet).catch((error: unknown) => { warn(`could not send a system note to ${sessionId}: ${String(error)}`) })
   }
   // A reminder's reply is its own text: answered here, without the model, when nothing else came with it.
   host.on('llm/stream', ((options: { sessionId?: string; messages?: readonly unknown[] } | undefined, next: () => unknown) => {
@@ -492,58 +506,8 @@ export function apply(ctx: Context, config: Config): void {
     const text = sessionId === undefined || service.personForSession(sessionId) === undefined ? undefined : reminderReply(options?.messages ?? [])
     return text === undefined ? next() : replyStream(text)
   }) as never, { global: true, prepend: true })
-  const remind = (person: Person, sessionId: string, due: readonly DueReminder[]): void => {
-    const chat = due.filter(entry => entry.reminder.wechat).map(entry => entry.reminder.text)
-    if (chat.length > 0) {
-      try {
-        if (!chatConnected(person) || robot === undefined) throw new Error('WeChat is not connected')
-        robot.send(person.id, chat.join('\n\n'))
-      } catch (error) {
-        warn(`could not send ${person.name}'s reminder on WeChat, so it shows in the app only: ${String(error)}`)
-      }
-    }
-    // The app shows the text as it reads; the <keep> marks only tell WeChat what stays in one message.
-    note(sessionId, reminderNote(due.map(entry => entry.reminder.text.replace(/<\/?keep>/gu, ''))))
-    const once = due.filter(entry => entry.item.repeat === undefined).map(entry => entry.reminder.id)
-    if (once.length === 0 || person.cwd === undefined) return
-    const store = workspaceStore(person.cwd)
-    const marked = markSent(store.read(CALENDAR_FILE), once, Date.now())
-    if (marked !== undefined) store.write(CALENDAR_FILE, marked)
-  }
-  // ---- the assistant folder: everything the assistant keeps, in the workspace's .assistant/ (2026-12-13) ----
-  // An assistant an earlier version made kept those files in the workspace itself; they move in once, the first time
-  // this version sees it with a conversation. One made now has nothing to move. The folder itself comes back whenever
-  // it is missing, silently.
-  const layout = new FolderLayout(join(dataDirectory(), 'layout.json'))
-  const prepareFolder = (person: Person): void => {
-    if (person.cwd === undefined) return
-    if (layout.pending(person.id)) {
-      try {
-        if (person.sessionId !== undefined) {
-          const { moved, kept } = moveIntoAssistantFolder(person.cwd)
-          if (moved.length > 0) ctx.logger.info(`moved ${moved.length} file(s) of ${person.name} into ${ASSISTANT_FOLDER}/`)
-          if (kept.length > 0) warn(`left ${kept.join(', ')} of ${person.name} in the workspace: ${ASSISTANT_FOLDER}/ already has files by those names`)
-        }
-      } finally {
-        layout.mark(person.id)
-      }
-    }
-    if (ensureAssistantFolder(person.cwd)) ctx.logger.info(`made the assistant folder of ${person.name}`)
-  }
-  // A ddl.md of earlier versions, in the workspace itself, joins schedule.json, which the model may already have
-  // written to, then rests beside it as .migrated.
-  const migrateSchedule = (person: Person): boolean => {
-    if (person.cwd === undefined) return false
-    const old = new RecordStore(person.cwd).read(OLD_CALENDAR_FILE)
-    if (old === undefined) return false
-    const store = workspaceStore(person.cwd)
-    const kept = parseSchedule(store.read(CALENDAR_FILE))
-    const items = itemsFromDdl(old, kept)
-    store.write(CALENDAR_FILE, writeSchedule([...kept, ...items]))
-    renameSync(join(person.cwd, OLD_CALENDAR_FILE), join(store.root, `${OLD_CALENDAR_FILE}.migrated`))
-    ctx.logger.info(`moved ${items.length} schedule item(s) of ${person.name} from ${OLD_CALENDAR_FILE} to ${CALENDAR_FILE}`)
-    return true
-  }
+  const migration = new WorkspaceMigration(join(dataDirectory(), 'layout.json'), warn, person => heartbeat.recordImport(person))
+  const prepareFolder = (person: Person): void => migration.prepare(person)
   const watchdog = new Watchdog({
     now: Date.now,
     stallMs: assistant => assistantSettings(service.personForSession(assistant)).watchdogStallMinutes * 60_000,
@@ -599,22 +563,18 @@ export function apply(ctx: Context, config: Config): void {
   host.on('session/event', guarded(warn, 'session event', (session: SessionLike, event: { type: string; data?: unknown }) => {
     const preset = presetOfSession(session)
     if (preset === PRESET_ID) {
+      replies.follow(session.id, event, personForSession(session.id)?.id, session)
       watchdog.observe(session.id, 'assistant', session.id, event.type)
       follow(session, session.id, event)
       if (event.type === 'session/title' && session.header.parentSession === undefined) {
         titles.observe(session, (event as { data?: { title?: string; source?: { kind?: string } } }).data)
       } else if (event.type === 'user/message') {
-        const source = (event as { data?: { source?: { kind?: unknown; clientTimeZone?: unknown } } }).data?.source
-        if (typeof source?.clientTimeZone === 'string') service.markInput(session.id, 'web')
-        if (source?.kind === 'user') {
-          userTurns.add(session.id)
+        if ((event.data as { source?: { kind?: unknown } } | undefined)?.source?.kind === 'user') {
           const person = service.personForSession(session.id)
           if (person !== undefined) research.used(person.id)
         }
       } else if (event.type === 'turn/start' || event.type === 'turn/end') {
         turnFiles.delete(session.id)
-        userTurns.delete(session.id)
-        if (event.type === 'turn/end') quietPasses.delete(session.id)
       }
     } else if (preset === WORKER_PRESET_ID) {
       const parent = session.header.parentSession
@@ -634,14 +594,10 @@ export function apply(ctx: Context, config: Config): void {
     now: Date.now,
     people: () => people,
     zoneFor: person => zoneOfFolder(person.cwd),
-    read: readText,
+    read: readOptionalText,
     running: runningNow,
     chatConnected,
-    sendNote: (sessionId, text, reachQuiet) => {
-      // A wake-up that came through quiet hours may reach the user in them, once.
-      if (reachQuiet) quietPasses.add(sessionId)
-      note(sessionId, text)
-    },
+    sendNote: submitNote,
     start: (person) => {
       const report = person.sessionId === undefined || host.get('sessionController') === undefined ? undefined : ledger.report(person.sessionId)
       if (report === undefined || person.cwd === undefined) return report
@@ -649,17 +605,30 @@ export function apply(ctx: Context, config: Config): void {
       return working.length === 0 ? report : { ...report, working }
     },
     startTold: (person) => { if (person.sessionId !== undefined) ledger.told(person.sessionId) },
-    remind,
+    remind: (person, sessionId, due, delivery) => {
+      const binding = wechatStates()[person.id]
+      const boundAt = binding?.status === 'bound' && assistantSettings(person).wechatEnabled ? binding.boundAt ?? 0 : undefined
+      return deliverReminders(person.cwd, due, delivery, {
+        boundAt,
+        app: text => submitNote(sessionId, text),
+        chat: text => {
+          if (!robot) throw new Error('WeChat is not connected')
+          robot.send(person.id, text)
+        },
+        now: Date.now,
+        warn: message => warn(`${person.name}: ${message}`),
+      })
+    },
     prepare: prepareFolder,
-    // One moved at start is told at the heartbeat's next look, like one it moves itself.
-    migrate: person => migrateSchedule(person) || movedAtStart.delete(person.id),
     tidy: person => (person.cwd === undefined ? undefined : tidyView(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now())),
-    prune: (person) => {
-      if (person.cwd === undefined) return
-      pruneRecords(workspaceStore(person.cwd), zoneOfFolder(person.cwd), Date.now(), assistantSettings(person).completedTaskDays)
-      const removed = pruneOldFiles(wechatFolder(person.cwd), assistantSettings(person).wechatMediaDays, Date.now())
-      if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${assistantSettings(person).wechatMediaDays} days`)
-      pruneOldFiles(join(person.cwd, ASSISTANT_FOLDER, TEMP_FOLDER), TEMP_DAYS, Date.now())
+    prune: (person, run, now, zone) => {
+      const { completedTaskDays, wechatMediaDays } = assistantSettings(person)
+      pruneRecords(workspaceStore(person.cwd), zone, now, completedTaskDays, run)
+      run('wechat', () => {
+        const removed = pruneOldFiles(wechatFolder(person.cwd), wechatMediaDays, now, inboxDownload)
+        if (removed > 0) ctx.logger.info(`removed ${removed} WeChat file(s) of ${person.name} older than ${wechatMediaDays} days`)
+      })
+      run('temp', () => { pruneOldFiles(join(person.cwd, ASSISTANT_FOLDER, TEMP_FOLDER), TEMP_DAYS, now, temporaryAsset) })
     },
     chatWindow: (person) => {
       if (!chatConnected(person)) return undefined
@@ -676,17 +645,13 @@ export function apply(ctx: Context, config: Config): void {
     warn,
     directory: join(dataDirectory(), 'heartbeat'),
   })
-  const movedAtStart = new Set<string>()
   for (const person of people) {
+    if (!person.sessionId) continue
     try {
       prepareFolder(person)
+      heartbeat.observe(person)
     } catch (error) {
       warn(`could not lay out the assistant folder of ${person.name}: ${String(error)}`)
-    }
-    try {
-      if (migrateSchedule(person)) movedAtStart.add(person.id)
-    } catch (error) {
-      warn(`could not move the schedule of ${person.name}: ${String(error)}`)
     }
   }
   // ---- worker models looked up by the host ----
@@ -723,11 +688,14 @@ export function apply(ctx: Context, config: Config): void {
       const resolved = await host.get('sessionController')?.resolveAgent(person.sessionId)
       if (resolved === undefined || !('agent' in resolved)) return undefined
       const worker = await subagents.startWorker(resolved.agent, run)
+      // A research worker may have entered the catalog during a delegation.
+      // Its report is consumed here, so it cannot be a parallel sibling.
+      replies.removeWorker(resolved.agent.session, worker)
       // The worker runs now: nothing after this may lose it.
       try {
         const store = workspaceStore(person.cwd)
         const title = `更新模型信息：${models.map(model => model.slice(model.indexOf('/') + 1)).join('、')}`
-        const added = editTasks(store.read(TASKS_FILE), { action: 'add', title, detail: '查这些模型擅长和不擅长什么、各档推理强度适合什么活，记进员工模型的说明里。', worker }, Date.now(), undefined, id => taskTracker.stateOf(id))
+        const added = editTasks(store.readForChange(TASKS_FILE), { action: 'add', title, detail: '查这些模型擅长和不擅长什么、各档推理强度适合什么活，记进员工模型的说明里。', worker }, Date.now(), undefined, id => taskTracker.stateOf(id))
         if (added.ok) store.write(TASKS_FILE, added.text)
       } catch (error) {
         warn(`model research: could not file worker ${worker} on the task board of ${person.name}: ${String(error)}`)
@@ -755,10 +723,21 @@ export function apply(ctx: Context, config: Config): void {
     if (due.length > 0) background('balance timer', () => refreshBalance(due))
     watchdog.tick()
     ledger.alive()
-    heartbeat.tick()
   }), 60_000)
   minute.unref?.()
   ctx.effect(() => () => clearInterval(minute))
+
+  // Align the heartbeat with clock minutes even after a late tick or sleep.
+  // Balance and watchdog checks keep their existing elapsed-time cadence.
+  ctx.effect(() => {
+    const tick = guarded(warn, 'heartbeat timer', () => heartbeat.tick())
+    const schedule = (): NodeJS.Timeout => setTimeout(() => {
+      timer = schedule()
+      tick()
+    }, 60_000 - Date.now() % 60_000).unref()
+    let timer = schedule()
+    return () => { clearTimeout(timer); heartbeat.flush() }
+  })
 
   // ---- what earlier versions left among the host's automation tasks ----
   ctx.inject(['schedule'], () => {
@@ -789,6 +768,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     const moved = next.filter(person => assistantSettings(person).sandboxMode !== assistantSettings(people.find(entry => entry.id === person.id)).sandboxMode)
     people = next
+    for (const person of next) heartbeat.observe(person)
     for (const person of moved) {
       const session = person.sessionId === undefined ? undefined : host.get('agents').get(person.sessionId)?.session
       session?.append('sandbox/mode', { mode: assistantSettings(person).sandboxMode })

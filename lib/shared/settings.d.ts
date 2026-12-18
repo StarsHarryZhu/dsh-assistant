@@ -209,6 +209,8 @@ export interface WechatState {
     readonly qr?: string;
     /** When the QR code stops working, epoch milliseconds. */
     readonly expiresAt?: number;
+    /** Stable over connection updates. A new binding must never receive retries from a previous account. */
+    readonly boundAt?: number;
     /** Masked WeChat user id once bound. */
     readonly user?: string;
     /** Plain-language reason for `expired` or `failed`. */

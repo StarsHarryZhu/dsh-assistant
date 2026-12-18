@@ -131,7 +131,7 @@ export class TaskTracker {
     if (folder === undefined) return
     try {
       const store = workspaceStore(folder)
-      const text = store.read(TASKS_FILE)
+      const text = store.readForChange(TASKS_FILE)
       if (text === undefined) return
       const tasks = parseTasks(text)
       let changed = false

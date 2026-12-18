@@ -10,7 +10,7 @@
 
 import { readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { readText, writeText } from '../files.ts'
+import { readOptionalText, readText, writeText } from '../files.ts'
 import { folderName } from '../../shared/settings.ts'
 import { ASSISTANT_FOLDER } from '../../shared/files.ts'
 
@@ -36,6 +36,11 @@ export class RecordStore {
     return readText(join(this.root, path))
   }
 
+  /** Use for read-modify-write operations, where only a missing file can start empty. */
+  readForChange(path: string): string | undefined {
+    return readOptionalText(join(this.root, path))
+  }
+
   /** Replace the file, creating its folder. */
   write(path: string, text: string): void {
     writeText(join(this.root, path), text)
@@ -58,9 +63,19 @@ export class RecordStore {
   /** @returns the names of the Markdown files in a folder, sorted, without the extension. */
   names(folder: string): string[] {
     try {
-      return readdirSync(join(this.root, folder)).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3)).sort()
+      return this.namesForChange(folder)
     } catch {
       return []
+    }
+  }
+
+  /** A failed listing must not mark a daily cleanup as finished. */
+  namesForChange(folder: string): string[] {
+    try {
+      return readdirSync(join(this.root, folder)).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3)).sort()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
     }
   }
 }

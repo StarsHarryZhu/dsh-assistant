@@ -7,6 +7,7 @@
  */
 
 import { useSyncExternalStore } from 'react'
+import { foldersOverlap } from '../shared/files.ts'
 import { ASSISTANT_DEFAULTS, PLUGIN_ID, readPeople, readWechatStates, legacyPreferences, storedSettings } from '../shared/settings.ts'
 import type { AssistantSettings, BoardRequest, Person, SandboxMode, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
 import type { ConfigFormLike, FormSnapshotLike } from './host.ts'
@@ -54,6 +55,13 @@ export function newId(): string {
 /** @returns the stored people as plain objects, for a `set`. */
 function plain(people: readonly Person[]): Record<string, unknown>[] {
   return people.map(person => ({ ...person }))
+}
+
+/** The host can also detect two roots reached through different symbolic links. */
+export function conflictingOwner(view: AssistantsView, person: Person): Person | undefined {
+  const conflicts = view.value.folderConflicts as Record<string, unknown> | undefined
+  return view.people.find(other => other.id === conflicts?.[person.id])
+    ?? view.people.find(other => other.id !== person.id && !!other.cwd && !!person.cwd && foldersOverlap(other.cwd, person.cwd))
 }
 
 /** What the page asks when an assistant is created or renamed. */

@@ -66,7 +66,7 @@ export interface HostNoteLike {
   readonly id: string
   readonly role: 'user'
   readonly content: readonly PromptTextPart[]
-  readonly source: { readonly kind: 'host-note'; readonly plugin: string }
+  readonly source: { readonly kind: 'host-note'; readonly plugin: string; readonly throughQuiet?: true }
 }
 
 /** `ctx.sessionController` (`ApiSessionController` of `@deepseek-ai/dsh-api-session-controller`). */

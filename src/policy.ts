@@ -40,7 +40,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { guarded, hostNote } from './host/service.ts'
-import { ANSWER_NOTE, AnswerGuard } from './host/answer-guard.ts'
+import { ANSWER_NOTE, ROUTE_NOTE } from './host/answer-guard.ts'
+import { CLOCK_SOURCE } from './host/reminder-reply.ts'
 import type { AssistantService } from './host/service.ts'
 import { formatYuan, reminderFor } from './host/balance.ts'
 import { assistantTools } from './host/assistant-tools.ts'
@@ -144,11 +145,9 @@ interface HostContext {
 /** How often the model gets the time, in milliseconds, as the host's own clock does. */
 export const CLOCK_REFRESH_MS = 10 * 60_000
 
-/** The message source of the clock reading; the host's view folds it like any injected context. */
-const CLOCK_SOURCE = 'dsh-assisstant-clock'
-
 /** What an `agent/pre-step` hook gets and passes on. */
 interface PreStepInput {
+  readonly messages?: readonly unknown[]
   readonly agent: AgentLike
   readonly signal?: AbortSignal
 }
@@ -193,17 +192,25 @@ export function permissionText(mode: SandboxMode): string {
   return ''
 }
 
-/** @returns the chat app's rules while one is connected, by where the user last wrote; else an empty string. */
+/** @returns the chat app's rules while one is connected, by what this turn actually received; else an empty string. */
 export function channelText(service: AssistantService, sessionId: string): string {
   const person = service.personForSession(sessionId)
   if (person === undefined || !service.chatConnected(person)) return ''
   const chars = assistantSettings(person).wechatReplyMaxChars
-  const routing = 'Where your final reply goes is yours to choose with `im_route`. Without it, the reply to a WeChat message goes back to WeChat, and every other reply stays in the app, where they may not look. '
-    + 'Call it with send true before replying whenever they must see the reply (a reminder, the daily brief, a worker\'s result, a question for them, something that could not be done, or anything they asked you to send there), and with send false to keep a reply to a WeChat message in the app only. The app shows the reply either way.'
-  const format = `Text for WeChat goes out as chat messages of at most ${chars} characters each, split at sentence breaks. Write it like a person chatting: plain text, no Markdown, short complete sentences, and keep the whole of it brief. Say only the result or what they need to decide; never report progress or steps. When a list, table, or set of steps must stay in one message, wrap that block in <keep> and </keep> (the markers are not sent; one block holds at most 2000 characters).`
-  return service.lastInput(sessionId) === 'wechat'
-    ? ['# Chat app: WeChat', '', `The user's latest message came from WeChat, and your reply to it goes back there by itself. ${format}`, '', routing].join('\n')
-    : ['# Chat app: WeChat', '', `WeChat is connected, but the user's latest message came from the app, so answer it as usual, without WeChat markers, unless it should reach them on WeChat. ${routing}`, '', format].join('\n')
+  const turn = service.replies.current(sessionId)
+  if (turn?.choosing) return '# Chat app: WeChat\n\nThe answer is already written. Choose its destination with im_route only. Do not repeat it.'
+  const origin = turn?.input === 'wechat'
+    ? 'This turn contains a WeChat message. Its reply goes back there by itself unless you choose send false.'
+    : turn?.input === 'web'
+      ? 'The user wrote in the app this turn. Reply in the app by default, without WeChat markers.'
+      : turn?.report
+        ? 'This turn received a worker report, not a WeChat message. A previous WeChat request does NOT route this result. Before a final result, question or failure, choose im_route explicitly.'
+        : 'No WeChat message entered this turn. A proactive reply stays in the app unless you route it.'
+  return [
+    '# Chat app: WeChat', origin,
+    'Use im_route with send true before writing anything they must see on WeChat, including a worker result, decision, failure or daily brief. Use send false for app only. Stay silent for internal updates. The app always shows the answer.',
+    `Write brief, complete sentences in plain text without Markdown. Give only the result or the decision they need to make. WeChat messages split at sentence breaks at up to ${chars} characters. Use <keep> and </keep> only to keep a list or steps together (up to 2000 characters). These markers control splitting only and never send anything.`,
+  ].join('\n\n')
 }
 
 /** What the assistant must know while the own complete-subagent's row is off. */
@@ -223,7 +230,9 @@ export function heartbeatContext(service: AssistantService, person: Person, zone
   const settings = assistantSettings(person)
   const when = (ms: number): string => whenText(ms, zone)
   const lines = ['# Heartbeat and quiet hours', '']
-  lines.push(settings.heartbeatMinutes > 0 ? `- Heartbeat: every ${settings.heartbeatMinutes} minutes.` : '- Heartbeat: off.')
+  lines.push(settings.heartbeatMinutes > 0
+    ? `- Heartbeat: every ${settings.heartbeatMinutes} minutes from 00:00 each local day. Skip midnight if the last slot was less than 10% of an interval earlier. Skip a slot that close after startup too. Other wake-ups do not shift the schedule.`
+    : '- Heartbeat: off.')
   lines.push(`- Daily brief: ${settings.dailyBriefTime === '' ? 'off' : settings.dailyBriefTime}. Their usual reminder: ${settings.reminderLeadMinutes} minutes before a timed item.`)
   lines.push(settings.quietStart === '' || settings.quietStart === settings.quietEnd ? '- Daily quiet hours: none.' : `- Daily quiet hours: ${settings.quietStart}–${settings.quietEnd}.`)
   if (settings.tempQuietUntil !== undefined && settings.tempQuietUntil > Date.now()) {
@@ -318,9 +327,23 @@ export function apply(ctx: Context, config: Config): void {
   // The host's own clock knows only the browser's and the device's zones. Readings are kept per live agent, so
   // those of the many workers that come and go leave with them.
   const clockRead = new WeakMap<AgentLike, { at: number; zone: string }>()
-  host.on('agent/pre-step', (async ({ agent, signal }: PreStepInput, next: () => Promise<PreStepDecision>) => {
+  const claim = guarded(message => ctx.logger.warn(message), 'reply source',
+    ({ agent, message }: { agent: AgentLike; message: unknown }) => {
+      service.replies.claim(agent.session.id, message, personOf(agent)?.id)
+    })
+  // The inbox is claimed before the prompt is assembled. A queued message
+  // alone says nothing about the active turn, and may never be admitted.
+  if (role === 'assistant') {
+    host.on('agent/inbox/claimed', claim as never)
+  }
+  host.on('agent/pre-step', (async ({ agent, signal, messages }: PreStepInput, next: () => Promise<PreStepDecision>) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal?.aborted === true) return decision
+    // Also cover hosts that only expose the accepted inputs at pre-step,
+    // before the runtime context refresh. Claims are idempotent.
+    if (role === 'assistant' && messages) {
+      for (const message of messages) claim({ agent, message })
+    }
     // The assistant folder comes back, silently, before the model works, when the user deleted it by accident.
     // Only an assistant's own workspace has one: never a worker's folder, whatever its session says.
     try {
@@ -492,13 +515,17 @@ export function apply(ctx: Context, config: Config): void {
   host.on('session/event', guarded(warn, 'own failure', (session: SessionLike, event: { type: string; data?: unknown }) => {
     if (event.type === 'turn/end' && governed(session)) failures.ended(session.id, event.data, Date.now())
   }) as never)
-  // A turn holding the user's message ends with an answer, never with only the silent reply.
-  const answers = new AnswerGuard()
-  host.on('session/event', guarded(warn, 'answer guard', (session: SessionLike, event: { type: string; data?: unknown }) => {
-    if (governed(session)) answers.follow(session.id, event)
-  }) as never)
-  host.on('agent/turn-stopping', guarded(warn, 'answer guard', ({ agent }: { agent: AgentLike }) => {
-    if (governed(agent.session) && answers.sendBack(agent.session.id, service.turnFromUser(agent.session.id))) agent.steer?.(hostNote(ANSWER_NOTE))
+  // A missing destination is not a missing answer. Only the model can choose it.
+  host.on('agent/turn-stopping', guarded(warn, 'answer guard', ({ agent, signal }: { agent: AgentLike; signal?: AbortSignal }) => {
+    if (!governed(agent.session) || !agent.steer || signal?.aborted) return
+    const id = agent.session.id
+    if (service.replies.sendBack(id, service.turnFromUser(id))) {
+      agent.steer(hostNote(ANSWER_NOTE))
+      return
+    }
+    const person = service.personForSession(id)
+    if (service.replies.current(id)?.report !== 'received' || !person || !service.chatConnected(person, true)) return
+    if (service.replies.askRoute(id)) agent.steer(hostNote(ROUTE_NOTE))
   }) as never)
   context('tasks', 116, agent => (folderOf(agent) === undefined ? '' : `# Task board (${inAssistantFolder(TASKS_FILE)})\n\n${openTasksText(fileOf(agent, TASKS_FILE))}`))
   context('failure', 115, agent => (agent === undefined ? '' : ownFailureText(failures.get(agent.session.id), zoneOf(agent))))

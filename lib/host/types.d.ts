@@ -60,6 +60,7 @@ export interface HostNoteLike {
     readonly source: {
         readonly kind: 'host-note';
         readonly plugin: string;
+        readonly throughQuiet?: true;
     };
 }
 /** `ctx.sessionController` (`ApiSessionController` of `@deepseek-ai/dsh-api-session-controller`). */

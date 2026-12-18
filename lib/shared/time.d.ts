@@ -95,3 +95,17 @@ export declare function calendarWindow(now: number, zone: string): {
     readonly from: string;
     readonly to: string;
 };
+/**
+ * @param settings - the assistant's quiet hours.
+ * @param time - a local `HH:MM`.
+ * @returns whether that time of day falls in the daily quiet hours.
+ */
+export declare function inDailyQuiet(settings: {
+    quietStart: string;
+    quietEnd: string;
+}, time: string): boolean;
+export declare function heartbeatSlots(settings: {
+    heartbeatMinutes: number;
+    quietStart: string;
+    quietEnd: string;
+}): readonly string[];

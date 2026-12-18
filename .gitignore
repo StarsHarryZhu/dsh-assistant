@@ -26,6 +26,8 @@ pnpm-debug.log*
 # --- Local assistant memory -------------------------------------------------
 # Private notes for one machine's coding assistant; never part of the package.
 .claude/
+/plan/
+/adv/
 
 # --- Editors and operating system ------------------------------------------
 .idea/

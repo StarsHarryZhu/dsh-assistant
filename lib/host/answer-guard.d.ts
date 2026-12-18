@@ -1,33 +1,47 @@
 /**
- * A turn that holds a message from the user ends with an answer in words, never
- * with only the silent reply (the user's rule, 2026-12-11). The policy follows
- * each assistant conversation's messages and, when such a turn is about to stop
- * without an answer, steers it back once (`agent/turn-stopping`, which the host
- * awaits before a turn closes and which it skips for a turn that failed or was
- * stopped). A turn that answered and then ended on the silent reply, as one does
- * when a worker's request came in after the answer, is left alone: the answer
- * stands, and im-robot sends it to WeChat.
+ * The current assistant turn, from inbox claim through delivery. Claims arrive
+ * before prompt assembly. Only committed inputs count for permissions. A
+ * missing answer and a missing worker-result destination are different cases:
+ * the latter only asks the model to choose, never sends on its behalf.
  * @module dsh-assisstant/host/answer-guard
  */
-/** What the assistant is told when it would leave the user's message unanswered. */
+import type { InputChannel } from './service.ts';
 export declare const ANSWER_NOTE = "[assistant-system] This turn holds a message from the user, and you have not answered it: answer it now, in words. [silent] is never a reply to the user.";
-/** Follows the turns of assistant conversations. */
+export declare const ROUTE_NOTE = "[assistant-system] The worker result above is already written in the app. No WeChat message entered this turn, so it will NOT go to WeChat by itself. Call only im_route once now: send true if they should receive that answer there, false to keep it in the app. Do not repeat or rewrite the answer, update the board or do more work. If another step is required after the call, reply exactly [silent].";
+interface OpenTurn {
+    input?: InputChannel;
+    fromUser?: boolean;
+    throughQuiet?: boolean;
+    report?: 'claimed' | 'received';
+    otherNote?: boolean;
+    answered?: boolean;
+    final?: boolean;
+    sentBack?: boolean;
+    routed?: boolean;
+    routeAsked?: boolean;
+    choosing?: boolean;
+    launched?: Set<string>;
+    pending?: Set<Set<string>>;
+}
 export declare class AnswerGuard {
     private readonly turns;
-    /**
-     * Take one session event of an assistant conversation.
-     * @param sessionId - the conversation.
-     * @param event - its type and data.
-     */
+    private readonly siblings;
+    current(sessionId: string): Readonly<OpenTurn> | undefined;
+    close(sessionId: string): void;
+    /** Stop waiting for a settled worker or one started by the host itself. */
+    removeWorker(session: object, child: string): Set<string> | undefined;
+    /** Preview this step's inputs, never messages still queued for a later turn. */
+    claim(sessionId: string, message: unknown, bindingId?: string): void;
+    /** Follow authoritative events. Previewing a claim alone cannot grant a quiet-hours exception. */
     follow(sessionId: string, event: {
         type: string;
         data?: unknown;
-    }): void;
-    /**
-     * Whether a turn about to stop must be sent back to answer; true at most once a turn.
-     * @param sessionId - the conversation.
-     * @param fromUser - its running turn holds a message from the user.
-     * @returns true when it holds one, has no answer yet, and was not sent back already.
-     */
+    }, bindingId?: string, session?: object): void;
+    /** Mark only a successful decision (including app-only and deferred delivery). */
+    routed(sessionId: string): void;
+    /** Ask once per unanswered user input, including a new message in the same turn. */
     sendBack(sessionId: string, fromUser: boolean): boolean;
+    /** Only a final, standalone worker result can need a destination check. */
+    askRoute(sessionId: string): boolean;
 }
+export {};

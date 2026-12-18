@@ -10,6 +10,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - Every path stays inside the assistant folder `.assistant/` of the workspace: fixed file names, or a name passed through `namedFile`. A store's root is that folder, never the workspace itself (`workspaceStore`).
 - Format modules are pure, text in and text out; only `store.ts` touches files. A format edits line by line, so hand-written lines survive.
 - A tool call reads, edits, and writes without yielding, so calls in this process cannot overwrite each other; writes go through a temporary file.
+- Use `readForChange` and `namesForChange` for edits and cleanup. Only a missing file or folder can start empty. Propagate other read failures so the old data survives.
 - Tool results are `{ ok, message }` in English, since only the model reads them; a refusal is a normal result the model can act on, not a thrown error.
 - What the model keeps for itself is in English: `profile.md`, `persona.md`, and project goals, status, to-dos, and notes. Schedule titles and descriptions, list items, memos, and log entries stay in the user's own words, because they are shown or read back to them; the formats of `ddl.md` and of list lines are unchanged for the same reason, and so is a reminder's prompt, which the automation page shows.
 - The profile has no member list. Its form of address holds only what the user asked for in chat: the assistant's settings are the starting point, and this overrides them.
@@ -26,7 +27,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - `tools.ts` — the fourteen tool definitions: `add_schedule`, `delete_schedule`, `add_schedule_reminder`, `update_schedule_reminder`, `delete_schedule_reminder`, `list_update`, `memo_set`, `log_add`, `project_update`, `recall` for both roles, `record_delete`, `profile_set`, `persona_set`, `task_set` for the assistant.
 - `store.ts` — one user's files: reads, atomic writes, name-safe paths, through the host's `files.ts`.
 - `text.ts` — shared line edits: sections, insertion, one-line text, matching by name.
-- `calendar.ts` — edits of `schedule.json` (its shapes belong to `shared/schedule-store.ts`): add an item with its reminders, delete one, add, change, or delete a reminder, mark reminders sent, prune (dated items stay until they ended before the first of last month, repeating ones until they stopped before it); the reminders due at a look, the view the assistant reads, and the items of an old `ddl.md`.
+- `calendar.ts` — edits of `schedule.json` (its shapes belong to `shared/schedule-store.ts`): add or atomically replace an item with its reminders, delete one, add, change, or delete a reminder, mark reminders sent, prune (dated items stay until they ended before the first of last month, repeating ones until they stopped before it); the reminders due at a look, the view the assistant reads, and the items of an old `ddl.md`.
 - `lists.ts` — `lists/<name>.md`: groups of things ticked off.
 - `memos.ts` — `memo.md`: named facts, a new value replacing the old.
 - `logs.ts` — `logs/<name>.md`: dated entries that keep their history.

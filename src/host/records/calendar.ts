@@ -6,13 +6,14 @@
  * @module dsh-assisstant/host/records/calendar
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import { CLOCK_TIME, addDays, calendarWindow, local, whenText, zonedToUtc } from '../../shared/time.ts'
 import { describeEntry, isAllDay, occurrenceEnd, occursOn, parseDdl } from '../../shared/ddl.ts'
 import type { DdlEntry, Repeat, RepeatRule } from '../../shared/ddl.ts'
-import { parseSchedule, scheduleIds, writeSchedule } from '../../shared/schedule-store.ts'
+import { MAX_MINUTES_BEFORE, SCHEDULE_VERSION, scheduleItems, scheduleIds, writeSchedule } from '../../shared/schedule-store.ts'
 import type { Reminder, ScheduleItem } from '../../shared/schedule-store.ts'
 import { newTaskId, taskIdOf } from '../../shared/tasks.ts'
-import { remindAt } from '../quiet.ts'
+import { quietSpanAt, remindAt } from '../quiet.ts'
 import type { QuietSettings } from '../quiet.ts'
 import { matching, oneLine } from './text.ts'
 
@@ -31,9 +32,6 @@ export const MAX_REMINDER_TEXT = 1000
 /** The longest an item's description may be, in characters. */
 export const MAX_DESCRIPTION_CHARS = 500
 
-/** The longest a reminder may come before its item: 30 days, in minutes. */
-const MAX_MINUTES_BEFORE = 30 * 1440
-
 /** How many days ahead repeating items are looked at, beyond a reminder's lead. */
 const REPEAT_HORIZON_DAYS = 2
 
@@ -44,6 +42,8 @@ export type RepeatName = RepeatRule['kind']
 
 /** A new item, in the user's local time. */
 export interface CalendarItem {
+  /** Atomic delete-and-add, keyed by the original item id. */
+  readonly replaceId?: string
   readonly title: string
   readonly kind: string
   readonly description?: string | undefined
@@ -88,6 +88,35 @@ function validDate(text: string): boolean {
   const [year, month, day] = text.split('-').map(Number) as [number, number, number]
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+/** Readers can skip broken entries for display. Writers must account for every field and id. */
+export function scheduleForChange(text: string | undefined): ScheduleItem[] {
+  if (text === undefined) return []
+  const invalid = new Error('Cannot safely update schedule.json. Check its format, version and duplicate IDs. The original file was left intact.')
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw invalid
+  }
+  if (parsed?.version !== SCHEDULE_VERSION || !Array.isArray(parsed.items)
+    || Object.keys(parsed).some(key => key !== 'version' && key !== 'items')) throw invalid
+  const items = scheduleItems(parsed)
+  if (items.length !== parsed.items.length || scheduleIds(items).size !== items.reduce((n, item) => n + 1 + item.reminders.length, 0)) throw invalid
+  for (const [index, item] of items.entries()) {
+    const raw = parsed.items[index]
+    // The previous format stored description as note. Permit only lossless conversions.
+    if (raw.note !== undefined && raw.description === undefined) {
+      raw.description = raw.note
+      delete raw.note
+    }
+    if (raw.reminders === undefined) raw.reminders = []
+    if (!isDeepStrictEqual(raw, item)) throw invalid
+    if ((item.repeat?.from && !validDate(item.repeat.from)) || (item.repeat?.until && !validDate(item.repeat.until))) throw invalid
+    if (!item.repeat && item.start === undefined && item.reminders.some(r => r.minutesBefore !== undefined)) throw invalid
+  }
+  return items
 }
 
 /** @returns the first thing wrong with the given dates and times, if any. */
@@ -158,13 +187,16 @@ function momentOf(reminder: Reminder, event: number): number {
 }
 
 /** @returns the instants a reminder could be due for, near now: its item's occurrences (or its own instant). */
-function eventsOf(item: ScheduleItem, reminder: Reminder, now: number, zone: string): number[] {
+function eventsOf(item: ScheduleItem, reminder: Reminder, now: number, zone: string, since?: number): number[] {
   if (item.repeat === undefined) return [item.start ?? reminder.at as number]
   const { repeat } = item
   const today = local(now, zone).iso
-  const days = REPEAT_HORIZON_DAYS + Math.ceil((reminder.minutesBefore ?? 0) / 1440)
+  const lead = (reminder.minutesBefore ?? 0) * MINUTE_MS
+  const days = REPEAT_HORIZON_DAYS + Math.ceil(lead / 86_400_000)
+  // Jump close to the event implied by the lead, with room for daily quiet hours and DST.
+  const first = since === undefined ? -1 : Math.max(-1, Math.floor((since + lead - now) / 86_400_000) - 2)
   const events: number[] = []
-  for (let offset = -1; offset <= days; offset += 1) {
+  for (let offset = first; offset <= days; offset += 1) {
     const day = addDays(today, offset)
     if (occursOn(repeat, day)) events.push(zonedToUtc(day, repeat.time ?? '00:00', zone))
   }
@@ -181,6 +213,9 @@ function sendAt(reminder: Reminder, event: number, quiet: QuietSettings, zone: s
 export interface DueReminder {
   /** What it is remembered by once sent: the reminder and the moment it was meant for. */
   readonly key: string
+  readonly intendedAt: number
+  /** Delivery time after adjusting for quiet hours. */
+  readonly at: number
   readonly item: ScheduleItem
   readonly reminder: Reminder
 }
@@ -193,23 +228,35 @@ export interface DueReminder {
  * @param now - this look.
  * @param zone - the user's IANA zone.
  * @param sent - whether a key was already sent.
+ * @param retries - previously attempted occurrences whose retry minute has arrived.
  * @returns them in time order.
  */
-export function dueReminders(items: readonly ScheduleItem[], quiet: QuietSettings, from: number, now: number, zone: string, sent: (key: string) => boolean): DueReminder[] {
-  const due: (DueReminder & { at: number })[] = []
+export function dueReminders(items: readonly ScheduleItem[], quiet: QuietSettings, from: number, now: number, zone: string, sent: (key: string) => boolean, retries?: ReadonlySet<string>): DueReminder[] {
+  const due: DueReminder[] = []
+  // Temporary quiet can merge into daily quiet. Only look back through it while
+  // its end could still move an older reminder into this check.
+  const until = quiet.tempQuietUntil
+  const span = until === undefined ? undefined : quietSpanAt(quiet, until - 1, zone)
+  const earliest = span && span.end > from ? Math.min(span.start, from) : from
+  const retryIds = retries?.size ? new Set(Array.from(retries, key => key.slice(0, key.lastIndexOf('|')))) : undefined
   for (const item of items) {
     for (const reminder of item.reminders) {
       if (reminder.sentAt !== undefined) continue
-      for (const event of eventsOf(item, reminder, now, zone)) {
-        // One that leads an occurrence that has begun is of no use any more, as after the computer slept through it.
-        if (reminder.minutesBefore !== undefined && event + MINUTE_MS < now) continue
-        const key = `${reminder.id}|${momentOf(reminder, event)}`
+      const since = retryIds?.has(reminder.id) ? undefined : reminder.throughQuiet ? from : earliest
+      for (const event of eventsOf(item, reminder, now, zone, since)) {
+        const intendedAt = momentOf(reminder, event)
+        const key = `${reminder.id}|${intendedAt}`
+        const retry = retries?.has(key) === true
+        // Keep the first attempt's deadline. A failed handoff gets the whole
+        // following clock minute so timer jitter cannot eliminate its retry.
+        if (reminder.minutesBefore !== undefined && event + MINUTE_MS < now
+          && (!retry || Math.floor(now / MINUTE_MS) > Math.floor(event / MINUTE_MS) + 1)) continue
         const at = sendAt(reminder, event, quiet, zone)
-        if (at > from && at <= now && !sent(key)) due.push({ key, item, reminder, at })
+        if ((at > from || retry) && at <= now && !sent(key)) due.push({ key, intendedAt, item, reminder, at })
       }
     }
   }
-  return due.sort((a, b) => a.at - b.at).map(({ key, item, reminder }) => ({ key, item, reminder }))
+  return due.sort((a, b) => a.at - b.at)
 }
 
 /** @returns how a reminder reads to the model: "#r1c2 30 min before (11/05 周四 14:00) · app + WeChat: "…"". */
@@ -316,7 +363,11 @@ export function addSchedule(text: string | undefined, item: CalendarItem, remind
   if (invalid !== undefined) return { ok: false, message: invalid }
   const title = oneLine(item.title)
   if (title === '') return { ok: false, message: 'The title is empty.' }
-  const items = parseSchedule(text)
+  const items = scheduleForChange(text)
+  const replacing = item.replaceId === undefined ? undefined : taskIdOf(item.replaceId)
+  if (item.replaceId !== undefined && (!replacing || !items.some(entry => entry.id === replacing))) {
+    return { ok: false, message: 'No item has that #id. Check the current schedule. Nothing was changed.' }
+  }
   const description = item.description === undefined ? '' : oneLine(item.description)
   if ([...description].length > MAX_DESCRIPTION_CHARS) return { ok: false, message: `A description holds at most ${MAX_DESCRIPTION_CHARS} characters, so nothing was recorded. Keep what matters for the item; longer material goes in a memo or a project.` }
   const base = { id: freshId(items, random), title, kind: item.kind, ...(description === '' ? {} : { description }) }
@@ -345,7 +396,7 @@ export function addSchedule(text: string | undefined, item: CalendarItem, remind
     sentences.push(`Reminder #${reminder.id}: ${sendSentence(made, reminder, ctx)}`)
   }
   made = { ...made, reminders: added }
-  return { ok: true, text: writeSchedule([...items, made]), item: made, sentences }
+  return { ok: true, text: writeSchedule([...items.filter(entry => entry.id !== replacing), made]), item: made, sentences }
 }
 
 /**
@@ -357,7 +408,7 @@ export function addSchedule(text: string | undefined, item: CalendarItem, remind
  * @returns the outcome, with the item as it was.
  */
 export function deleteSchedule(text: string | undefined, match: string, on: string | undefined, zone: string): ScheduleResult {
-  const items = parseSchedule(text)
+  const items = scheduleForChange(text)
   const found = findItem(items, match, on, zone)
   if (typeof found === 'string') return { ok: false, message: found }
   return { ok: true, text: writeSchedule(items.filter(item => item !== found)), item: found }
@@ -378,7 +429,7 @@ export type ReminderEdit =
  * @returns the outcome, with the item and the reminder, and when it will be sent.
  */
 export function editReminder(text: string | undefined, edit: ReminderEdit, ctx: ReminderContext, random: () => number = Math.random): ScheduleResult & { readonly sentence?: string } {
-  const items = parseSchedule(text)
+  const items = scheduleForChange(text)
   let item: ScheduleItem
   let old: Reminder | undefined
   if (edit.action === 'add') {
@@ -420,12 +471,16 @@ export function editReminder(text: string | undefined, edit: ReminderEdit, ctx: 
  * @returns the new text, or undefined when none of them is there.
  */
 export function markSent(text: string | undefined, ids: readonly string[], at: number): string | undefined {
-  const items = parseSchedule(text)
+  return markSentItems(scheduleForChange(text), new Set(ids), at)
+}
+
+/** A delayed acknowledgement must only apply to the version that entered the queue. */
+export function markSentItems(items: readonly ScheduleItem[], ids: ReadonlySet<string>, at: number): string | undefined {
   let changed = false
   const next = items.map((item) => {
-    if (item.repeat !== undefined || !item.reminders.some(reminder => ids.includes(reminder.id))) return item
+    if (item.repeat !== undefined || !item.reminders.some(reminder => ids.has(reminder.id))) return item
     changed = true
-    return { ...item, reminders: item.reminders.map(reminder => (ids.includes(reminder.id) ? { ...reminder, sentAt: at } : reminder)) }
+    return { ...item, reminders: item.reminders.map(reminder => (ids.has(reminder.id) ? { ...reminder, sentAt: at } : reminder)) }
   })
   return changed ? writeSchedule(next) : undefined
 }
@@ -440,7 +495,7 @@ export function markSent(text: string | undefined, ids: readonly string[], at: n
  * @returns the new text, or undefined when nothing is over.
  */
 export function pruneSchedule(text: string | undefined, now: number, zone: string): string | undefined {
-  const items = parseSchedule(text)
+  const items = scheduleForChange(text)
   const { from } = calendarWindow(now, zone)
   const keepFrom = zonedToUtc(from, '00:00', zone)
   const kept = items.filter(item => (item.repeat?.until ?? from) >= from && (item.start === undefined || (item.end ?? item.start) >= keepFrom))

@@ -4,8 +4,8 @@
  * conversation with one note when something is due:
  *
  * - the daily brief at its set time, every day, even when today is free;
- * - a timed item's reminder at its lead time, read from `ddl.md` each time, so a
- *   changed or cancelled item needs nothing kept in step;
+ * - a reminder read from `schedule.json`, sent as written without the model
+ *   when it is the only input, including on WeChat if configured,
  * - a wake-up the model set for itself (`wake_after`);
  * - the heartbeat itself every `heartbeatMinutes`, which reaches the model only
  *   while `heartbeatIdleWake` is on when nothing else is due;
@@ -37,13 +37,15 @@ import { join } from 'node:path'
 import { readJson, writeJson } from './files.ts'
 import { assistantSettings, folderName } from '../shared/settings.ts'
 import type { AssistantSettings, Person } from '../shared/settings.ts'
-import { CLOCK_TIME, addDays, local, weekdayOf, whenText } from '../shared/time.ts'
+import { CLOCK_TIME, heartbeatSlots, addDays, local, weekdayOf, whenText, zonedToUtc } from '../shared/time.ts'
 import { todayItems } from '../shared/ddl.ts'
 import { nudgeAt, quietSpanAt } from './quiet.ts'
 import { ASSISTANT_FOLDER, CALENDAR_FILE } from '../shared/files.ts'
 import { parseSchedule } from '../shared/schedule-store.ts'
+import type { Delivery, Receipt } from './reminder-delivery.ts'
 import { dueReminders } from './records/calendar.ts'
 import type { DueReminder } from './records/calendar.ts'
+import type { RunCleanup } from './records/tidy.ts'
 import type { ScheduleLike } from './types.ts'
 import { startLines } from './unfinished.ts'
 import type { StartReport } from './unfinished.ts'
@@ -84,19 +86,23 @@ export interface BeatNote {
 
 /** What is kept about one assistant between ticks and restarts. */
 interface HeartbeatState {
-  /** Up to when reminders have been looked at. */
+  /** Up to when reminders and regular clock slots have been checked. */
   lastCheckedAt?: number
-  lastBeatAt?: number
+  /** The last startup wake, for suppressing only a nearby regular heartbeat. */
+  lastStartAt?: number
   /** The local date of the latest daily brief. */
   briefDate?: string
   /** The local date the chat inbox and the records were last cleared of what is over. */
   prunedDate?: string
+  /** Failed categories only. A new local day starts a fresh pass. */
+  pruneRetry?: { date: string; at: number; jobs: string[] }
   /** The local date the model was last asked to tidy the records. */
   tidiedDate?: string
   /** The close of the chat reply window the user was last asked to keep open. */
   nudgedFor?: number
-  /** Reminders already sent: reminder id and the moment it was for → that moment. */
+  /** Reminder id and intended moment → the later of that moment and successful handoff. */
   reminded: Record<string, number>
+  receipts: Record<string, Receipt>
   /** The schedule moved from `ddl.md`, and the model is still to be told. */
   migrated?: true
   wakes: WakeRequest[]
@@ -121,15 +127,13 @@ export interface HeartbeatDeps {
    * Send a note into the assistant conversation.
    * @param reachQuiet - quiet hours are on, and the turn may reach the user in them.
    */
-  sendNote(sessionId: string, text: string, reachQuiet: boolean): void
+  sendNote(sessionId: string, text: string, reachQuiet: boolean): void | Promise<void>
   /** Send reminders whose time has come, word for word, without the model: in the app, and on WeChat for those that say so. */
-  remind?(person: Person, sessionId: string, due: readonly DueReminder[]): void
+  remind?(person: Person & { cwd: string }, sessionId: string, due: readonly DueReminder[], delivery: Delivery): void | Promise<string[]>
   /** Make the assistant folder where it is missing; called first on every look, so one deleted by accident comes back within a minute. */
   prepare?(person: Person): void
-  /** Move a Markdown schedule from earlier versions into `schedule.json`; true when it did now. */
-  migrate?(person: Person): boolean
-  /** Remove the assistant's old chat inbox files and the records that are over; called once a day. */
-  prune?(person: Person): void
+  /** Remove expired files and records. The supplied runner tracks each category. */
+  prune?(person: Person & { cwd: string }, run: RunCleanup, now: number, zone: string): void
   /** What the records hold, for the model to tidy; undefined when nothing is recorded. */
   tidy?(person: Person): string | undefined
   /** What this assistant is still to be told after a start of the app; undefined when nothing. */
@@ -149,10 +153,36 @@ export interface HeartbeatDeps {
 
 const MINUTE_MS = 60_000
 
-/** A tick can run a little early; a beat that is this close counts as due. */
-const BEAT_TOLERANCE_MS = 5000
+/**
+ * First regular heartbeat strictly after an instant in the assistant's zone.
+ * Rebuild the same wall-clock times every day. Only midnight can be too close
+ * to yesterday's final slot. Skips never shift later times.
+ */
+export function nextHeartbeat(settings: AssistantSettings, zone: string, after: number, lastStartAt?: number): number | undefined {
+  const interval = settings.heartbeatMinutes
+  const slots = heartbeatSlots(settings)
+  // For example, a daily midnight beat can be entirely inside quiet hours.
+  if (!slots.length) return undefined
+  const from = local(after, zone)
+  for (let date = from.iso; ; date = addDays(date, 1)) {
+    for (const time of slots) {
+      if (date === from.iso && time <= from.time) continue
+      const at = zonedToUtc(date, time, zone)
+      // Skip nonexistent local times and use only the first copy of a repeated time.
+      const actual = local(at, zone)
+      if (at <= after || actual.iso !== date || actual.time !== time) continue
+      if (lastStartAt !== undefined && at > lastStartAt && (at - lastStartAt) * 10 < interval * MINUTE_MS) continue
+      const until = settings.tempQuietUntil
+      if (until !== undefined && at >= (settings.tempQuietFrom ?? 0) && at < until) {
+        // Jump directly to the first eligible minute, even for multi-day quiet periods.
+        return nextHeartbeat(settings, zone, Math.ceil(until) - 1, lastStartAt)
+      }
+      return at
+    }
+  }
+}
 
-/** How long a sent reminder is remembered after the moment it was for. */
+/** Minimum retention after a successful handoff, including catch-up after a long sleep. */
 const REMINDED_KEEP_MS = 86_400_000
 
 /** Most wake-ups one assistant may have waiting. */
@@ -176,8 +206,8 @@ export interface NoteParts {
   readonly zone: string
   /** The heartbeat's number; undefined between two heartbeats, as for the wake-up after a start or one through quiet hours. */
   readonly beat?: number | undefined
-  /** When the next heartbeat comes, or undefined when they are off. */
-  readonly nextBeat: number | undefined
+  /** Next regular heartbeat, null when all slots are quiet, undefined when off. */
+  readonly nextBeat: number | null | undefined
   /** Set for the daily brief: today's labels, empty when today is free. */
   readonly brief?: readonly string[] | undefined
   /** Set once after the schedule moved from `ddl.md`: the usual reminder lead, in minutes. */
@@ -202,7 +232,9 @@ export interface NoteParts {
  */
 export function heartbeatText(parts: NoteParts): string {
   const { iso, time } = local(parts.now, parts.zone)
-  const next = parts.nextBeat === undefined ? 'Heartbeats are off.' : `Next heartbeat around ${whenText(parts.nextBeat, parts.zone)}.`
+  const next = parts.nextBeat === undefined ? 'Heartbeats are off.'
+    : parts.nextBeat === null ? 'All regular heartbeats fall in quiet hours.'
+      : `Next heartbeat around ${whenText(parts.nextBeat, parts.zone)}.`
   const lines = [`${SYSTEM_PREFIX} ${parts.beat === undefined ? 'Wake-up.' : `Heartbeat ${parts.beat}.`} Local time ${iso} ${weekdayOf(iso)} ${time} (${parts.zone}). ${next}`]
   const notes = parts.notes ?? []
   const due = parts.brief !== undefined || parts.wakes.length > 0 || parts.migrated !== undefined
@@ -245,7 +277,8 @@ function readState(value: unknown): HeartbeatState {
   const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
   const number = (field: unknown): number | undefined => (typeof field === 'number' && Number.isFinite(field) ? field : undefined)
   const lastCheckedAt = number(record.lastCheckedAt)
-  const lastBeatAt = number(record.lastBeatAt)
+  const lastStartAt = number(record.lastStartAt)
+  const retry = record.pruneRetry as HeartbeatState['pruneRetry']
   const reminded = record.reminded !== null && typeof record.reminded === 'object' ? record.reminded as Record<string, number> : {}
   const wakes = (Array.isArray(record.wakes) ? record.wakes as WakeRequest[] : [])
     .filter(wake => typeof wake?.id === 'string' && typeof wake.at === 'number' && typeof wake.reason === 'string')
@@ -255,13 +288,17 @@ function readState(value: unknown): HeartbeatState {
     .map(note => ({ id: note.id, beat: note.beat, text: note.text }))
   return {
     ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
-    ...(lastBeatAt === undefined ? {} : { lastBeatAt }),
+    ...(lastStartAt === undefined ? {} : { lastStartAt }),
     ...(typeof record.briefDate === 'string' ? { briefDate: record.briefDate } : {}),
     ...(typeof record.prunedDate === 'string' ? { prunedDate: record.prunedDate } : {}),
+    ...(typeof retry?.date === 'string' && Number.isFinite(retry.at) && Array.isArray(retry.jobs)
+      && retry.jobs.every(name => typeof name === 'string') ? { pruneRetry: retry } : {}),
     ...(typeof record.tidiedDate === 'string' ? { tidiedDate: record.tidiedDate } : {}),
     ...(number(record.nudgedFor) === undefined ? {} : { nudgedFor: number(record.nudgedFor) }),
     ...(record.migrated === true ? { migrated: true } : {}),
     reminded,
+    receipts: Object.fromEntries(Object.entries((record.receipts ?? {}) as Record<string, Receipt>)
+      .filter(([, r]) => Number.isFinite(r?.attemptedAt) && Number.isFinite(r?.retryAt))),
     wakes,
     beats: number(record.beats) ?? 0,
     notes,
@@ -272,7 +309,43 @@ function readState(value: unknown): HeartbeatState {
 export class Heartbeat {
   private readonly states = new Map<string, HeartbeatState>()
 
+  private readonly inFlight = new Set<HeartbeatState>()
+  private readonly savedThrough = new Map<string, number>()
+
   constructor(private readonly deps: HeartbeatDeps) {}
+
+  /** Start the checking window as soon as a conversation exists, before the first minute boundary. */
+  observe(person: Person): void {
+    if (!person.sessionId || !person.cwd) return
+    const state = this.stateOf(person.id)
+    if (state.lastCheckedAt !== undefined) return
+    const now = this.deps.now()
+    const today = local(now, this.deps.zoneFor(person))
+    if (briefPassed(assistantSettings(person), today.time)) state.briefDate = today.iso
+    state.lastCheckedAt = now
+    this.save(person.id)
+  }
+
+  /** Only a moving cursor can wait. Everything affecting delivery is persisted immediately. */
+  flush(): void {
+    for (const [id, state] of this.states) {
+      if (this.savedThrough.get(id) !== state.lastCheckedAt) this.save(id)
+    }
+  }
+
+  /** Keep the timer synchronous, but consume work only after its handoff. */
+  private submit<T>(person: Person, state: HeartbeatState, request: T | Promise<T>, commit: (value: T) => void): void {
+    if (!(request instanceof Promise)) {
+      commit(request)
+      return
+    }
+    this.inFlight.add(state)
+    void request.then(value => {
+      if (this.states.get(person.id) === state) commit(value)
+    }).catch((error: unknown) => {
+      this.deps.warn(`Could not deliver ${person.name}'s scheduled work: ${String(error)}`)
+    }).finally(() => this.inFlight.delete(state))
+  }
 
   private pathOf(personId: string): string {
     return join(this.deps.directory, `${folderName(personId)}.json`)
@@ -287,9 +360,18 @@ export class Heartbeat {
     return state
   }
 
+  /** The migration must stop if its notification cannot survive a restart. */
+  recordImport(person: Person): void {
+    const state = this.stateOf(person.id)
+    writeJson(this.pathOf(person.id), { ...state, migrated: true })
+    state.migrated = true
+  }
+
   private save(personId: string): void {
     try {
-      writeJson(this.pathOf(personId), this.stateOf(personId))
+      const state = this.stateOf(personId)
+      writeJson(this.pathOf(personId), state)
+      if (state.lastCheckedAt !== undefined) this.savedThrough.set(personId, state.lastCheckedAt)
     } catch (error) {
       this.deps.warn(`could not store the heartbeat of ${personId}: ${String(error)}`)
     }
@@ -333,8 +415,8 @@ export class Heartbeat {
     this.save(person.id)
     const settings = assistantSettings(person)
     const zone = this.deps.zoneFor(person)
-    let at = this.nextBeat(settings, state.lastBeatAt ?? this.deps.now(), zone, this.deps.now())
-    for (let step = 1; step < after && at !== undefined; step += 1) at = this.nextBeat(settings, at, zone)
+    let at = nextHeartbeat(settings, zone, this.deps.now(), state.lastStartAt)
+    for (let step = 1; step < after && at !== undefined; step += 1) at = nextHeartbeat(settings, zone, at, state.lastStartAt)
     return { beat, at }
   }
 
@@ -357,6 +439,7 @@ export class Heartbeat {
   /** Forget a removed assistant. */
   forget(personId: string): void {
     this.states.delete(personId)
+    this.savedThrough.delete(personId)
     try {
       rmSync(this.pathOf(personId), { force: true })
     } catch (error) {
@@ -372,7 +455,11 @@ export class Heartbeat {
     const woken: string[] = []
     for (const person of this.deps.people()) {
       if (person.sessionId === undefined || person.cwd === undefined) continue
-      if (this.tickOne(person, person.sessionId, person.cwd)) woken.push(person.sessionId)
+      try {
+        if (this.tickOne(person, person.sessionId, person.cwd)) woken.push(person.sessionId)
+      } catch (error) {
+        this.deps.warn(`Heartbeat failed for ${person.name} (${person.id}): ${String(error)}`)
+      }
     }
     return woken
   }
@@ -387,45 +474,35 @@ export class Heartbeat {
     try {
       this.deps.prepare?.(person)
     } catch (error) {
-      this.deps.warn(`could not make the assistant folder of ${person.name}: ${String(error)}`)
-    }
-    if (this.migrate(person)) {
-      state.migrated = true
-      this.save(person.id)
-    }
-
-    if (state.lastCheckedAt === undefined) {
-      // A new assistant, or the first run of this version: nothing is owed for the time before it.
-      state.lastCheckedAt = now
-      state.lastBeatAt = now
-      if (briefPassed(settings, today.time)) state.briefDate = today.iso
-      this.save(person.id)
+      this.deps.warn(`could not prepare the assistant folder of ${person.name}: ${String(error)}`)
       return false
     }
 
-    if (state.prunedDate !== today.iso && this.deps.prune !== undefined) {
-      state.prunedDate = today.iso
-      this.save(person.id)
-      try {
-        this.deps.prune(person)
-      } catch (error) {
-        this.deps.warn(`could not clear what is over of ${person.name}: ${String(error)}`)
-      }
+    if (state.lastCheckedAt === undefined) {
+      this.observe(person)
+      return false
     }
+    if (this.inFlight.has(state)) return false
+
+    if (state.prunedDate !== today.iso && this.deps.prune) this.prune({ ...person, cwd }, state, today.iso, now, zone)
 
     const quiet = quietSpanAt(settings, now, zone) !== undefined
-    if (!quiet) this.nudgeIfClosing(person, settings, state, now, zone)
+    // im-robot treats send() during an open turn as its answer. Wait for an
+    // idle tick and recheck the deadline before sending a window nudge.
     if (this.deps.running(sessionId)) return false
+    if (!quiet) this.nudgeIfClosing(person, settings, state, now, zone)
 
     // Reminders need no model: they go out alone, and whatever else is due waits for the next minute.
     const items = parseSchedule(this.deps.read(join(cwd, ASSISTANT_FOLDER, CALENDAR_FILE)))
-    const reminders = dueReminders(items, settings, state.lastCheckedAt, now, zone, key => key in state.reminded)
-    if (reminders.length > 0 && this.deps.remind !== undefined) {
-      for (const reminder of reminders) state.reminded[reminder.key] = Number(reminder.key.split('|')[1])
-      this.saveQuietly(person.id, state, now)
-      this.deps.remind(person, sessionId, reminders)
-      return true
+    const retries = new Set<string>()
+    for (const [key, receipt] of Object.entries(state.receipts)) {
+      if (receipt.retryAt <= now && (receipt.expiresAt === undefined || receipt.expiresAt >= now)) retries.add(key)
     }
+    const reminders = dueReminders(items, settings, state.lastCheckedAt, now, zone,
+      key => key in state.reminded || (key in state.receipts && !retries.has(key)),
+      retries)
+      .filter(entry => !quiet || entry.reminder.throughQuiet)
+    if (reminders.length && this.submitReminders({ ...person, cwd, sessionId }, state, reminders, now)) return true
 
     // A wake-up for work that can wait waits out a peak, as everything but the user's own does with quiet hours.
     const peak = this.deps.inPeak?.(now, person) === true
@@ -437,38 +514,45 @@ export class Heartbeat {
       ? todayItems(items, new Date(now), zone)
       : undefined
     const migrated = !quiet && state.migrated === true
-    const beatDue = !quiet && settings.heartbeatMinutes > 0
-      && now - (state.lastBeatAt ?? 0) >= settings.heartbeatMinutes * MINUTE_MS - BEAT_TOLERANCE_MS
+    const lastStartAt = start !== undefined ? now : state.lastStartAt
+    // Ignore time while the app was closed. A restart exactly on a slot
+    // shares that wake. A busy turn or a reminder can delay a slot once.
+    const startMinute = Math.floor((lastStartAt ?? 0) / MINUTE_MS) * MINUTE_MS
+    const since = Math.max(state.lastCheckedAt, startMinute - 1)
+    const regular = quiet ? undefined : nextHeartbeat(settings, zone, since, lastStartAt)
+    const beatDue = regular !== undefined && regular <= now
 
-    if (!quiet) state.lastCheckedAt = now
     const due = brief !== undefined || migrated || wakes.length > 0
     // A wake-up through quiet hours is no heartbeat: the plans laid for one wait for the day.
     const beat = beatDue || (due && !quiet) ? state.beats + 1 : undefined
-    if (beat !== undefined) state.beats = beat
-    if (due || beatDue) state.lastBeatAt = now
     const notes = beat === undefined ? [] : state.notes.filter(note => note.beat <= beat)
     // Tidying goes with a quiet moment, not with what the user is about to read, unless nothing else ever comes.
     const tidyFits = !quiet && state.tidiedDate !== today.iso
       && (settings.heartbeatMinutes > 0 ? !due && (beatDue || start !== undefined) : due || start !== undefined)
       && (!peak || state.tidiedDate === undefined || state.tidiedDate < addDays(today.iso, -TIDY_PATIENCE_DAYS))
     const tidy = tidyFits ? this.tidyView(person) : undefined
-    if (tidyFits) state.tidiedDate = today.iso
+    const commit = (): void => {
+      if (!quiet) state.lastCheckedAt = now
+      if (start !== undefined) state.lastStartAt = now
+      if (beat !== undefined) state.beats = beat
+      if (tidyFits) state.tidiedDate = today.iso
+      if (brief !== undefined) state.briefDate = today.iso
+      if (migrated) delete state.migrated
+      if (wakes.length) state.wakes = state.wakes.filter(wake => !wakes.includes(wake))
+      if (notes.length) state.notes = state.notes.filter(note => !notes.includes(note))
+      this.saveQuietly(person.id, state, now, beat === undefined && !tidyFits && !start && !due)
+      if (start !== undefined) this.deps.startTold?.(person)
+    }
     if (!due && notes.length === 0 && start === undefined && tidy === undefined && !(beatDue && settings.heartbeatIdleWake)) {
-      this.saveQuietly(person.id, state, now)
+      commit()
       return false
     }
 
-    if (brief !== undefined) state.briefDate = today.iso
-    if (migrated) delete state.migrated
-    state.wakes = state.wakes.filter(wake => !wakes.includes(wake))
-    state.notes = state.notes.filter(note => !notes.includes(note))
-    this.saveQuietly(person.id, state, now)
-    if (start !== undefined) this.deps.startTold?.(person)
-    this.deps.sendNote(sessionId, heartbeatText({
+    const request = this.deps.sendNote(sessionId, heartbeatText({
       now,
       zone,
       beat,
-      nextBeat: this.nextBeat(settings, state.lastBeatAt ?? now, zone, now),
+      nextBeat: settings.heartbeatMinutes > 0 ? nextHeartbeat(settings, zone, now, lastStartAt) ?? null : undefined,
       brief,
       ...(migrated ? { migrated: settings.reminderLeadMinutes } : {}),
       wakes,
@@ -478,17 +562,65 @@ export class Heartbeat {
       chat: this.deps.chatConnected(person),
       inQuiet: quiet,
     }), quiet && wakes.length > 0)
+    this.submit(person, state, request, commit)
     return true
   }
 
-  /** @returns whether the schedule moved from `ddl.md` now; a failure is logged and tried again next minute. */
-  private migrate(person: Person): boolean {
-    try {
-      return this.deps.migrate?.(person) === true
-    } catch (error) {
-      this.deps.warn(`could not move the schedule of ${person.name}: ${String(error)}`)
-      return false
+  /** Checkpoint each channel separately. Other scheduled work can run during a prolonged outage. */
+  private submitReminders(person: Person & { cwd: string; sessionId: string }, state: HeartbeatState, reminders: DueReminder[], now: number): boolean {
+    if (!this.deps.remind) return false
+    for (const { key, reminder } of reminders) {
+      const previous = state.receipts[key]
+      const attemptedAt = previous?.attemptedAt ?? now
+      const retryAt = (Math.floor(now / MINUTE_MS) + (previous ? 5 : 1)) * MINUTE_MS
+      const expiresAt = reminder.minutesBefore === undefined ? attemptedAt + REMINDED_KEEP_MS : undefined
+      state.receipts[key] = { ...previous, attemptedAt, retryAt, expiresAt }
     }
+    const checkpoint = (): void => {
+      if (this.states.get(person.id) === state) this.save(person.id)
+    }
+    checkpoint()
+    const request = this.deps.remind(person, person.sessionId, reminders, { receipts: state.receipts, checkpoint })
+    this.submit<void | string[]>(person, state, request, accepted => {
+      const handedOffAt = this.deps.now()
+      const delivered = accepted ? new Set(accepted) : undefined
+      for (const { key, intendedAt } of reminders) {
+        if (delivered && !delivered.has(key)) continue
+        state.reminded[key] = Math.max(handedOffAt, intendedAt)
+        delete state.receipts[key]
+      }
+      this.saveQuietly(person.id, state, handedOffAt)
+    })
+    return true
+  }
+
+  /** Retry failed categories after five minutes, then hourly while the failure persists. */
+  private prune(person: Person & { cwd: string }, state: HeartbeatState, date: string, now: number, zone: string): void {
+    const retry = state.pruneRetry?.date === date ? state.pruneRetry : undefined
+    if (retry && now < retry.at) return
+    const jobs: string[] = []
+    const run: RunCleanup = (name, clean) => {
+      if (retry?.jobs.length && !retry.jobs.includes(name)) return
+      try {
+        clean()
+      } catch (error) {
+        jobs.push(name)
+        this.deps.warn(`could not clear ${name} of ${person.name}: ${String(error)}`)
+      }
+    }
+    try {
+      this.deps.prune?.(person, run, now, zone)
+      if (jobs.length) {
+        state.pruneRetry = { date, at: now + (retry ? 60 : 5) * MINUTE_MS, jobs }
+      } else {
+        state.prunedDate = date
+        delete state.pruneRetry
+      }
+    } catch (error) {
+      this.deps.warn(`could not clear what is over of ${person.name}: ${String(error)}`)
+      state.pruneRetry = { date, at: now + 60 * MINUTE_MS, jobs: [] }
+    }
+    this.save(person.id)
   }
 
   /** @returns what the records hold for the model to tidy, or nothing when they are empty or cannot be read. */
@@ -527,20 +659,20 @@ export class Heartbeat {
   }
 
   /** Store the state, forgetting reminders of events long past. */
-  private saveQuietly(personId: string, state: HeartbeatState, now: number): void {
-    for (const [key, event] of Object.entries(state.reminded)) {
-      if (event + REMINDED_KEEP_MS < now) delete state.reminded[key]
+  private saveQuietly(personId: string, state: HeartbeatState, now: number, idle = false): void {
+    if (idle && now - (this.savedThrough.get(personId) ?? 0) < 15 * MINUTE_MS) return
+    // A suspended app can return to a partial delivery older than the retention
+    // period. Keep its successful channel while the other channel is retrying.
+    const cursor = state.lastCheckedAt ?? 0
+    for (const [key, receipt] of Object.entries(state.receipts)) {
+      const expiresAt = receipt.expiresAt ?? (receipt.retryAt + REMINDED_KEEP_MS)
+      if (receipt.attemptedAt <= cursor && expiresAt < now) delete state.receipts[key]
+    }
+    for (const [key, keptFrom] of Object.entries(state.reminded)) {
+      if (keptFrom <= cursor && keptFrom + REMINDED_KEEP_MS < now) delete state.reminded[key]
     }
     this.save(personId)
   }
-
-  /** @returns when the heartbeat after one at `last` fires, not before `from`: after quiet hours when it falls inside them. */
-  private nextBeat(settings: AssistantSettings, last: number, zone: string, from = last): number | undefined {
-    if (settings.heartbeatMinutes <= 0) return undefined
-    const next = Math.max(last + settings.heartbeatMinutes * MINUTE_MS, from)
-    return quietSpanAt(settings, next, zone)?.end ?? next
-  }
-
 }
 
 /** @returns whether today's brief time has come, when a brief is set at all. */

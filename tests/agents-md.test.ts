@@ -11,6 +11,11 @@ const DOCUMENTED_PREFIXES = ['src', 'tests', 'scripts', 'locale', 'vendor']
 /** Directories that exist only to hold generated or vendored files. */
 const SKIPPED = new Set(['node_modules', 'lib', '.client-build', '.git', '.claude', '.github'])
 
+/** Local production assets and planning notes are ignored only at the repository root. */
+function skippedDirectory(parent: string, name: string): boolean {
+  return SKIPPED.has(name) || (parent === '' && (name === 'adv' || name === 'plan'))
+}
+
 /** The built copies in `vendor/`, which its own file describes. */
 const COPIES = new Set(['vendor/complete-subagent', 'vendor/im-robot'])
 
@@ -21,7 +26,7 @@ const SECTIONS = ['## 1. Role', '## 2. Constraints', '## 3. Contents', '## 4. Pr
 function directories(root: string, prefix = ''): string[] {
   const found: string[] = []
   for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
-    if (!entry.isDirectory() || SKIPPED.has(entry.name)) continue
+    if (!entry.isDirectory() || skippedDirectory(prefix, entry.name)) continue
     const path = prefix === '' ? entry.name : `${prefix}/${entry.name}`
     if (COPIES.has(path)) continue
     found.push(path, ...directories(root, path))
@@ -57,7 +62,7 @@ describe('every folder documents itself', () => {
     // Guards the walk itself: a new top-level folder that holds code would show up
     // here as an unclassified directory rather than as a silent gap.
     const top = readdirSync(ROOT, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && !SKIPPED.has(entry.name))
+      .filter(entry => entry.isDirectory() && !skippedDirectory('', entry.name))
       .map(entry => entry.name)
     expect(top.sort()).toEqual(['locale', 'scripts', 'src', 'tests', 'vendor'])
   })

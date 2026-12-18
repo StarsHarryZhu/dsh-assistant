@@ -31,7 +31,7 @@ export declare function inboxPath(root: string, file: string): string;
  * @param now - epoch milliseconds.
  * @returns how many files were removed.
  */
-export declare function pruneOldFiles(folder: string, keepDays: number, now: number): number;
+export declare function pruneOldFiles(folder: string, keepDays: number, now: number, owns?: (name: string) => boolean): number;
 /**
  * The name a copy gets: the name the file was sent with, without the time the
  * inbox put in front, unless that leaves only a generic name (`image.jpg`).

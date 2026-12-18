@@ -8,6 +8,7 @@
  * assistant start workers in them and approve their writes there.
  * @module dsh-assisstant/host/takeover
  */
+import type { Person } from '../shared/settings.ts';
 import type { AssistantSettings, SandboxMode } from '../shared/settings.ts';
 import type { SandboxPolicyLike, SessionLike, WorkspaceRegistryLike } from './types.ts';
 /** One standard workspace an assistant took over. */
@@ -17,6 +18,8 @@ export interface StandardWorkspace {
     /** Its name in the host's sidebar. */
     readonly title: string;
 }
+/** Existing assistants keep their data. Block a new overlapping root before creating anything. */
+export declare function folderConflicts(people: readonly Person[]): Record<string, string>;
 /**
  * The standard workspaces an assistant has taken over. A workspace whose folder
  * is gone is left out, and so is one that holds an assistant's own folder (this

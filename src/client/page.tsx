@@ -9,7 +9,8 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { addPerson, assistantToOpen, assistantsView, removePerson, useForm } from './assistants.ts'
+import { foldersOverlap } from '../shared/files.ts'
+import { conflictingOwner, addPerson, assistantToOpen, assistantsView, removePerson, useForm } from './assistants.ts'
 import type { AssistantsView } from './assistants.ts'
 import type { ConfigFormLike, Translate, UiWorkspaceLike } from './host.ts'
 import { fallbackT } from './locales.ts'
@@ -89,7 +90,9 @@ export function createMainPage(deps: PageDeps) {
         {pending.map(person => (
           <div key={person.id} className="dsa-row">
             <strong>{person.name}</strong>
-            <span className="dsa-note">{t('page.preparing')}</span>
+            {conflictingOwner(view, person)
+              ? <span className="dsa-error">{t('form.folder.overlap', { name: conflictingOwner(view, person)?.name })}</span>
+              : <span className="dsa-note">{t('page.preparing')}</span>}
             <button type="button" className="dsa-button dsa-danger" onClick={() => { void removePerson(deps.form, view, person.id) }}>{t('settings.delete')}</button>
           </div>
         ))}
@@ -108,7 +111,7 @@ function CreateForm(props: { view: AssistantsView; deps: PageDeps; t: Translate;
   const [pickFailed, setPickFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const owner = view.people.find(person => person.cwd !== undefined && person.cwd === folder)
+  const owner = view.people.find(person => person.cwd !== undefined && folder !== undefined && foldersOverlap(person.cwd, folder))
   const ready = name.trim() !== '' && folder !== undefined && owner === undefined && !busy && view.writable
   const submit = async (): Promise<void> => {
     if (!ready) return
@@ -148,7 +151,7 @@ function CreateForm(props: { view: AssistantsView; deps: PageDeps; t: Translate;
           }}>{t('form.folder.pick')}</button>
         </span>
         {pickFailed && <span className="dsa-note dsa-error">{t('form.folder.failed')}</span>}
-        {owner !== undefined && <span className="dsa-note dsa-error">{t('form.folder.taken', { name: owner.name })}</span>}
+        {owner !== undefined && <span className="dsa-note dsa-error">{t(owner.cwd === folder ? 'form.folder.taken' : 'form.folder.overlap', { name: owner.name })}</span>}
       </div>
       {failed && <p className="dsa-note dsa-error">{t('settings.failed')}</p>}
       {!view.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}

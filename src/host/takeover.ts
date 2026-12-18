@@ -10,7 +10,9 @@
  */
 
 import { realpathSync, statSync } from 'node:fs'
-import { basename, isAbsolute } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
+import { ASSISTANT_FOLDER } from '../shared/files.ts'
+import type { Person } from '../shared/settings.ts'
 import { within } from './files.ts'
 import type { AssistantSettings, SandboxMode } from '../shared/settings.ts'
 import type { SandboxPolicyLike, SessionLike, WorkspaceRegistryLike } from './types.ts'
@@ -31,6 +33,25 @@ function realFolder(path: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Existing assistants keep their data. Block a new overlapping root before creating anything. */
+export function folderConflicts(people: readonly Person[]): Record<string, string> {
+  const issues: Record<string, string> = Object.create(null)
+  const roots: { person: Person; path: string }[] = []
+  const ordered = [...people].sort((a, b) => Number(!!b.sessionId) - Number(!!a.sessionId))
+  for (const person of ordered) {
+    if (!person.cwd) continue
+    const path = realFolder(person.cwd) ?? resolve(person.cwd)
+    const owner = roots.find(root => within(root.path, path) || within(path, root.path))?.person
+    if (owner) {
+      issues[person.id] = owner.id
+      if (!person.sessionId) continue
+      issues[owner.id] ??= person.id
+    }
+    roots.push({ person, path })
+  }
+  return issues
 }
 
 /**
@@ -64,7 +85,7 @@ export function takenOverWorkspaces(
     const real = realFolder(path)
     if (real === undefined || seen.has(real)) continue
     if (settings.takeover === 'some' && !ticked.has(path) && !ticked.has(real)) continue
-    if (assistants.some(folder => within(real, folder))) continue
+    if (assistants.some(folder => within(real, folder) || within(join(folder, ASSISTANT_FOLDER), real))) continue
     seen.add(real)
     workspaces.push({ path: real, title: typeof title === 'string' && title.trim() !== '' ? title.trim() : basename(real) })
   }

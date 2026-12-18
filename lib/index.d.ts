@@ -40,6 +40,7 @@ export interface Config {
     profileMaxChars: Volatile<number>;
     offPeakWork: Volatile<boolean>;
     people: Volatile<unknown[]>;
+    folderConflicts: Volatile<Record<string, string>>;
     wechatRequest: Volatile<unknown>;
     wechatState: Volatile<Record<string, unknown>>;
     boardRequest: Volatile<unknown>;

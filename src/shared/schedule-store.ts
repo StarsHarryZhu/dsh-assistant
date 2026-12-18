@@ -12,6 +12,9 @@ import type { Repeat, RepeatRule } from './ddl.ts'
 /** The format's version, written into the file. */
 export const SCHEDULE_VERSION = 1
 
+/** The same 30-day bound applies to files and tool arguments. */
+export const MAX_MINUTES_BEFORE = 30 * 1440
+
 /** One reminder: sent by the host at its time, word for word. */
 export interface Reminder {
   readonly id: string
@@ -49,7 +52,7 @@ const RULES = new Set<RepeatRule['kind']>(['daily', 'weekly', 'monthly', 'yearly
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/u
 const DATE = /^\d{4}-\d{2}-\d{2}$/u
 
-const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8_640_000_000_000_000
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
 /** @returns the repeat, or undefined when malformed. */
@@ -85,6 +88,7 @@ function readReminder(value: unknown): Reminder | undefined {
   const record = value as Record<string, unknown>
   if (!isText(record.id) || !isText(record.text)) return undefined
   const before = Number.isInteger(record.minutesBefore) && (record.minutesBefore as number) >= 0 ? record.minutesBefore as number : undefined
+  if (before !== undefined && before > MAX_MINUTES_BEFORE) return undefined
   const at = isNumber(record.at) ? record.at : undefined
   if ((before === undefined) === (at === undefined)) return undefined
   return {
@@ -137,6 +141,11 @@ export function parseSchedule(text: string | undefined): ScheduleItem[] {
   } catch {
     return []
   }
+  return scheduleItems(parsed)
+}
+
+/** Also used by the host to compare the original JSON to its decoded records before edits. */
+export function scheduleItems(parsed: unknown): ScheduleItem[] {
   const list = parsed !== null && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items) ? (parsed as { items: unknown[] }).items : []
   const seen = new Set<string>()
   return list.map(readItem).filter((item): item is ScheduleItem => {

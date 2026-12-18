@@ -28,25 +28,36 @@ const MAX_CHARS = 5000
 /** How many open items of one list the view names. */
 const MAX_LIST_ITEMS = 8
 
+/** Each category can complete or retry independently. */
+export type RunCleanup = (name: string, clean: () => void) => void
+
 /**
  * Delete what its date says is over.
  * @param store - the user's records.
  * @param zone - the user's IANA zone.
  * @param now - the current instant.
  * @param completedTaskDays - days to retain completed tasks for this assistant, or zero to keep them.
+ * @param run - the heartbeat isolates failures and skips categories already completed today.
  */
-export function pruneRecords(store: RecordStore, zone: string, now: number, completedTaskDays: number = ASSISTANT_DEFAULTS.completedTaskDays): void {
-  if (completedTaskDays > 0) {
-    const tasks = pruneCompletedTasks(store.read(TASKS_FILE), completedTaskDays, now)
+export function pruneRecords(store: RecordStore, zone: string, now: number, completedTaskDays: number = ASSISTANT_DEFAULTS.completedTaskDays,
+  run: RunCleanup = (_, clean) => clean()): void {
+  run('tasks', () => {
+    if (completedTaskDays <= 0) return
+    const tasks = pruneCompletedTasks(store.readForChange(TASKS_FILE), completedTaskDays, now)
     if (tasks !== undefined) store.write(TASKS_FILE, tasks)
-  }
-  const schedule = pruneSchedule(store.read(CALENDAR_FILE), now, zone)
-  if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
-  for (const name of store.names(LISTS_FOLDER)) {
-    const path = namedFile(LISTS_FOLDER, name)
-    const list = pruneList(store.read(path) ?? '', local(now, zone).iso)
-    if (list !== undefined) store.write(path, list)
-  }
+  })
+  run('schedule', () => {
+    const schedule = pruneSchedule(store.readForChange(CALENDAR_FILE), now, zone)
+    if (schedule !== undefined) store.write(CALENDAR_FILE, schedule)
+  })
+  run('lists', () => {
+    const today = local(now, zone).iso
+    for (const name of store.namesForChange(LISTS_FOLDER)) {
+      const path = namedFile(LISTS_FOLDER, name)
+      const list = pruneList(store.readForChange(path) ?? '', today)
+      if (list !== undefined) store.write(path, list)
+    }
+  })
 }
 
 /** A date in free text: 2026-12-03, 2026/12/3, 12/3, 12月3日; "11/25–28" ends on the 28th. */

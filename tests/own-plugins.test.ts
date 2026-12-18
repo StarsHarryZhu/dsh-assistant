@@ -250,7 +250,7 @@ describe('the assistant\'s own im-robot', () => {
     const ctx = new FakeContext({ credentials: {}, sessionController: {} })
     running.push(ctx)
     const statuses: string[] = []
-    const robot = startWechat(ctx as never, { directory, status: (id, status) => { statuses.push(`${id}:${status.bound}`) }, inbound: () => undefined })
+    const robot = startWechat(ctx as never, { directory, status: (id, status) => { statuses.push(`${id}:${status.bound}`) }, choosingRoute: () => false })
     return { ctx, robot, statuses }
   }
 

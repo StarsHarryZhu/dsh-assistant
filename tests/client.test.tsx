@@ -147,6 +147,15 @@ describe('the browser half', () => {
     ])
   })
 
+  it('uses the packaged plugin icon in the sidebar without resizing the row', () => {
+    const { find } = loadClient(fakeForm({}).form)
+    const Icon = find('sidebar.panellist', 'dsh-assisstant')
+    const { container } = render(<Icon size={20} />)
+    const icon = container.querySelector('img')!
+    expect([icon.width, icon.height]).toEqual([20, 20])
+    expect(icon.src).toBe('data:image/png;base64,' + readFileSync(join(import.meta.dirname, '..', 'icon.png'), 'base64'))
+  })
+
   it('asks to create an assistant while none exists, and cannot create one without a workspace folder', async () => {
     const { form, mutations } = fakeForm({ people: [] })
     const workspace = fakeWorkspace('/Users/x/记事')
@@ -195,6 +204,11 @@ describe('the browser half', () => {
     await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
     expect(screen.getByText('这个文件夹已经是「阿福」的工作区了，请换一个。')).toBeTruthy()
     expect(create.disabled).toBe(true)
+    workspace.uiWorkspace.pickDirectory = async () => '/w/subfolder'
+    await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
+    expect(screen.getByText(/工作区重叠/u)).toBeTruthy()
+    expect(create.disabled).toBe(true)
+    workspace.uiWorkspace.pickDirectory = async () => '/w'
     await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
     expect(screen.getByText('/w')).toBeTruthy()
   })
@@ -919,11 +933,13 @@ describe('the browser half', () => {
     chooseTab('日程与任务')
     const beat = screen.getByLabelText('每隔几分钟唤醒一次助理（0 表示关闭）') as HTMLInputElement
     expect(beat.value).toBe('60')
+    expect(screen.getByText(/每天从 00:00 起算/u).textContent).toContain('不足间隔的 10%')
     for (const [typed, shown] of [['0', '0'], ['3', '5'], ['99999', '1440'], ['30', '30']] as const) {
       fireEvent.focus(beat)
       fireEvent.change(beat, { target: { value: typed } })
       fireEvent.blur(beat)
       expect(beat.value).toBe(shown)
+      expect(!!screen.queryByText(/所有定时心跳都落在勿扰时段内/u)).toBe(shown === '1440')
     }
     expect((screen.getByLabelText('没有到期的事时也唤醒模型（更主动，也更费钱）') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('勿扰开始（如 22:00，留空关闭）') as HTMLInputElement).value).toBe('22:00')
@@ -1112,6 +1128,37 @@ describe('the task board', () => {
     render(<Board sessionId="s-mom" />)
     return { files, mutations }
   }
+
+  it('reads all workspace pages and keeps the previous calendar if a later page fails', async () => {
+    const lines = SCHEDULE.trimEnd().split('\n')
+    const offsets: number[] = []
+    let failure: 'missing' | 'changed' | undefined
+    const workspaceFiles = {
+      read: async (_session: string, path: string, range: { offset?: number }) => {
+        if (!path.endsWith('schedule.json')) return { ok: true, value: { text: PROFILE, eof: true } }
+        const offset = range.offset ?? 1
+        offsets.push(offset)
+        if (failure === 'missing' && offset > 1) return { ok: false, error: { code: 'workspace-file/not-found' } }
+        const version = failure === 'changed' && offset > 1 ? 'other' : 'initial'
+        const page = lines.slice(offset - 1, offset - 1 + 10)
+        return { ok: true, value: { text: page.join('\n'), lines: page.length, offset, version, eof: offset + page.length > lines.length } }
+      },
+    }
+    await openBoard({}, { remote: { workspaceFiles } })
+    expect(await screen.findByText('2026年12月')).toBeTruthy()
+    expect(offsets).toEqual(Array.from({ length: Math.ceil(lines.length / 10) }, (_, i) => 1 + 10 * i))
+    expect(screen.getByText('14:00 看牙医')).toBeTruthy()
+    for (const error of ['missing', 'changed'] as const) {
+      failure = error
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(offsets.slice(-2)).toEqual([1, 11])
+      expect(screen.getByText('14:00 看牙医')).toBeTruthy()
+    }
+    failure = undefined
+    lines.splice(0, lines.length, ...SCHEDULE.replace('看牙医', '复诊').trimEnd().split('\n'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByText('14:00 复诊')).toBeTruthy()
+  })
 
   it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
     const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
@@ -1331,8 +1378,9 @@ describe('the tasks in the host\'s Session panel', () => {
       const off = items.subscribe(listener)
       return () => { off(); stopLinks() }
     })
-    loadClient(form, {
-      sessions: fakeSessions().sessions,
+    const fake = fakeSessions()
+    const { find } = loadClient(form, {
+      sessions: fake.sessions,
       remote: { workspaceFiles: files.workspaceFiles },
       'remote.workspaceFiles': {},
       sessionPanelActivities: {
@@ -1340,7 +1388,8 @@ describe('the tasks in the host\'s Session panel', () => {
         register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } },
       },
     })
-    return { registered, files, items, subscribe, stopLinks }
+    fake.show('s-mom')
+    return { registered, files, items, subscribe, stopLinks, find }
   }
 
   /** @returns each section observed for one session and subscribed, by its status. */
@@ -1359,6 +1408,20 @@ describe('the tasks in the host\'s Session panel', () => {
       ['dsh-assisstant-tasks-done', 193, '已完成的任务'],
     ])
     expect(registered.every(activity => activity.showOnIsland === false)).toBe(true)
+  })
+
+  it('shares a single task poll across the mounted board and all sidebar sections', async () => {
+    const { registered, files, find } = panel({ 'tasks.md': TASKS })
+    const { stop } = observeAll(registered, 's-mom')
+    const Board = find('conversation.view', 'dsh-assisstant-board')
+    const ui = render(<Board sessionId="s-mom" />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(files.reads.filter(name => name.endsWith('tasks.md'))).toHaveLength(3)
+    ui.unmount()
+    stop()
+    const reads = files.reads.length
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(files.reads).toHaveLength(reads)
   })
 
   it('puts each task in its status\'s section, archived ones in none, from one reading of the file', async () => {

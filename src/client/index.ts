@@ -39,6 +39,7 @@ import type {
   WorkspacesLike,
 } from './host.ts'
 import { rememberAssistant } from './assistants.ts'
+import { BoardFiles } from './board-files.ts'
 import { createBoardView } from './board.tsx'
 import { hideSessionRows, hideWorkspaceMembers } from './hidden-sessions.ts'
 import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
@@ -70,14 +71,13 @@ export const VIEW_ORDER = { board: 11, im: 12, settings: 13 } as const
 /** Id of the header menu and its place among the header's actions, ahead of the preset label (-10). */
 export const SWITCHER = { id: 'dsh-assisstant-switcher', order: -20 } as const
 
-/** The sidebar icon: a small house. */
-function HouseIcon(props: { size?: number }) {
+// Reuse the Plugins page image at the size reserved by the sidebar.
+function AssistantIcon(props: { size?: number }) {
   const size = props.size ?? 16
-  // Built without JSX so this module needs no React import at runtime.
   const react = require('react') as typeof import('react')
-  return react.createElement('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-    react.createElement('path', { d: 'M3 10.5 12 3l9 7.5' }),
-    react.createElement('path', { d: 'M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5' }))
+  return react.createElement('img', {
+    src: require('./icon.png') as string, alt: '', 'aria-hidden': true, draggable: false, width: size, height: size,
+  })
 }
 
 /**
@@ -208,7 +208,7 @@ export function apply(ctx: ClientContextLike): void {
         const disposePage = scopedSlots.register({ name: 'main', key: PANEL_ID, locale: PACKAGE_NAME }, MainPage)
         const disposeIcon = scopedSlots.inject('sidebar.panellist', () => scopedSlots.register(
           { name: 'sidebar.panellist', id: PANEL_ID, order: 2, locale: PACKAGE_NAME, label: () => fallbackT('panel') },
-          HouseIcon,
+          AssistantIcon,
         ))
         return () => {
           if (typeof disposeIcon === 'function') (disposeIcon as () => void)()
@@ -216,13 +216,15 @@ export function apply(ctx: ClientContextLike): void {
         }
       })
 
+      const boardFiles = new BoardFiles(() => files,
+        session => readPeople(form.getSnapshot().value?.people).some(person => person.sessionId === session))
       let hub: PanelActivitiesLike | undefined
       guard('session panel tasks', () => {
         scope.inject?.(['sessionPanelActivities'], (inner) => {
           const activities = inner.get?.('sessionPanelActivities') as PanelActivitiesLike | undefined
           if (activities !== undefined) inner.effect?.(() => {
             hub = activities
-            const stop = registerTaskActivity(activities, { form, files: () => files })
+            const stop = registerTaskActivity(activities, { files: boardFiles })
             return () => {
               if (hub === activities) hub = undefined
               stop()
@@ -231,7 +233,7 @@ export function apply(ctx: ClientContextLike): void {
         })
       })
 
-      const BoardView = createBoardView({ form, files: () => files, activities: () => hub })
+      const BoardView = createBoardView({ form, files: boardFiles, activities: () => hub })
       const ImView = createImView({ form, directories: () => directories })
       const SettingsView = createAssistantSettings({
         form,

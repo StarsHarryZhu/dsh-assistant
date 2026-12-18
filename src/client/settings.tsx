@@ -8,9 +8,11 @@ import { COMPACT_RATIO_RANGE, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, 
 import type { Person, WorkerModel } from '../shared/settings.ts'
 import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { PERSONAS } from '../shared/personas.ts'
-import { assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
+import { containsFolder, ASSISTANT_FOLDER } from '../shared/files.ts'
+import { conflictingOwner, assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
 import type { AssistantPatch, AssistantsView } from './assistants.ts'
 import type { CatalogGroup, ConfigFormLike, RemoteModelsLike, Translate, UiWorkspaceLike } from './host.ts'
+import { heartbeatSlots } from '../shared/time.ts'
 import { fallbackT } from './locales.ts'
 import { FieldInput, RestoreRow, useAutoSave, type Field, type Value } from './form-controls.tsx'
 import { PermissionSetting } from './im.tsx'
@@ -127,7 +129,10 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
     setTab(next)
   }
   const [confirming, setConfirming] = useState(false)
+  const owner = conflictingOwner(view, person)
   const name = String(values.name)
+  const interval = Number(values.heartbeatMinutes)
+  const blocked = interval > 0 && heartbeatSlots({ heartbeatMinutes: interval, quietStart: String(values.quietStart), quietEnd: String(values.quietEnd) }).length === 0
   const remove = async (): Promise<void> => {
     if (person.sessionId !== undefined) {
       try {
@@ -180,6 +185,7 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
                     <label className="dsa-field">
                       <span>{t('form.folder')}</span>
                       <input className="dsa-text" value={person.cwd ?? ''} title={person.cwd} disabled />
+                      {owner && <span className="dsa-error">{t('settings.folder.overlap', { name: owner.name })}</span>}
                     </label>
                   </>
                 )}
@@ -194,6 +200,9 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
                   <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
                     onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
                 ))}
+                {group === 'heartbeat' && <p className={blocked ? 'dsa-note dsa-error' : 'dsa-note'} aria-live="polite">
+                  {t(blocked ? 'settings.heartbeat.blocked' : 'settings.heartbeat.note')}
+                </p>}
                 {group === 'quiet' && <TemporaryQuiet view={view} person={person} form={deps.form} t={t} />}
               </section>
             ))}
@@ -244,11 +253,6 @@ function ModelSetting(props: {
 /** Never changes: for a store the page does not have yet. */
 const NO_LISTENER = (): (() => void) => () => {}
 
-/** @returns whether a folder is the given one or inside it, by its spelling. */
-function holds(folder: string, path: string): boolean {
-  return path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`)
-}
-
 /**
  * Which of the host's standard workspaces the assistant's workers may work in:
  * none, the ones ticked here, or all. The list is always drawn, whatever is
@@ -273,7 +277,7 @@ function TakeoverSetting(props: {
     if (typeof item.path !== 'string') return []
     const path = item.path
     // A workspace holding an assistant's folder would hand that assistant's records to workers.
-    const blocked = view.people.some(entry => entry.cwd !== undefined && holds(path, entry.cwd))
+    const blocked = view.people.some(entry => entry.cwd !== undefined && (containsFolder(path, entry.cwd) || containsFolder(`${entry.cwd}/${ASSISTANT_FOLDER}`, path)))
     return [{ path, title: item.title ?? path, blocked, checked: !blocked && (mode === 'all' || (mode === 'some' && ticked.has(path))) }]
   })
   const taken = workspaces.filter(workspace => workspace.checked).length

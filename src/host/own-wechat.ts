@@ -6,9 +6,9 @@
  * assistant never see each other's accounts, whichever version is installed and
  * whether either is on or off.
  *
- * It answers WeChat on its own only for turns a WeChat message started; everything
- * else reaches WeChat through the assistant's `im_route`, so nothing goes twice, and
- * a reply that is only the silent marker never goes at all.
+ * Only turns containing a WeChat input reply there automatically. The assistant
+ * chooses the destination of later replies with `im_route`. Scheduled reminders
+ * and window notices use the host's separate send path.
  * @module dsh-assisstant/host/own-wechat
  */
 
@@ -21,7 +21,11 @@ import type { ServiceHost } from '../../vendor/im-robot/service.js'
 import { BindingStore } from '../../vendor/im-robot/store.js'
 import { PRESET_ID } from '../shared/settings.ts'
 import { SILENT_REPLY } from '../shared/silent.ts'
+import { guarded } from './service.ts'
 import type { ImBindingStatus, ImRobotLike } from './types.ts'
+
+// Use exactly the same request-id parser as the delivery tracker.
+export { bindingOfRequest } from '../../vendor/im-robot/turns.js'
 
 /** The services the copy needs before it can start. */
 export const WECHAT_SERVICES = ['credentials', 'sessionController']
@@ -41,8 +45,8 @@ export interface OwnWechatOptions {
   readonly directory: string
   /** A binding changed. */
   readonly status: (bindingId: string, status: ImBindingStatus) => void
-  /** A message from WeChat is about to enter this conversation. */
-  readonly inbound: (sessionId: string) => void
+  /** A follow-up tool call may carry incidental text. Preserve the original answer. */
+  readonly choosingRoute: (sessionId: string) => boolean
 }
 
 /**
@@ -62,7 +66,8 @@ export function startWechat(ctx: Context, options: OwnWechatOptions): ImRobotLik
     // A reference is a branded string; the names im-robot builds are always well formed.
     credentialRef: name => name,
     emitStatus: options.status,
-    emitInbound: async (sessionId) => { options.inbound(sessionId) },
+    // Receipt can precede admission by a full turn, or be a local command.
+    emitInbound: async () => {},
     commands: optional('commands'),
     attachments: optional('attachments'),
     fileUploads: optional('fileUploads'),
@@ -75,7 +80,10 @@ export function startWechat(ctx: Context, options: OwnWechatOptions): ImRobotLik
     adapters: [new WechatAdapter()],
   })
   ctx.effect(() => () => robot.dispose())
-  host.on('session/event', (session, event) => robot.observe(session.id, event), { global: true })
+  host.on('session/event', guarded(message => ctx.logger.warn(message), 'WeChat turn', (session, event) => {
+    if (event.type === 'assistant/message' && options.choosingRoute(session.id)) return
+    robot.observe(session.id, event)
+  }), { global: true })
   robot.start()
   return robot
 }

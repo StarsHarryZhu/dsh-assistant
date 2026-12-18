@@ -1,6 +1,6 @@
 {
   "name": "@starsharryzhu/dsh-assistant",
-  "version": "0.3.7",
+  "version": "1.0.0",
   "description": "A general-purpose chat agent for DeepSeek Harness built on an assistant + workers architecture: the assistant plans, delegates, manages worker context, model and reasoning effort, workspace, and permission approval, and reports results. Requires DeepSeek Harness Desktop 0.3.0 (>=0.3.0-rc.1 <0.3.1).",
   "keywords": [
     "dsh-plugin",
@@ -12,6 +12,7 @@
   ],
   "author": "Starfield (https://github.com/StarsHarryZhu)",
   "type": "module",
+  "icon": "./icon.png",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "exports": {
@@ -38,6 +39,7 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./icon": "./icon.png",
     "./locale/*.json": "./locale/*.json",
     "./complete-subagent/locale/*.json": "./locale/complete-subagent/*.json",
     "./im-robot/locale/*.json": "./locale/im-robot/*.json",
@@ -47,6 +49,7 @@
     "lib",
     "vendor",
     "src",
+    "icon.png",
     "cordis.patch.yml",
     "locale/**/*.json",
     "README.md",

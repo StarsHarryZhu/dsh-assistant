@@ -70,7 +70,7 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('0.3.7')
+    expect(manifest.version).toBe('1.0.0')
     expect(manifest.license).toBe('MIT')
     expect(manifest.engines.dsh).toBe('>=0.3.0-rc.1 <0.3.1-0')
     const hostRanges = Object.values({ ...manifest.devDependencies, ...manifest.peerDependencies } as Record<string, string>).filter(range => range.includes('0.3.'))
@@ -79,6 +79,17 @@ describe('the manifest', () => {
     expect(Object.keys(manifest.exports)).toEqual(expect.arrayContaining(['.', './policy', './compactor', './complete-subagent', './im-robot', './client']))
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
+  })
+
+  it('ships a transparent PNG within the host icon limit', () => {
+    expect(manifest.icon).toBe('./icon.png')
+    expect(manifest.exports['./icon']).toBe(manifest.icon)
+    expect(manifest.files).toContain('icon.png')
+    const png = readFileSync(join(ROOT, 'icon.png'))
+    expect(png.length).toBeLessThanOrEqual(256 * 1024)
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect(png.readUInt32BE(16)).toBe(png.readUInt32BE(20))
+    expect(png[25]).toBe(6) // RGBA
   })
 
   it('exports only files the build has made, every module the patch mounts among them', () => {

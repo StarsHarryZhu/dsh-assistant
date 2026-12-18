@@ -171,8 +171,9 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       name: 'add_schedule',
       description: 'Record one thing on their schedule: a deadline, an appointment, something that repeats, or a to-do with no date. '
         + 'The host converts the time. Give its reminders here too, as they should read them; an item without reminders gets none. '
-        + 'To change an item, delete it with delete_schedule and add it again.',
+        + 'To change an item use replace_id with the complete replacement and its reminders. The old item stays intact if validation fails.',
       parameters: {
+        replace_id: { type: 'string', description: 'Only when replacing an item. Supply its exact #id and all reminders, including an explicit empty array for none.' },
         title: { type: 'string', required: true, description: 'A few words in their words, such as 看牙医: what shows on the calendar. No dates, times, or details in it; those go in description.' },
         kind: { ...KIND, required: true },
         date: { type: 'string', description: `The date, ${DATE_HINT}. Omit for a to-do with no date. For a repeat: the first day it may fall on (today when it starts now); it also fixes the weekday, or the day of the month or year, unless weekdays are given.` },
@@ -190,7 +191,9 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       execute: (args, exec) => run(exec, (target, now) => {
         const zone = callZone(target, args.time_zone)
         if (typeof zone !== 'string') return { ok: false, message: zone.message }
-        const result = addSchedule(target.store.read(CALENDAR_FILE), {
+        if (args.replace_id !== undefined && !Array.isArray(args.reminders)) return { ok: false, message: 'Include all reminders with a replacement. Give [] only for an item with no reminders.' }
+        const result = addSchedule(target.store.readForChange(CALENDAR_FILE), {
+          replaceId: args.replace_id,
           title: args.title,
           kind: args.kind,
           description: args.description,
@@ -211,8 +214,8 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
     }),
     defineTool({
       name: 'delete_schedule',
-      description: 'Delete one item from their schedule, with its reminders: it is done, cancelled, no longer wanted, or about to be added again changed. '
-        + 'The result gives everything it had, to add it again with the change.',
+      description: 'Delete one item from their schedule, with its reminders: it is done, cancelled or no longer wanted. '
+        + 'For a change, use add_schedule with replace_id instead.',
       parameters: {
         match: { type: 'string', required: true, description: 'The item\'s #id, or its title.' },
         on: { type: 'string', description: `A date the item falls on, ${DATE_HINT}, to tell same-named items apart.` },
@@ -220,7 +223,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('delete_schedule', args)),
       execute: (args, exec) => run(exec, (target) => {
-        const result = deleteSchedule(target.store.read(CALENDAR_FILE), args.match, args.on, target.zone)
+        const result = deleteSchedule(target.store.readForChange(CALENDAR_FILE), args.match, args.on, target.zone)
         if (!result.ok) return { ok: false, message: result.message }
         target.store.write(CALENDAR_FILE, result.text)
         const { item } = result
@@ -238,7 +241,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('add_schedule_reminder', args)),
-      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.read(CALENDAR_FILE), { action: 'add', schedule: args.schedule, on: args.on, input: reminderInput(args as ReminderArgs) }, reminderContext(target, now, target.zone)), 'Reminder set')),
+      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.readForChange(CALENDAR_FILE), { action: 'add', schedule: args.schedule, on: args.on, input: reminderInput(args as ReminderArgs) }, reminderContext(target, now, target.zone)), 'Reminder set')),
     }),
     defineTool({
       name: 'update_schedule_reminder',
@@ -249,7 +252,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('update_schedule_reminder', args)),
-      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.read(CALENDAR_FILE), { action: 'update', reminder: args.reminder, input: reminderInput(args as ReminderArgs) }, reminderContext(target, now, target.zone)), 'Reminder changed')),
+      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.readForChange(CALENDAR_FILE), { action: 'update', reminder: args.reminder, input: reminderInput(args as ReminderArgs) }, reminderContext(target, now, target.zone)), 'Reminder changed')),
     }),
     defineTool({
       name: 'delete_schedule_reminder',
@@ -259,7 +262,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('delete_schedule_reminder', args)),
-      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.read(CALENDAR_FILE), { action: 'delete', reminder: args.reminder }, reminderContext(target, now, target.zone)), 'Reminder deleted')),
+      execute: (args, exec) => run(exec, (target, now) => reminderResult(target, editReminder(target.store.readForChange(CALENDAR_FILE), { action: 'delete', reminder: args.reminder }, reminderContext(target, now, target.zone)), 'Reminder deleted')),
     }),
     defineTool({
       name: 'list_update',
@@ -276,7 +279,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       execute: (args, exec) => run(exec, (target, now) => {
         if (args.list.trim() === '') return { ok: false, message: 'A list needs a name.' }
         const path = namedFile(LISTS_FOLDER, args.list)
-        const { text, missing } = editList(target.store.read(path), args.list.trim(), args, local(now, target.zone).iso)
+        const { text, missing } = editList(target.store.readForChange(path), args.list.trim(), args, local(now, target.zone).iso)
         target.store.write(path, text)
         const { open } = readList(text)
         return {
@@ -300,7 +303,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       execute: (args, exec) => run(exec, (target, now) => {
         if (args.key.trim() === '' || args.key.length > MAX_KEY_CHARS) return { ok: false, message: `A memo needs a name of at most ${MAX_KEY_CHARS} characters.` }
         if (args.value.length > MAX_VALUE_CHARS) return { ok: false, message: `A memo holds at most ${MAX_VALUE_CHARS} characters. Hand longer content to a worker to save as a file.` }
-        const { text, outcome } = setMemo(target.store.read(MEMO_FILE), args.key, args.value, local(now, target.zone).iso)
+        const { text, outcome } = setMemo(target.store.readForChange(MEMO_FILE), args.key, args.value, local(now, target.zone).iso)
         if (outcome === 'missing') return { ok: false, message: `No memo is named "${args.key}".` }
         target.store.write(MEMO_FILE, text)
         return { ok: true, message: `${{ added: 'Recorded', replaced: 'Updated', deleted: 'Deleted' }[outcome]} memo "${args.key}".` }
@@ -325,7 +328,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
         const current = local(now, target.zone)
         const at = `${args.date ?? current.iso} ${args.time ?? (args.date === undefined ? current.time : '12:00')}`
         const path = namedFile(LOGS_FOLDER, args.log)
-        target.store.write(path, addLogEntry(target.store.read(path), args.log.trim(), { at, text: args.text }, args.replace_last === true))
+        target.store.write(path, addLogEntry(target.store.readForChange(path), args.log.trim(), { at, text: args.text }, args.replace_last === true))
         return { ok: true, message: `Added to "${args.log}": ${at} ${args.text}.` }
       }),
     }),
@@ -347,7 +350,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       execute: (args, exec) => run(exec, (target, now) => {
         if (args.project.trim() === '') return { ok: false, message: 'A project needs a name.' }
         const path = namedFile(PROJECTS_FOLDER, args.project)
-        const { text, missing } = editProject(target.store.read(path), args.project.trim(), {
+        const { text, missing } = editProject(target.store.readForChange(path), args.project.trim(), {
           goal: args.goal,
           status: args.status,
           addTodo: args.add_todo,
@@ -398,7 +401,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       execute: (args, exec) => run(exec, (target) => {
         const folder = { list: LISTS_FOLDER, log: LOGS_FOLDER, project: PROJECTS_FOLDER }[args.kind as 'list' | 'log' | 'project']
         const path = namedFile(folder, args.name)
-        if (args.name.trim() === '' || target.store.read(path) === undefined) {
+        if (args.name.trim() === '' || target.store.readForChange(path) === undefined) {
           const names = target.store.names(folder)
           return { ok: false, message: `No ${args.kind} is named "${args.name}".${names.length === 0 ? '' : ` There are: ${names.join(', ')}.`}` }
         }
@@ -425,7 +428,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
         const birthday = birthdayField && args.value.trim() !== '' ? parseBirthday(args.value) : undefined
         if (birthdayField && args.value.trim() !== '' && birthday === undefined) return { ok: false, message: `"${args.value}" is not a date, so nothing was recorded. Use MM-DD, such as 03-08, or YYYY-MM-DD when you know the year.` }
         const value = zone ? args.value.trim() : birthday === undefined ? args.value : birthdayText(birthday)
-        const text = setProfileField(target.store.read(PROFILE_FILE), args.field as ProfileField, birthdayField ? value.trim() : value, args.mode === 'replace' || zone || birthdayField ? 'replace' : 'add')
+        const text = setProfileField(target.store.readForChange(PROFILE_FILE), args.field as ProfileField, birthdayField ? value.trim() : value, args.mode === 'replace' || zone || birthdayField ? 'replace' : 'add')
         if (text.length > limit) return { ok: false, message: `That would take the profile over its limit of ${limit} characters, so nothing was recorded. Shorten other lines with replace first.` }
         target.store.write(PROFILE_FILE, text)
         if (zone) return { ok: true, message: `Time zone is now ${args.value.trim()}; every time follows it from now on.` }
@@ -446,7 +449,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       presentCall: args => card(recordToolTitle('persona_set', args)),
       execute: (args, exec) => run(exec, (target, now) => {
         const settings = deps.settings(exec.agent as AgentLike | undefined)
-        const result = setPersonaField(target.store.read(PERSONA_FILE), args.field as PersonaField, args.value, args.evidence, local(now, target.zone).iso, {
+        const result = setPersonaField(target.store.readForChange(PERSONA_FILE), args.field as PersonaField, args.value, args.evidence, local(now, target.zone).iso, {
           selfCorrect: settings.personaSelfCorrect,
           cooldownHours: settings.personaCooldownHours,
           maxChars: settings.personaMaxChars,
@@ -477,7 +480,7 @@ export function recordTools(role: 'assistant' | 'worker', deps: RecordToolDeps):
       presentCall: args => card(recordToolTitle('task_set', args)),
       execute: (args, exec) => run(exec, (target, now) => {
         const action = args.action as 'add' | 'change' | 'remove'
-        const result = editTasks(target.store.read(TASKS_FILE), {
+        const result = editTasks(target.store.readForChange(TASKS_FILE), {
           action,
           match: args.match,
           title: args.title,

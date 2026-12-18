@@ -6,6 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { AssistantSettings, Person, ModelPreferences } from '../shared/settings.ts';
+import type { AnswerGuard } from './answer-guard.ts';
 import type { BalanceState } from './balance.ts';
 import type { BeatNote, WakeRequest } from './heartbeat.ts';
 import type { WorkState } from './records/tasks.ts';
@@ -27,18 +28,18 @@ export declare function guarded<A extends unknown[]>(warn: (message: string) => 
  * Send a host note into an assistant conversation as a turn of its own, resuming a
  * cold session. Its source is not `user`, so the host's conversation view draws
  * one folded notice instead of the user's own words, and session
- * titles ignore it; im-robot counts the turn as a follow-up and pushes the
- * answer to WeChat.
+ * titles ignore it. The model must explicitly route a follow-up to WeChat.
+ * Only the specific admitted note carries a quiet-hours exception.
  * @param controller - the session controller.
  * @param sessionId - the assistant conversation.
  * @param text - the note.
  */
-export declare function sendHostNote(controller: Pick<SessionControllerLike, 'resolveAgent'>, sessionId: string, text: string): Promise<void>;
+export declare function sendHostNote(controller: Pick<SessionControllerLike, 'resolveAgent'>, sessionId: string, text: string, throughQuiet?: boolean): Promise<void>;
 /**
  * @param text - the note.
  * @returns a host note message, which the host's view draws as one folded notice.
  */
-export declare function hostNote(text: string): HostNoteLike;
+export declare function hostNote(text: string, throughQuiet?: boolean): HostNoteLike;
 /**
  * Hand a live agent a host note: at its running turn's next step, where an
  * inbox wait (`wait_agent`) sees it, else as a turn of its own.
@@ -46,7 +47,7 @@ export declare function hostNote(text: string): HostNoteLike;
  * @param text - the note.
  */
 export declare function noteAgent(agent: AgentLike, text: string): void;
-/** Where a session's latest user input came from. */
+/** The user channels a running turn can receive. */
 export type InputChannel = 'web' | 'wechat';
 /** What became of routing a turn's reply. */
 export type RouteOutcome = 
@@ -78,12 +79,11 @@ export interface AssistantService {
     personForSession(sessionId: string): Person | undefined;
     balance(sessionId?: string): BalanceState;
     refreshBalance(sessionId?: string): Promise<BalanceState>;
-    lastInput(sessionId: string): InputChannel;
-    markInput(sessionId: string, channel: InputChannel): void;
+    readonly replies: AnswerGuard;
     /** The user's IANA zone: what the profile records, else this computer's as a stand-in. */
     zoneFor(session: SessionLike | undefined): string;
-    /** Whether a chat app is connected and switched on for this assistant. */
-    chatConnected(person: Person): boolean;
+    /** A binding accepts queued replies offline. Only a live connection warrants a second model step. */
+    chatConnected(person: Person, requireOnline?: boolean): boolean;
     /**
      * Route the running turn's final reply: to the chat app as well (at the end
      * of quiet hours, unless this turn may reach them inside them), followed by

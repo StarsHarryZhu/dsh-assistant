@@ -10,6 +10,9 @@
  * @module dsh-assisstant/host/reminder-reply
  */
 
+/** Clock snapshots are metadata, just like the host's runtime context. */
+export const CLOCK_SOURCE = 'dsh-assisstant-clock'
+
 /** How a reminder note starts. In English: only the model reads it, if at all. */
 export const REMINDER_PREFIX = '[assistant-reminder]'
 
@@ -50,7 +53,7 @@ export function reminderReply(messages: readonly unknown[]): string | undefined 
   for (const message of messages.slice(last + 1) as MessageLike[]) {
     if (message?.role !== 'user') continue
     const kind = message.source?.kind
-    if (kind === 'runtime-context') continue
+    if (kind === 'runtime-context' || kind === CLOCK_SOURCE) continue
     const text = textOf(message)
     if (kind !== 'host-note' || !text.startsWith(NOTE_HEAD)) return undefined
     texts.push(text.slice(NOTE_HEAD.length))

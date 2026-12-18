@@ -171,7 +171,7 @@ describe('the assistant prompt', () => {
     expect(assistant).toContain('no model runs, so write it complete')
     expect(assistant).toContain('by default one at the lead time the context shows')
     expect(assistant).toContain('is a reminder on that item, never an item of its own')
-    expect(assistant).toContain('**To change an item, delete it and add it again**')
+    expect(assistant).toContain('**To change an item, use `add_schedule` with `replace_id`**')
     expect(assistant).toContain('Use `wake_after` for what has nothing to record')
     expect(assistant).not.toContain('schedule_create')
     expect(assistant).toContain('**Never record passwords, payment PINs, bank card numbers, or ID and passport numbers.**')
@@ -224,8 +224,18 @@ describe('the assistant prompt', () => {
 
   it('requires what they must see to reach their chat app', () => {
     expect(assistant).toContain('**`im_route` with send true** makes this turn\'s reply go to WeChat as well.')
-    expect(assistant).toContain('A necessary reply that only stays in the app has failed.')
+    expect(assistant).toContain('only a turn that actually received a WeChat message replies there automatically')
+    expect(assistant).toContain('When a later worker result answers a WeChat request, use send true')
+    expect(assistant).toContain('The markers control splitting only.')
+    expect(assistant).toContain('call only `im_route` for that existing answer')
     expect(assistant).toContain('The app shows the reply either way: write it once.')
+  })
+
+  it('keeps reasoning efforts specific to each selected worker model', () => {
+    for (const prompt of [assistant, worker]) {
+      expect(prompt).toMatch(/use only reasoning_effort ids offered for/i)
+      expect(prompt).toContain('If unsure, omit reasoning_effort')
+    }
   })
 
   it('lets quiet hours change only when the user asks', () => {
@@ -244,7 +254,7 @@ describe('the assistant prompt', () => {
     expect(assistant).toContain('**Every message from the user gets an answer**')
     expect(assistant).toContain('`[silent]` is only for a system note or a worker\'s report with nothing for them, never for something they said or sent')
     expect(assistant).toContain('when the report is all the turn holds, reply exactly `[silent]`')
-    expect(assistant).toContain('A turn a message from the user started is never one.')
+    expect(assistant).toContain('Every turn containing a message from the user needs an answer.')
     expect(assistant).toContain('**WeChat writes its built-in emoji as their names in brackets**')
     expect(assistant).toContain('`[Onlooker]`')
     expect(assistant).toContain('**Sending files**: to send them a picture, a video, or a document, call `im_route` with send true and `files`')

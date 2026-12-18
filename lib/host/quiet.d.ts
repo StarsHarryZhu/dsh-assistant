@@ -37,12 +37,7 @@ export declare function dailySpan(settings: QuietSettings, at: number, zone: str
  * @returns the quiet hours holding the instant, with overlapping kinds joined; undefined outside them.
  */
 export declare function quietSpanAt(settings: QuietSettings, at: number, zone: string): Span | undefined;
-/**
- * @param settings - the assistant's quiet hours.
- * @param time - a local `HH:MM`.
- * @returns whether that time of day falls in the daily quiet hours.
- */
-export declare function inDailyQuiet(settings: QuietSettings, time: string): boolean;
+export { inDailyQuiet } from '../shared/time.ts';
 /** How long before the chat app's reply window closes the user is asked to write once more. */
 export declare const NUDGE_LEAD_MS: number;
 /** How long before quiet hours that hold that moment the ask comes instead. */

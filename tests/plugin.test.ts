@@ -9,10 +9,12 @@ import * as subagentsRow from '../src/complete-subagent.ts'
 import * as wechatRow from '../src/im-robot.ts'
 import { REASONS } from '../src/host/wechat-link.ts'
 import type { AssistantService } from '../src/host/service.ts'
-import type { ImLoginState } from '../src/host/types.ts'
+import type { ImLoginState, HostNoteLike } from '../src/host/types.ts'
 import type { OwnWechatOptions } from '../src/host/own-wechat.ts'
-import { FakeContext, fakeAgent, fakeSession, own as ownPath } from './helpers.ts'
-import { parseTasks } from '../src/shared/tasks.ts'
+import { apply as applyPolicy, channelText } from '../src/policy.ts'
+import { FakeContext, FakeTools, fakeAgent, fakeSession, own as ownPath } from './helpers.ts'
+import { parseTasks, writeTasks } from '../src/shared/tasks.ts'
+import { RecordStore } from '../src/host/records/store.ts'
 
 const own = vi.hoisted(() => ({
   subagents: undefined as unknown as object,
@@ -45,7 +47,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   const registry = host.registry ?? new Registry()
   const agents = new Map<string, ReturnType<typeof fakeAgent>>()
   const created: { cwd?: string; agentPreset?: string }[] = []
-  const prompts: { sessionId: string; text: string }[] = []
+  const prompts: { sessionId: string; text: string; message: HostNoteLike }[] = []
   const robotCalls: string[] = []
   const scheduleCalls: string[] = []
   const childModels: unknown[] = []
@@ -53,12 +55,10 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   const titles = new Map<string, { title: string; source: { kind: string } }>()
   const renames: string[] = []
   let ctx: FakeContext
-  const wechat: { options?: OwnWechatOptions } = {}
   // The own copies are replaced by recorders here; their modules have specs with the real vendored code.
   const starts: unknown[] = []
   own.subagents = { start: (row: unknown) => { starts.push(row) }, running: false, mount: () => undefined, setChildModels: (models: unknown) => { childModels.push(models) }, notes: () => undefined, startWorker: async () => 'w', ...host.subagents }
-  own.startWechat = (_scope: unknown, options: OwnWechatOptions) => {
-    wechat.options = options
+  own.startWechat = () => {
     return {
         async *login(bindingId: string) {
           robotCalls.push(`login:${bindingId}`)
@@ -89,7 +89,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
         return { sessionId: `session-${created.length}` }
       },
       resolveAgent: async (sessionId: string) => ({
-        agent: { followup: (message: { content: { text: string }[] }) => { prompts.push({ sessionId, text: message.content[0]?.text ?? '' }) } },
+        agent: { followup: (message: HostNoteLike) => { prompts.push({ sessionId, message, text: message.content[0]?.text ?? '' }) } },
       }),
       cancel: () => undefined,
     },
@@ -135,7 +135,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   if (host.rows !== false) for (const plugin of [subagentsRow, wechatRow]) row(plugin)
   const settle = () => new Promise(resolve => setTimeout(resolve, 10))
   const update = (patch: Record<string, unknown>) => services.settings.mutate('dsh-assisstant', Object.entries(patch).map(([key, value]) => ({ path: [key], value })))
-  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, wechat, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states } }
+  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states } }
 }
 
 describe('a due reminder', () => {
@@ -200,6 +200,40 @@ describe('the worker models', () => {
       expect(delivered).toEqual([settled('w-real')])
       expect(parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))[0]?.status).toBe('done')
       expect(ctx.warnings).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the task board alone when it cannot be read while filing a research worker', async () => {
+    vi.useFakeTimers()
+    try {
+      const folder = mkdtempSync(join(tmpdir(), 'dsa-research-'))
+      const old = writeTasks([{ id: 'old1', title: '旧任务', status: 'working', detail: '', at: Date.now() }])
+      writeFileSync(ownPath(folder, 'tasks.md'), old)
+      const model = 'deepseek-flash-research-eio'
+      const listed: { id: string }[] = []
+      const { ctx } = setup({ people: [{ id: 'mom', name: '阿福', cwd: folder, sessionId: 's-mom', settings: { workerModels: [{ provider: 'deepseek-account', model }] } }] }, {
+        services: {
+          llm: {
+            listProviders: () => [{ id: 'deepseek-account' }],
+            listModels: async () => listed,
+            resolveModelInfo: async () => ({ name: 'Flash' }),
+          },
+        },
+        subagents: { running: true, notes: () => [], startWorker: async () => 'research-1' },
+      })
+      await vi.advanceTimersByTimeAsync(61_000)
+      listed.push({ id: model })
+      const read = vi.spyOn(RecordStore.prototype, 'readForChange').mockImplementation(() => { throw new Error('EIO') })
+      try {
+        ctx.emit('llm/models-updated', 'deepseek-account')
+        await vi.advanceTimersByTimeAsync(1)
+        expect(ctx.warnings.some(warning => warning.includes('could not file worker research-1'))).toBe(true)
+        expect(readFileSync(ownPath(folder, 'tasks.md'), 'utf8')).toBe(old)
+      } finally {
+        read.mockRestore()
+      }
     } finally {
       vi.useRealTimers()
     }
@@ -356,6 +390,27 @@ describe('the settings row', () => {
     expect(user.session.appended).toEqual([{ type: 'sandbox/mode', data: { mode: 'read-only' } }])
   })
 
+  it('ticks on the clock minute even when the plugin was mounted mid-minute', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-18T12:50:37Z') })
+    try {
+      const cwd = mkdtempSync(join(tmpdir(), 'dsa-minute-'))
+      writeFileSync(ownPath(cwd, 'profile.md'), '# Profile\n\n- Time zone: UTC\n')
+      const settings = { heartbeatMinutes: 60, quietStart: '', quietEnd: '', dailyBriefTime: '' }
+      const { prompts, ctx } = setup({ people: [{ id: 'clock', name: 'Clock', cwd, sessionId: 'clock-root', settings }] })
+      await vi.advanceTimersByTimeAsync(563_000 - 1)
+      const regular = () => prompts.filter(p => p.text.includes('Heartbeat 1.'))
+      expect(regular()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(regular()).toHaveLength(1)
+      expect(regular()[0]?.text).toContain('13:00 (UTC)')
+      ctx.dispose()
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(prompts.some(p => p.text.includes('Heartbeat 2.'))).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('wakes an assistant after a start of the app with the workers that were cut off, and tidies by itself what is over', async () => {
     vi.useFakeTimers()
     try {
@@ -430,14 +485,19 @@ describe('the settings row', () => {
     await expect(update({ compactRatio: 0.8 })).resolves.toBeUndefined()
   })
 
-  it('tracks where the latest input came from', () => {
-    const { ctx, service, registry, wechat } = setup()
+  it('matches WeChat by this assistant’s binding and clears it at turn end', () => {
+    const { ctx, service, registry } = setup({ people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 'r1' }] })
     const session = fakeSession('r1')
     registry.presets.set('r1', 'dsh-assisstant')
-    wechat.options?.inbound('r1')
-    expect(service.lastInput('r1')).toBe('wechat')
-    ctx.emit('session/event', session, { type: 'user/message', data: { source: { kind: 'user', clientTimeZone: 'Asia/Shanghai' } } })
-    expect(service.lastInput('r1')).toBe('web')
+    const emit = (type: string, source?: unknown) => ctx.emit('session/event', session, { type, data: { source } })
+    emit('turn/start')
+    emit('user/message', { kind: 'user', rpcId: 'im-robot:dad:1' })
+    expect(service.replies.current('r1')?.input).toBe('web')
+    emit('user/message', { kind: 'user', rpcId: 'im-robot:mom:2', clientTimeZone: 'Asia/Shanghai' })
+    emit('user/message', { kind: 'user' })
+    expect(service.replies.current('r1')?.input).toBe('wechat')
+    emit('turn/end')
+    expect(service.replies.current('r1')).toBeUndefined()
   })
 
   it('gives each bound account its own assistant\'s WeChat options', async () => {
@@ -458,8 +518,8 @@ describe('the settings row', () => {
   })
 
   it('has the assistant introduce itself on WeChat after each binding, even in quiet hours', async () => {
-    const { update, settle, prompts, robotCalls, setLogin, service, ctx } = setup({
-      people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom', settings: { quietStart: '00:00', quietEnd: '23:59' } }],
+    const { update, settle, prompts, robotCalls, setLogin, service, ctx, registry } = setup({
+      people: [{ id: 'mom', name: '妈妈', cwd: '/w', sessionId: 's-mom', settings: { tempQuietUntil: Date.now() + 3_600_000 } }],
     })
     setLogin([{ status: 'bound', user: 'wx***' }])
     await update({ wechatRequest: { personId: 'mom', action: 'bind', nonce: 'n1' } })
@@ -468,10 +528,21 @@ describe('the settings row', () => {
     expect(prompts.at(-1)?.text).toContain('just connected their WeChat')
     expect(robotCalls.some(call => call.startsWith('binding-options:mom:') && call.includes('"mediaDir":"/w/.assistant/IM/WeChat"'))).toBe(true)
     const person = service.people()[0]!
+    registry.presets.set('s-mom', 'dsh-assisstant')
+    const emit = (type: string, data?: unknown) => ctx.emit('session/event', fakeSession('s-mom'), { type, data })
+    // The introduction is still queued. An unrelated turn cannot spend its pass.
+    emit('turn/start')
+    emit('user/message', { source: { kind: 'host-note' } })
+    expect(service.routeChat(person, 's-mom', true).status).toBe('held')
+    emit('turn/end')
+    emit('turn/start')
+    emit('user/message', prompts.at(-1)!.message)
     expect(service.routeChat(person, 's-mom', true)).toEqual({ status: 'routed' })
     expect(robotCalls).toContain('route:mom:true')
-    // One turn only: afterwards quiet hours hold again.
-    ctx.emit('session/event', fakeSession('s-mom'), { type: 'turn/end' })
+    emit('turn/end')
+    emit('turn/start')
+    expect(service.routeChat(person, 's-mom', true).status).toBe('held')
+    emit('turn/end')
     await update({ wechatRequest: { personId: 'mom', action: 'unbind', nonce: 'n2' } })
     await settle()
     const count = prompts.length
@@ -614,5 +685,461 @@ describe('the settings row', () => {
     expect(service.settings('s1')).toMatchObject({ compactRatio: 0.5, personaMaxChars: 2000, workerModels: [b] })
     expect(service.settings('s2').personaMaxChars).toBe(555)
     expect(childModels.at(-1)).toEqual([b])
+  })
+})
+
+describe('worker replies through the assistant and the offline WeChat outbox', () => {
+  // Use the shipped binding store, turn tracker, route validation, segmentation
+  // and queue. Accounts start disabled. Replace both network loops before enabling.
+  async function offline({ quiet = false, connected = true } = {}) {
+    const directory = mkdtempSync(join(tmpdir(), 'dsa-outbox-'))
+    const ids = ['mom', 'dad']
+    const file = (id: string) => join(directory, id + '.json')
+    const people = ids.map(id => ({
+      id, name: id, sessionId: 's-' + id, cwd: mkdtempSync(join(tmpdir(), 'dsa-person-')),
+      settings: { quietStart: '', quietEnd: '', ...(quiet ? { tempQuietUntil: Date.now() + 3_600_000 } : {}) },
+    }))
+    for (const person of people) {
+      writeFileSync(file(person.id), JSON.stringify({
+        version: 1, bindingId: person.id, channel: 'wechat', user: 'dummy', sessionId: person.sessionId,
+        lastInputFromChat: false, channelState: {}, outbox: [], boundAt: 1,
+        options: { sendMode: 'queue', commands: true, enabled: false },
+      }))
+    }
+    const wechatState = Object.fromEntries(ids.map(id => [id, { status: 'bound', updatedAt: 1, connected: true }]))
+    const { ctx, registry, row, service, settle } = setup({ people, wechatState }, { rows: false })
+    const { startWechat } = await vi.importActual<typeof import('../src/host/own-wechat.ts')>('../src/host/own-wechat.ts')
+    own.startWechat = (scope, options: OwnWechatOptions) => {
+      const robot = startWechat(scope as never, { ...options, directory })
+      return Object.assign(robot, {
+        startReceiving(runtime: { connected: boolean }) { runtime.connected = connected },
+        flushOutbox() {},
+      })
+    }
+    const chat = row(wechatRow)
+    const tools = new FakeTools()
+    const policy = new FakeContext({
+      dshAssisstant: service, agents: ctx.get('agents'), tools,
+      systemPrompt: { section: () => () => {}, context: () => () => {} },
+    })
+    mounted.push(policy)
+    applyPolicy(policy as never, { role: 'assistant' })
+    const route = tools.scoped.find(tool => tool.name === 'im_route') as unknown as {
+      execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }>
+    }
+    await settle()
+    function conversation(person: typeof people[number]) {
+      const { sessionId, id, cwd } = person
+      registry.presets.set(sessionId, 'dsh-assisstant')
+      const session = fakeSession(sessionId, { cwd })
+      const steers: HostNoteLike[] = []
+      const agent = { ...fakeAgent(session), steer: (note: HostNoteLike) => steers.push(note) }
+      const emit = (type: string, data: unknown = {}) => {
+        for (const scope of [ctx, policy, chat]) scope.emit('session/event', session, { type, data })
+      }
+      const admit = (message: unknown) => {
+        policy.emit('agent/inbox/claimed', { agent, message })
+        emit('user/message', message)
+      }
+      const answer = (text: string, tool?: string, interrupted = false) => emit('assistant/message', {
+        message: { content: [{ type: 'text', text }, ...tool ? [{ type: 'tool-call', name: tool }] : []] }, interrupted,
+      })
+      const report = (senderSessionId = 'w') => admit({
+        source: { kind: 'subagent-settled', senderSessionId },
+        content: [{ type: 'text', text: 'Worker finished.' }, { type: 'text', text: 'Status: done' }],
+      })
+      const stop = () => policy.emit('agent/turn-stopping', { agent })
+      const concludeTurn = vi.fn()
+      const choose = (send: boolean, files?: string[], legacy = false) => {
+        answer('incidental text before tool', 'im_route')
+        return route.execute(files ? { send, files } : { send }, { agent, ...legacy ? {} : { concludeTurn } })
+      }
+      const queue = () => JSON.parse(readFileSync(file(id), 'utf8')).outbox as { text: string; file?: string; notBefore?: number }[]
+      const ask = (wechat: boolean) => admit({ source: { kind: 'user', rpcId: wechat ? 'im-robot:' + id + ':1' : 'desktop' } })
+      return { emit, admit, answer, report, ask, stop, steers, choose, concludeTurn, queue, cwd, channel: () => channelText(service, sessionId) }
+    }
+    return { mom: conversation(people[0]!), dad: conversation(people[1]!), chat, service }
+  }
+
+  it('replays #utnj and queues just the original result after a single destination check', async () => {
+    const { mom } = await offline()
+    mom.emit('turn/start')
+    mom.ask(true)
+    expect(mom.channel()).toContain('goes back there by itself')
+    mom.answer('', 'delegate')
+    mom.emit('subagent/catalog', { childId: 'w' })
+    mom.answer('好，我去查一下航班。')
+    mom.stop()
+    mom.emit('turn/end')
+    expect(mom.queue().map(item => item.text)).toEqual(['好，我去查一下航班。'])
+
+    mom.emit('turn/start')
+    mom.report()
+    mom.admit({ source: { kind: 'runtime-context' } })
+    mom.admit({ source: { kind: 'dsh-assisstant-clock' } })
+    expect(mom.channel()).toContain('worker report')
+    mom.answer('更新任务看板 #utnj', 'task_set')
+    const body = 'QR869 18:20 起飞。\n转机 1 小时 35 分。'
+    mom.answer('<keep>' + body + '</keep>')
+    mom.stop()
+    expect(mom.steers).toHaveLength(1)
+    expect(mom.steers[0]?.content[0]?.text).toContain('Call only im_route')
+    mom.admit(mom.steers[0])
+    expect(mom.channel()).toContain('Do not repeat it')
+    expect((await mom.choose(true)).ok).toBe(true)
+    expect(mom.concludeTurn).toHaveBeenCalledTimes(1)
+    mom.stop()
+    mom.emit('turn/end')
+    expect(mom.steers).toHaveLength(1)
+    expect(mom.queue().map(item => item.text)).toEqual(['好，我去查一下航班。', body])
+  })
+
+  it('keeps independent app-only and missed decisions off WeChat without retrying', async () => {
+    const { mom, dad } = await offline()
+    for (const a of [mom, dad]) {
+      a.emit('turn/start')
+      a.report()
+      a.answer('Result')
+      a.stop()
+      a.admit(a.steers[0])
+    }
+    expect((await mom.choose(false)).ok).toBe(true)
+    expect(mom.concludeTurn).toHaveBeenCalledOnce()
+    dad.answer('Result again')
+    for (const a of [mom, dad]) {
+      a.stop()
+      a.emit('turn/end')
+      expect(a.steers).toHaveLength(1)
+      expect(a.queue()).toEqual([])
+    }
+  })
+
+  it('keeps the answer and file together through quiet hours on a host without concludeTurn', async () => {
+    const { mom } = await offline({ quiet: true })
+    writeFileSync(join(mom.cwd, 'result.txt'), 'offline')
+    mom.emit('turn/start')
+    mom.report()
+    expect((await mom.choose(true, ['missing.txt'])).ok).toBe(false)
+    mom.answer('文件做好了。')
+    mom.stop()
+    expect(mom.steers).toHaveLength(1)
+    mom.admit(mom.steers[0])
+    const result = await mom.choose(true, ['result.txt'], true)
+    expect(result.message).toContain('[silent]')
+    mom.answer('[silent]')
+    mom.stop()
+    mom.emit('turn/end')
+    const queue = mom.queue()
+    expect(queue).toHaveLength(2)
+    expect(queue[0]?.text).toBe('文件做好了。')
+    expect(queue[0]?.notBefore).toBeGreaterThan(Date.now())
+    expect(queue[1]?.notBefore).toBe(queue[0]?.notBefore)
+    expect(queue[1]?.file).toMatch(/\/result\.txt$/u)
+  })
+
+  it('leaves an explicit choice alone and separates mixed direct inputs across assistants', async () => {
+    const { mom, dad } = await offline()
+    for (const a of [mom, dad]) {
+      a.emit('turn/start')
+      a.report()
+      a.ask(a === mom)
+      a.answer('First')
+      a.stop()
+      a.emit('turn/end')
+      a.emit('turn/start')
+      a.report()
+      expect((await a.choose(a === dad)).ok).toBe(true)
+      expect(a.concludeTurn).not.toHaveBeenCalled()
+      a.answer('Second')
+      a.stop()
+      a.emit('turn/end')
+      expect(a.steers).toHaveLength(0)
+    }
+    expect(mom.queue().map(item => item.text)).toEqual(['First'])
+    expect(dad.queue().map(item => item.text)).toEqual(['Second'])
+  })
+
+  it('skips silent, unfinished and internal turns and waits for the last parallel worker', async () => {
+    const { mom, dad, chat } = await offline()
+    for (const reply of [() => mom.answer('[silent]'), () => mom.answer('Working', 'task_set'), () => mom.answer('Partial', undefined, true)]) {
+      mom.emit('turn/start')
+      mom.report()
+      reply()
+      mom.stop()
+      mom.emit('turn/end')
+    }
+    mom.emit('turn/start')
+    mom.admit({ source: { kind: 'host-note' } })
+    mom.answer('Daily brief')
+    mom.stop()
+    mom.emit('turn/end')
+    mom.emit('turn/start')
+    mom.emit('subagent/catalog', { childId: 'w1' })
+    mom.emit('subagent/catalog', { childId: 'w2' })
+    mom.emit('turn/end')
+    mom.emit('turn/start')
+    mom.report('w1')
+    mom.answer('One part')
+    mom.stop()
+    mom.emit('turn/end')
+    expect(mom.steers).toHaveLength(0)
+    mom.emit('turn/start')
+    mom.report('w2')
+    mom.answer('Both parts')
+    mom.stop()
+    expect(mom.steers).toHaveLength(1)
+    mom.emit('turn/end')
+    expect(mom.queue()).toEqual([])
+    chat.dispose()
+    dad.emit('turn/start')
+    dad.report()
+    dad.answer('Done')
+    dad.stop()
+    expect(dad.steers).toHaveLength(0)
+  })
+
+  it('skips the extra step on a disconnected or disabled binding', async () => {
+    for (const connected of [false, true]) {
+      const { mom, service } = await offline({ connected })
+      if (connected) await service.updateSettings('mom', { wechatEnabled: false })
+      mom.emit('turn/start')
+      mom.report()
+      mom.answer('Done')
+      mom.stop()
+      mom.emit('turn/end')
+      expect(mom.steers).toHaveLength(0)
+      expect(mom.queue()).toEqual([])
+    }
+  })
+
+  it('does not suppress new user input that arrives during the route check', async () => {
+    const { mom } = await offline()
+    mom.emit('turn/start')
+    mom.report()
+    mom.answer('First result')
+    mom.stop()
+    mom.admit(mom.steers[0])
+    mom.ask(true)
+    mom.answer('New answer')
+    mom.stop()
+    mom.emit('turn/end')
+    expect(mom.steers).toHaveLength(1)
+    expect(mom.queue().map(item => item.text)).toEqual(['New answer'])
+  })
+
+  it('requires an actual final answer after every new human input', async () => {
+    const { mom } = await offline()
+    mom.emit('turn/start')
+    mom.ask(false)
+    mom.answer('One answer')
+    mom.ask(false)
+    mom.answer('Let me look', 'recall')
+    mom.answer('[silent]')
+    mom.stop()
+    mom.stop()
+    expect(mom.steers).toHaveLength(1)
+    mom.ask(false)
+    mom.answer('', 'recall')
+    mom.stop()
+    expect(mom.steers).toHaveLength(2)
+    mom.answer('Answered')
+    mom.answer('[silent]')
+    mom.stop()
+    expect(mom.steers).toHaveLength(2)
+    mom.emit('turn/end')
+  })
+})
+
+describe('release review safeguards', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const testAssistant = (id: string) => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-18T17:00Z') })
+    const cwd = mkdtempSync(join(tmpdir(), 'dsa-review-'))
+    return { id, cwd, name: 'Test', sessionId: id + '-session', settings: { quietStart: '', quietEnd: '', heartbeatMinutes: 0, dailyBriefTime: '' } }
+  }
+  const schedule = (cwd: string, minutes: number) => {
+    const path = join(cwd, '.assistant', 'schedule.json')
+    writeFileSync(path, writeSchedule([{
+      id: 'a123', title: 'test', kind: '日程', start: Date.now() + 30 * 60_000,
+      reminders: [{ id: 'r123', minutesBefore: 30 - minutes, text: 'meeting', wechat: false }],
+    }]))
+    return path
+  }
+
+  it('keeps an ordinary export in place during migration and cleanup', async () => {
+    const { mkdirSync, utimesSync } = await import('node:fs')
+    const person = testAssistant('review-export')
+    mkdirSync(join(person.cwd, 'exports'))
+    const file = join(person.cwd, 'exports', 'report.csv')
+    writeFileSync(file, 'user data')
+    const past = new Date(Date.now() - 9 * 86_400_000)
+    utimesSync(file, past, past)
+    setup({ people: [person] }, { rows: false })
+    await vi.advanceTimersByTimeAsync(121_000)
+    expect(existsSync(file)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('user data')
+  })
+
+  it('keeps the reminder setup request when quitting between migration and the first tick', async () => {
+    const person = testAssistant('review-upgrade')
+    writeFileSync(join(person.cwd, 'ddl.md'), '# DDL\n\n## 待完成\n\n- [ ] 2030-01-01T10:00Z · 日程 · 出发\n')
+    const input = { people: [person] }
+    const first = setup(input, { rows: false })
+    expect(existsSync(join(person.cwd, '.assistant', 'ddl.md.migrated'))).toBe(true)
+    first.ctx.dispose()
+    const second = setup(input, { rows: false })
+    await vi.advanceTimersByTimeAsync(121_000)
+    expect(second.prompts.filter(p => p.text.includes('Their schedule has moved'))).toHaveLength(1)
+    second.ctx.dispose()
+    const third = setup(input, { rows: false })
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(third.prompts.some(p => p.text.includes('Their schedule has moved'))).toBe(false)
+    expect(parseSchedule(readFileSync(join(person.cwd, '.assistant', 'schedule.json'), 'utf8'))).toHaveLength(1)
+  })
+
+  it('clears old attachments independently and retries only the failed schedule cleanup that day', async () => {
+    const { utimesSync } = await import('node:fs')
+    const person = testAssistant('review-cleanup')
+    const input = { people: [person] }
+    const first = setup(input, { rows: false })
+    const root = join(person.cwd, '.assistant')
+    const calendar = join(root, 'schedule.json')
+    const inbox = join(root, 'IM/WeChat/20250101-100000-test.txt')
+    const image = join(root, 'temp/日程-2025-01-01.png')
+    const expired = (path: string) => {
+      writeFileSync(path, 'sample')
+      const old = new Date('2025-01-01T10:00Z')
+      utimesSync(path, old, old)
+    }
+    expired(inbox)
+    expired(image)
+    writeFileSync(calendar, '{')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(readFileSync(calendar, 'utf8')).toBe('{')
+    expect(existsSync(inbox)).toBe(false)
+    expect(existsSync(image)).toBe(false)
+    first.ctx.dispose()
+    expired(image)
+    writeFileSync(calendar, writeSchedule([{ id: 'i123', title: 'past', kind: '日程', start: Date.parse('2025-01-01T10:00Z'), reminders: [] }]))
+    setup(input, { rows: false })
+    await vi.advanceTimersByTimeAsync(6 * 60_000)
+    expect(parseSchedule(readFileSync(calendar, 'utf8'))).toEqual([])
+    expect(existsSync(image)).toBe(true)
+  })
+
+  it('leaves a new unrelated ddl.md and an older migration backup intact', async () => {
+    const person = testAssistant('review-ddl')
+    setup({ people: [person] }, { rows: false })
+    const backup = join(person.cwd, '.assistant', 'ddl.md.migrated')
+    const notes = join(person.cwd, 'ddl.md')
+    writeFileSync(backup, 'old backup')
+    writeFileSync(notes, 'new arbitrary notes')
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(readFileSync(backup, 'utf8')).toBe('old backup')
+    expect(readFileSync(notes, 'utf8')).toBe('new arbitrary notes')
+  })
+
+  it('preserves a truncated schedule when asked to add an item', async () => {
+    const { recordTools } = await import('../src/host/records/tools.ts')
+    const { workspaceStore } = await import('../src/host/records/store.ts')
+    const { assistantSettings } = await import('../src/shared/settings.ts')
+    const person = testAssistant('review-json')
+    const store = workspaceStore(person.cwd)
+    const before = '{"items":[{"title":"old"'
+    store.write('schedule.json', before)
+    const assistant = assistantSettings(person)
+    const tools = recordTools('assistant', { target: () => ({ store, assistant, zone: 'UTC' }), settings: () => assistant }) as {
+      name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean }>
+    }[]
+    const result = await tools.find(t => t.name === 'add_schedule')!.execute({ title: 'new', kind: '日程' }, {})
+    expect(store.read('schedule.json')).toBe(before)
+    expect(result.ok).toBe(false)
+  })
+
+  it('delivers a reminder created before the first minute check', async () => {
+    const person = testAssistant('review-first')
+    const { prompts } = setup({ people: [person] }, { rows: false })
+    schedule(person.cwd, 1)
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(prompts.filter(p => p.text === reminderNote(['meeting']))).toHaveLength(1)
+  })
+
+  it('leaves app-only reminders pending while the session is unavailable', async () => {
+    const person = testAssistant('review-retry')
+    const { ctx } = setup({ people: [person] }, { rows: false, services: {
+      sessionController: { resolveAgent: async () => ({ error: new Error('offline test') }) },
+    } })
+    const path = schedule(person.cwd, 2)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(ctx.warnings.some(w => w.includes('offline test'))).toBe(true)
+    expect(parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]?.sentAt).toBeUndefined()
+  })
+
+  it('retries a rejected app handoff after a restart without sending the WeChat copy again', async () => {
+    const person = testAssistant('review-restart')
+    const input = { people: [person], wechatState: { [person.id]: { status: 'bound', updatedAt: 1 } } }
+    const first = setup(input, { services: { sessionController: { resolveAgent: async () => ({ error: new Error('offline test') }) } } })
+    const path = schedule(person.cwd, 2)
+    writeFileSync(path, readFileSync(path, 'utf8').replace('"wechat": false', '"wechat": true'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(first.robotCalls.filter(c => c.startsWith('send:'))).toEqual([`send:${person.id}:meeting`])
+    expect(parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]?.sentAt).toBeUndefined()
+    first.ctx.dispose()
+    const restored = setup(input)
+    await vi.advanceTimersByTimeAsync(360_000)
+    expect(restored.robotCalls.filter(c => c.startsWith('send:'))).toEqual([])
+    expect(restored.prompts.filter(p => p.text === reminderNote(['meeting']))).toHaveLength(1)
+    expect(parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]?.sentAt).toBeDefined()
+  })
+
+  it('uses the real workspace before creating a conversation and reports aliases', async () => {
+    const { symlinkSync, mkdirSync } = await import('node:fs')
+    const person = testAssistant('review-owner')
+    const parent = mkdtempSync(join(tmpdir(), 'dsa-alias-'))
+    const alias = join(parent, 'alias')
+    symlinkSync(person.cwd, alias, 'dir')
+    mkdirSync(join(person.cwd, 'child'))
+    const result = setup({ people: [person, { id: 'alias', name: 'alias', cwd: alias },
+      { id: 'nested', name: 'nested', cwd: join(person.cwd, 'child') }] }, { rows: false })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(result.created).toEqual([])
+    expect(result.store.folderConflicts).toEqual({ alias: person.id, nested: person.id })
+    expect(existsSync(join(person.cwd, 'child', '.assistant'))).toBe(false)
+  })
+
+  it.each([false, true])('retries only the failed WeChat handoff unless rebound (rebound = %s)', async rebound => {
+    const person = testAssistant('review-binding-' + String(rebound))
+    const input = { people: [person], wechatState: { [person.id]: { status: 'bound', updatedAt: 1, boundAt: 1 } } }
+    const first = setup(input, { rows: false })
+    const path = schedule(person.cwd, 2)
+    writeFileSync(path, readFileSync(path, 'utf8').replace('"wechat": false', '"wechat": true'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(first.prompts.filter(p => p.text === reminderNote(['meeting']))).toHaveLength(1)
+    expect(parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]?.sentAt).toBeUndefined()
+    first.ctx.dispose()
+    if (rebound) input.wechatState[person.id]!.boundAt = Date.now() + 1
+    const restored = setup(input)
+    await vi.advanceTimersByTimeAsync(360_000)
+    expect(restored.robotCalls.filter(c => c.startsWith('send:'))).toEqual(rebound ? [] : [`send:${person.id}:meeting`])
+    expect(restored.prompts.filter(p => p.text === reminderNote(['meeting']))).toHaveLength(0)
+    expect(parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]?.sentAt).toBeDefined()
+  })
+
+  it('keeps a reminder edited during handoff pending for its replacement time', async () => {
+    const person = testAssistant('review-change')
+    const pending = Promise.withResolvers<void>()
+    const controller = { resolveAgent: async () => {
+      await pending.promise
+      return { agent: { followup: () => undefined } }
+    } }
+    setup({ people: [person] }, { rows: false, services: { sessionController: controller } })
+    const path = schedule(person.cwd, 2)
+    await vi.advanceTimersByTimeAsync(120_000)
+    writeFileSync(path, readFileSync(path, 'utf8').replace('"minutesBefore": 28', '"minutesBefore": 20'))
+    pending.resolve()
+    await vi.advanceTimersByTimeAsync(1)
+    const reminder = parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]
+    expect(reminder?.minutesBefore).toBe(20)
+    expect(reminder?.sentAt).toBeUndefined()
   })
 })

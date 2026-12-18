@@ -12,7 +12,7 @@
  */
 
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs'
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { within } from './files.ts'
 import { ASSISTANT_FOLDER, INBOX_FOLDER, TEMP_FOLDER } from '../shared/files.ts'
 import { WECHAT_FOLDER } from './assistant-folder.ts'
@@ -61,12 +61,12 @@ export function inboxPath(root: string, file: string): string {
  * @param now - epoch milliseconds.
  * @returns how many files were removed.
  */
-export function pruneOldFiles(folder: string, keepDays: number, now: number): number {
-  if (!(keepDays > 0) || !existsSync(folder)) return 0
+export function pruneOldFiles(folder: string, keepDays: number, now: number, owns: (name: string) => boolean = () => true): number {
+  if (!(keepDays > 0) || !lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return 0
   const cutoff = now - keepDays * DAY_MS
   let removed = 0
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isFile()) continue
+    if (!entry.isFile() || !owns(entry.name)) continue
     const path = join(folder, entry.name)
     const stat = lstatSync(path)
     if (!stat.isFile() || stat.mtimeMs >= cutoff) continue
@@ -115,15 +115,24 @@ export function copyFromInbox(root: string, file: string, to: string, others: re
   if (!existsSync(source) || !statSync(source).isFile()) {
     return { ok: false, message: `There is no file ${relative(root, source)}. Files in ${shown} are removed after the days the settings keep them; ask the user to send it again.` }
   }
+  const realRoot = realpathSync(root)
+  const records = join(realRoot, ASSISTANT_FOLDER)
+  const realSource = realpathSync(source)
+  if (![INBOX_FOLDER, TEMP_FOLDER].some(name => inside(join(records, name), realSource))) {
+    return { ok: false, message: 'The source must be a file in the assistant inbox or temporary folder.' }
+  }
   const folder = isAbsolute(to) ? resolve(to) : resolve(root, to)
   const allowed = [resolve(root), ...others]
   const where = others.length === 0 ? 'the workspace' : 'the workspace or a standard workspace you took over'
   if (!allowed.some(base => folder === base || inside(base, folder))) return { ok: false, message: `The target must be a folder inside ${where}, such as projects/装修 or files.` }
   if (folder === assistant || inside(assistant, folder)) return { ok: false, message: `The target must be outside ${ASSISTANT_FOLDER}/: that folder is the assistant's own, and its inbox is cleared on its own.` }
+  // Check the nearest existing ancestor before creating subfolders through a link.
+  const allowedReal = (real: string) => !within(records, real) && [realRoot, ...others].some(base => within(base, real))
+  let parent = folder
+  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
+  if (!allowedReal(realpathSync(parent))) return { ok: false, message: `The target must be a folder inside ${where}.` }
   mkdirSync(folder, { recursive: true })
-  // A link inside the workspace may point out of it.
-  const real = realpathSync(folder)
-  if (![realpathSync(root), ...others].some(base => within(base, real))) return { ok: false, message: `The target must be a folder inside ${where}.` }
+  if (!allowedReal(realpathSync(folder))) return { ok: false, message: `The target must be a folder inside ${where}.` }
   const name = copyName(basename(source))
   const extension = extname(name)
   const base = name.slice(0, name.length - extension.length)

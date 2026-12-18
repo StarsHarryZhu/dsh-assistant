@@ -15,6 +15,8 @@ export declare const MAX_DESCRIPTION_CHARS = 500;
 export type RepeatName = RepeatRule['kind'];
 /** A new item, in the user's local time. */
 export interface CalendarItem {
+    /** Atomic delete-and-add, keyed by the original item id. */
+    readonly replaceId?: string;
     readonly title: string;
     readonly kind: string;
     readonly description?: string | undefined;
@@ -55,6 +57,8 @@ export type ScheduleResult = {
     readonly ok: false;
     readonly message: string;
 };
+/** Readers can skip broken entries for display. Writers must account for every field and id. */
+export declare function scheduleForChange(text: string | undefined): ScheduleItem[];
 /** @returns the first thing wrong with the given dates and times, if any. */
 export declare function invalidTiming(item: Partial<CalendarItem>): string | undefined;
 /** @returns the item's line for the model, title and description: "#a1b2 11/05 周四 14:30 · 日程 · 看牙医 — Description: 带医保卡，二楼 203". */
@@ -63,6 +67,9 @@ export declare function itemLine(item: ScheduleItem, zone: string): string;
 export interface DueReminder {
     /** What it is remembered by once sent: the reminder and the moment it was meant for. */
     readonly key: string;
+    readonly intendedAt: number;
+    /** Delivery time after adjusting for quiet hours. */
+    readonly at: number;
     readonly item: ScheduleItem;
     readonly reminder: Reminder;
 }
@@ -74,9 +81,10 @@ export interface DueReminder {
  * @param now - this look.
  * @param zone - the user's IANA zone.
  * @param sent - whether a key was already sent.
+ * @param retries - previously attempted occurrences whose retry minute has arrived.
  * @returns them in time order.
  */
-export declare function dueReminders(items: readonly ScheduleItem[], quiet: QuietSettings, from: number, now: number, zone: string, sent: (key: string) => boolean): DueReminder[];
+export declare function dueReminders(items: readonly ScheduleItem[], quiet: QuietSettings, from: number, now: number, zone: string, sent: (key: string) => boolean, retries?: ReadonlySet<string>): DueReminder[];
 /** @returns how a reminder reads to the model: "#r1c2 30 min before (11/05 周四 14:00) · app + WeChat: "…"". */
 export declare function reminderLine(item: ScheduleItem, reminder: Reminder, zone: string): string;
 /**
@@ -133,6 +141,8 @@ export declare function editReminder(text: string | undefined, edit: ReminderEdi
  * @returns the new text, or undefined when none of them is there.
  */
 export declare function markSent(text: string | undefined, ids: readonly string[], at: number): string | undefined;
+/** A delayed acknowledgement must only apply to the version that entered the queue. */
+export declare function markSentItems(items: readonly ScheduleItem[], ids: ReadonlySet<string>, at: number): string | undefined;
 /**
  * Remove dated items that ended before the first of last month, and repeating
  * ones that stopped before it, which the task board's calendar no longer shows;

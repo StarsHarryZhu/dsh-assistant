@@ -19,6 +19,8 @@ export declare class RecordStore {
     constructor(root: string);
     /** @returns the file's text, or undefined when it cannot be read. */
     read(path: string): string | undefined;
+    /** Use for read-modify-write operations, where only a missing file can start empty. */
+    readForChange(path: string): string | undefined;
     /** Replace the file, creating its folder. */
     write(path: string, text: string): void;
     /** Delete the file if it exists. */
@@ -27,4 +29,6 @@ export declare class RecordStore {
     mtime(path: string): number | undefined;
     /** @returns the names of the Markdown files in a folder, sorted, without the extension. */
     names(folder: string): string[];
+    /** A failed listing must not mark a daily cleanup as finished. */
+    namesForChange(folder: string): string[];
 }

@@ -30,6 +30,10 @@ export interface MoveOutcome {
     /** Paths left where they were, because the assistant folder already had something by that name. */
     readonly kept: readonly string[];
 }
+/** Only the old schedule pictures and timestamped downloads are ours. */
+export declare function inboxDownload(name: string): boolean;
+export declare function temporaryAsset(name: string): boolean;
+export declare function legacyDdl(text: string): boolean;
 /**
  * Move what an assistant of an earlier version kept in the workspace into the
  * assistant folder. Nothing is overwritten: a file whose name is already taken

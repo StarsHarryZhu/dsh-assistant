@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ASSISTANT_SUBFOLDERS, FolderLayout, assistantFolder, ensureAssistantFolder, moveIntoAssistantFolder } from '../src/host/assistant-folder.ts'
+import { migrateSchedule, WorkspaceMigration } from '../src/host/migration.ts'
 import { inAssistantFolder } from '../src/shared/files.ts'
 
 const workspace = (): string => mkdtempSync(join(tmpdir(), 'dsa-folder-'))
@@ -32,10 +33,18 @@ describe('the assistant folder', () => {
 describe('moving an earlier version\'s files in', () => {
   it('moves the records, the inbox, and the pictures, and leaves the user\'s own files and the workers\' folders', () => {
     const root = workspace()
-    for (const name of ['schedule.json', 'tasks.md', 'profile.md', 'persona.md', 'memo.md', 'ddl.md.migrated']) put(root, name)
-    put(root, 'lists/买菜.md')
-    put(root, 'logs/体重.md')
-    put(root, 'projects/装修.md')
+    const records = {
+      'schedule.json': '{"version":1,"items":[]}',
+      'tasks.md': '# 任务\n\n> 助理维护：交给员工的工作。',
+      'profile.md': '# Profile\n\n- Time zone: UTC',
+      'persona.md': '# Persona\n\n## Adjustable',
+      'memo.md': '# Memos\n',
+      'ddl.md.migrated': '# DDL\n\n## 待完成\n',
+      'lists/买菜.md': '# 买菜\n- [ ] 水果',
+      'logs/体重.md': '# 体重\n- 2026-12-18 08:00 · 60',
+      'projects/装修.md': '# 装修\n\n- Goal:\n- Status:\n\n## To-do\n\n## Notes\n',
+    }
+    for (const [name, text] of Object.entries(records)) put(root, name, text)
     put(root, 'projects/装修/报价单.xlsx')
     put(root, 'IM/WeChat/20261113-204943-image.jpg', 'jpg')
     put(root, 'IM/WeChat/.DS_Store', 'finder')
@@ -48,8 +57,8 @@ describe('moving an earlier version\'s files in', () => {
     const { moved, kept } = moveIntoAssistantFolder(root)
     expect(kept).toEqual([])
     expect(moved).toHaveLength(12)
-    for (const name of ['schedule.json', 'tasks.md', 'profile.md', 'persona.md', 'memo.md', 'ddl.md.migrated', 'lists/买菜.md', 'logs/体重.md', 'projects/装修.md']) {
-      expect(readFileSync(join(root, '.assistant', name), 'utf8')).toBe(name)
+    for (const [name, text] of Object.entries(records)) {
+      expect(readFileSync(join(root, '.assistant', name), 'utf8')).toBe(text)
       expect(existsSync(join(root, name))).toBe(false)
     }
     expect(readFileSync(join(root, '.assistant', 'IM', 'WeChat', '20261113-204943-image.jpg'), 'utf8')).toBe('jpg')
@@ -94,5 +103,56 @@ describe('moving an earlier version\'s files in', () => {
     expect(again.pending('dad')).toBe(true)
     writeFileSync(file, 'not json')
     expect(new FolderLayout(file).pending('mom')).toBe(true)
+  })
+})
+
+describe('safe workspace upgrades', () => {
+  const legacy = '# DDL\n\n## 待完成\n\n- [ ] 2030-01-01T10:00Z · 日程 · 出发\n'
+
+  it('does not claim loosely named personal files or move an unrecognized download', () => {
+    const cwd = workspace()
+    const user = ['tasks.md', 'schedule.json', 'profile.md', 'projects/notes.md', 'IM/WeChat/photo.jpg', 'exports/report.csv', 'temp/20261218-150000-report.csv']
+    for (const file of user) put(cwd, file, 'mine')
+    expect(moveIntoAssistantFolder(cwd).moved).toEqual([])
+    for (const file of user) expect(readFileSync(join(cwd, file), 'utf8')).toBe('mine')
+  })
+
+  it('leaves a valid backup and any new ddl in place', () => {
+    const cwd = workspace()
+    put(cwd, '.assistant/ddl.md.migrated', 'backup')
+    put(cwd, 'ddl.md', legacy)
+    expect(migrateSchedule(cwd)).toBe(false)
+    expect(readFileSync(join(cwd, '.assistant/ddl.md.migrated'), 'utf8')).toBe('backup')
+    expect(readFileSync(join(cwd, 'ddl.md'), 'utf8')).toBe(legacy)
+  })
+
+  it('keeps the old schedule retryable if the reminder request cannot be saved', () => {
+    const cwd = workspace()
+    const file = join(cwd, 'layout.json')
+    const migration = new WorkspaceMigration(file, () => {}, () => { throw new Error('disk full') })
+    put(cwd, 'ddl.md', legacy)
+    expect(() => migration.prepare({ id: 'p', sessionId: 's', name: 'p', cwd })).toThrow('disk full')
+    expect(readFileSync(join(cwd, 'ddl.md'), 'utf8')).toBe(legacy)
+    expect(existsSync(join(cwd, '.assistant/schedule.json'))).toBe(false)
+    expect(new FolderLayout(file).pending('p')).toBe(true)
+  })
+
+  it('retries an incomplete migration without duplicating an item already written', () => {
+    const cwd = workspace()
+    const file = join(cwd, 'layout.json')
+    const migration = new WorkspaceMigration(file, () => {}, () => {})
+    const person = { id: 'p', sessionId: 's', name: 'p', cwd }
+    put(cwd, 'ddl.md', legacy)
+    put(cwd, '.assistant/schedule.json', '{')
+    expect(() => migration.prepare(person)).toThrow('schedule.json')
+    expect(new FolderLayout(file).pending('p')).toBe(true)
+    expect(readFileSync(join(cwd, '.assistant/schedule.json'), 'utf8')).toBe('{')
+    put(cwd, '.assistant/schedule.json', JSON.stringify({ version: 1, items: [
+      { id: 'old1', title: '出发', kind: '日程', start: Date.parse('2030-01-01T10:00Z'), reminders: [] },
+    ] }))
+    migration.prepare(person)
+    expect(new FolderLayout(file).pending('p')).toBe(false)
+    expect(JSON.parse(readFileSync(join(cwd, '.assistant/schedule.json'), 'utf8')).items).toHaveLength(1)
+    expect(readFileSync(join(cwd, '.assistant/ddl.md.migrated'), 'utf8')).toBe(legacy)
   })
 })
