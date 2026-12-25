@@ -1,6 +1,6 @@
 {
   "name": "@starsharryzhu/dsh-assistant",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A general-purpose chat agent for DeepSeek Harness built on an assistant + workers architecture: the assistant plans, delegates, manages worker context, model and reasoning effort, workspace, and permission approval, and reports results. Requires DeepSeek Harness Desktop 0.4.0 (>=0.4.0-0 <0.4.1-0).",
   "keywords": [
     "dsh-plugin",
