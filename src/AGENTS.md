@@ -14,7 +14,7 @@ All source of the package. The entry modules at this level are the plugins the b
 
 ## 3. Contents
 
-- `index.ts` — the settings row: settings, assistant list, `dshAssisstant` service, preset hiding, running the own complete-subagent and im-robot for as long as their rows are on, with the data taken over from earlier versions, the workers' model list, conversation titles, balance polling, WeChat link, watchdog, heartbeat, the ledger of running work, DeepSeek's peak hours, the user's time zone.
+- `index.ts` — the settings row: settings, assistant list, `dshAssisstant` service, preset hiding, running the own complete-subagent and im-robot for as long as their rows are on, with the data taken over from earlier versions, the workers' model list, conversation titles, balance polling, WeChat link, watchdog, heartbeat, the ledger of running work, DeepSeek's peak hours, the user's time zone. The settings row also carries workspace ZIP requests and writes their results.
 - `complete-subagent.ts` — the own complete-subagent's row, which asks the settings row to run it.
 - `im-robot.ts` — the own im-robot's row, which asks the settings row to run it.
 - `policy.ts` — the policy for the assistant and worker presets: prompts, contexts, the clock in the user's zone, the assistant's permission pin, the own complete-subagent's tools, tool fence (each role's block list `DENIED_TOOLS`; every other global tool passes), the assistant's own tools, the off-peak context, balance tool, `/ddl`, and for workers keeping one waiting for its nested workers.

@@ -23,13 +23,18 @@
  */
 
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import type { Context, EventOptions, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
 import { DEFAULT_PEAK_HOURS, parsePeakHours, peakSpanAt } from './shared/peak.ts'
 import { queryBalance } from './host/balance.ts'
+import { readArchiveRequest } from './shared/archive.ts'
+import type { ArchiveResult } from './shared/archive.ts'
+import { exportWorkspace, importWorkspace } from './host/workspace-zip.ts'
 import { BoardRequests } from './host/board.ts'
 import type { BalanceState } from './host/balance.ts'
 import { pruneOldFiles, wechatFolder } from './host/inbox.ts'
@@ -98,6 +103,8 @@ export interface Config {
   wechatRequest: Volatile<unknown>
   wechatState: Volatile<Record<string, unknown>>
   boardRequest: Volatile<unknown>
+  archiveRequest: Volatile<unknown>
+  archiveResult: Volatile<unknown>
 }
 
 export const Config: z<Config> = z.object({
@@ -126,6 +133,8 @@ export const Config: z<Config> = z.object({
   wechatRequest: z.any().description('The assistant page\'s latest WeChat request').volatile(),
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
   boardRequest: z.any().description('The task board\'s latest request').volatile(),
+  archiveRequest: z.any().description('The assistant page\'s latest ZIP request').volatile(),
+  archiveResult: z.any().description('The host\'s latest ZIP result').volatile(),
 }) as unknown as z<Config>
 
 /** How long WeChat's row may be gone before the page says so; starting the app takes less. */
@@ -387,13 +396,60 @@ export function apply(ctx: Context, config: Config): void {
           const merged = mergePeople(storedPeople(), new Map([[person.id, { sessionId }]]))
           return merged === undefined ? undefined : { people: merged }
         })
-        note(sessionId, greetingText(person))
+        note(sessionId, greetingText(person, readProfileZone(workspaceStore(person.cwd).read(PROFILE_FILE))))
       } catch (error) {
         warn(`could not create the conversation for ${person.name}: ${String(error)}`)
       } finally {
         creating.delete(person.id)
       }
     }
+  }
+
+  // ---- workspace ZIP import and export ----
+  let archiveNonce = readArchiveRequest(live(config?.archiveRequest))?.nonce
+  let archiveQueue = Promise.resolve()
+  const handleArchive = (): Promise<void> => {
+    const request = readArchiveRequest(live(config?.archiveRequest))
+    if (request === undefined || request.nonce === archiveNonce) return archiveQueue
+    const { nonce, folder } = request
+    archiveNonce = nonce
+    const run = async (): Promise<void> => {
+      let result: ArchiveResult
+      try {
+        if (!isAbsolute(folder)) throw new Error('Choose an absolute workspace or export folder.')
+        if (request.action === 'export') {
+          const person = storedPeople().find(entry => entry.id === request.personId)
+          if (person?.cwd === undefined) throw new Error('The assistant has no workspace to export.')
+          const file = await exportWorkspace(person.cwd, folder, person)
+          result = { nonce, file }
+        } else {
+          if (!isAbsolute(request.file)) throw new Error('Choose a local ZIP file.')
+          const cwd = await realpath(folder)
+          const id = randomUUID().replaceAll('-', '')
+          const checkWorkspace = (): void => {
+            const current = storedPeople()
+            const ownerId = folderConflicts([...current, { id, name: 'Assistant', cwd }])[id]
+            if (ownerId !== undefined) {
+              const owner = current.find(entry => entry.id === ownerId)
+              throw new Error(`This folder overlaps the workspace of ${owner?.name ?? 'another assistant'}.`)
+            }
+          }
+          checkWorkspace()
+          const identity = await importWorkspace(request.file, cwd, checkWorkspace)
+          const person: Person = { ...identity, id, cwd, individualSettings: true }
+          await writer.write(() => ({ people: [...storedPeople(), person] }))
+          if (!storedPeople().some(entry => entry.id === id)) throw new Error('The workspace was imported, but the assistant could not be saved.')
+          result = { nonce, personId: id }
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        warn(`workspace ZIP ${request.action} failed: ${reason}`)
+        result = { nonce, error: reason }
+      }
+      await writer.write(() => ({ archiveResult: result }))
+    }
+    archiveQueue = archiveQueue.then(run, run)
+    return archiveQueue
   }
 
   // ---- WeChat ----
@@ -783,6 +839,7 @@ export function apply(ctx: Context, config: Config): void {
     background('assistant list', reconcile)
     background('WeChat request', () => link.handle(readWechatRequest(live(config?.wechatRequest))))
     background('task board request', () => { board.handle(readBoardRequest(live(config?.boardRequest))) })
+    background('workspace ZIP request', handleArchive)
     pushRobotOptions()
   }) as never)
   ctx.inject(['sessionController', 'settings'], () => { background('assistant list', reconcile) })

@@ -48,6 +48,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 
 - `types.ts` — structural mirrors of the host services, and the calls made to the own im-robot.
 - `service.ts` — the `dshAssisstant` service interface, per-session preferences, the serialized settings writer, the listener guard, and the host-note sender.
+- `workspace-zip.ts` — writes workspace-root ZIP archives, validates and stages ZIP imports, and merges into a chosen folder with rollback for replacement failures.
 - `workspace.ts` — the workspace context: the assistant's name and form of address, profile, persona with its cooldown, project list.
 - `balance.ts` — the RMB balance for each provider and the reminder text.
 - `hide-preset.ts` — hides preset ids from the registry's `list()`.

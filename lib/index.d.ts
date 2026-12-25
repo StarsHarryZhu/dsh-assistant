@@ -44,6 +44,8 @@ export interface Config {
     wechatRequest: Volatile<unknown>;
     wechatState: Volatile<Record<string, unknown>>;
     boardRequest: Volatile<unknown>;
+    archiveRequest: Volatile<unknown>;
+    archiveResult: Volatile<unknown>;
 }
 export declare const Config: z<Config>;
 /** Read pre-migration profiles on both first load and subsequent profile changes. */

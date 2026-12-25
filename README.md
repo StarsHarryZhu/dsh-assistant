@@ -32,7 +32,7 @@ Two hidden agent presets, one visible conversation:
 
 ## What you get
 
-- A sidebar row that opens the last assistant's conversation; the conversation title switches between assistants or creates one (name, form of address, workspace).
+- The Assistant sidebar item opens your last conversation. Click the conversation title to switch, create, import or export an assistant.
 - One long-running conversation per assistant, with automatic compaction.
 - Model and reasoning effort per conversation, and a multi-select list of worker models.
 - The plugin maintains notes for checked worker models available in DSH. Unchecking a model for every assistant or losing it from the catalog pauses updates. Notes expire after 90 consecutive days of inactivity. Bringing the model back and checking it again during that time reuses its notes and resets the timer. When an active model has no notes yet, has changed, or its notes are over 90 days old (those wait for off-peak hours), the plugin starts a research worker. It uses the current model and reasoning effort of the assistant conversation that owns the task, even if that model is unchecked for regular workers. It checks official docs, model cards, pricing and independent evaluations, then records strengths, weaknesses and suitable reasoning efforts. The task appears on the board without waking the assistant. From then on the assistant picks each worker's model and effort by that table, in every conversation. The table is kept in `~/.dsh/plugin-data/dsh-assisstant/subagents/model-notes.json`. When no ticked model fits a task, it asks you before trying one anyway.
@@ -54,6 +54,16 @@ Two hidden agent presets, one visible conversation:
 - DeepSeek off-peak hours: work that can wait — tidying files and notes, going through old material, research with no deadline — waits until DeepSeek's peak hours are over (Monday to Friday, 09:00–12:00 and 14:00–18:00 Beijing time, when the API costs twice as much), and the assistant tells you when it will be done. Anything you are waiting for or asked for now, reminders, and replies never wait.
 - Tools kept apart in both directions by a block list.
 - **Taking over standard workspaces** is off by default. With workspace write enabled, you can select individual workspaces or include all current and future ones. Access covers the main folder of each workspace's default environment. If you selected a folder and its path changes, tick the new path to grant access. Workers can organize files there, and the assistant can send files to WeChat or copy them back. Your ordinary conversations stay private. Those conversations may still change the same files. A folder containing an assistant's workspace is always excluded.
+
+## Import and export
+
+**Export** an assistant from its conversation title menu. Choose a destination outside its workspace. The ZIP opens directly onto the workspace contents, including `.assistant/`, other hidden files and empty folders. Keep the archive private. It can contain personal details, WeChat attachments and project files.
+
+**Import** an assistant using the option below **New assistant**. You can also import from the first-run creation page. Select a ZIP and a workspace folder. Matching folders merge, files at the same relative path are replaced by the copies in the ZIP, and other files stay in place. Use a trusted archive and back up important files first.
+
+The ZIP comment preserves the assistant's name and how it addresses you. For an ordinary ZIP, the assistant takes its name from the filename. Imports start a new conversation. Chat history, WeChat bindings and permissions outside the workspace stay with the original installation.
+
+Use a single, unencrypted ZIP with regular files and directories, under 4 GiB both packed and unpacked, with at most 65,534 entries. Stored and Deflate entries are supported. Symlinks, special files and ZIP64 archives are rejected. If a file and a directory share a path, resolve the conflict before importing. Exporting to a folder that already contains a ZIP of the same name leaves that ZIP intact.
 
 ## Settings
 
@@ -84,8 +94,8 @@ The schedule used to be the Markdown file `ddl.md`. At the first start after the
 
 The assistant carries its own copies of two plugins that also exist on their own:
 
-- `@starsharryzhu/complete-subagent` — the delegation tools, worker model choice, and write-access requests.
-- `@starsharryzhu/im-robot` — the WeChat bridge.
+- `@starsharryzhu/complete-subagent` 1.0.1 provides delegation tools, worker model selection and write-access requests.
+- `@starsharryzhu/im-robot` 1.0.2 — the WeChat bridge.
 
 Both are listed among the assistant's components on the Plugins page, where each can be switched off: without Complete Subagent the assistant cannot delegate, and without IM Robot it cannot use WeChat.
 

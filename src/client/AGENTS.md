@@ -53,6 +53,7 @@ The browser half, bundled by `build.js` into one module-loader factory. It regis
 
 ## 4. Progress
 
+- Done (2026-12-24, user request): the assistant menu offers ZIP import and export, and the create page also offers import when there is no assistant yet. The page sends only file and folder paths to the settings row.
 - Done (2026-12-13, user request): the settings tab picks the persona and switches on the birthday greeting; the task board and the picture read from `.assistant/`.
 - Done (2026-11-01, user request): the page creates an assistant with a name, an optional form of address, and a workspace.
 - Done (2026-11-01, user request): the self-drawn conversation is gone; assistants open in the host's conversation view with the IM and settings tabs.

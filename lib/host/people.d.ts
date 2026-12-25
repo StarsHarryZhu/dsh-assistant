@@ -12,9 +12,10 @@ import type { Person } from '../shared/settings.ts';
  * speaks first. It also works out the user's time zone from what they wrote when
  * creating it, or asks.
  * @param person - the new assistant.
+ * @param knownZone - the time zone already saved in the workspace, if any.
  * @returns the system note.
  */
-export declare function greetingText(person: Pick<Person, 'zoneHint'>): string;
+export declare function greetingText(person: Pick<Person, 'zoneHint'>, knownZone?: string): string;
 /**
  * The note an assistant gets when a WeChat account has just been bound to it,
  * first or again.

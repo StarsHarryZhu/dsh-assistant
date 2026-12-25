@@ -194,6 +194,9 @@ nav:has(+ * .dsa-switcher) { display: none; }
 
 .dsa-create { display: flex; flex-direction: column; gap: 12px; max-width: 360px; margin: 48px auto; font-size: 13px; }
 .dsa-create h2 { margin: 0; font-size: 20px; }
+.dsa-archive :is(input, .dsa-note) { max-width: 100%; overflow-wrap: anywhere; }
+.dsa-archive .dsa-archive-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsa-archive [type='submit'] { min-width: 7em; }
 
 .dsa-confirm p { margin: 0; flex-basis: 100%; font-size: 13px; }
 .dsa-qr { border-radius: 8px; }

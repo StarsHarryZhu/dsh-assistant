@@ -1,4 +1,4 @@
-/** Bundled client modules (34):
+/** Bundled client modules (35):
  *   client/assistants.js
  *   client/board-files.js
  *   client/board.js
@@ -21,6 +21,7 @@
  *   client/task-activity.js
  *   client/vendor/qrcode-generator.js
  *   client/worker-links.js
+ *   shared/archive.js
  *   shared/ddl.js
  *   shared/files.js
  *   shared/peak.js

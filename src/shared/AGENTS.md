@@ -12,6 +12,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 
 ## 3. Contents
 
+- `archive.ts` — workspace ZIP request and result shapes with defensive readers.
 - `settings.ts` — ids, defaults, data shapes (the standard workspaces an assistant takes over among them), readers, and the folder-name rule.
 - `record-tools.ts` — the names of the assistant conversation's own tools and the plain titles of their calls.
 - `silent.ts` — the reply a turn with nothing to say gives, which the browser half hides.

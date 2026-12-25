@@ -71,7 +71,7 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('1.0.1')
+    expect(manifest.version).toBe('1.0.2')
     expect(manifest.license).toBe('MIT')
     // The host includes prereleases in comparisons. Stop before the first 0.4.1 prerelease.
     expect(manifest.engines.dsh).toBe('>=0.4.0-0 <0.4.1-0')

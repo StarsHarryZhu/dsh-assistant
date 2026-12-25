@@ -179,6 +179,77 @@ describe('the browser half', () => {
     expect(people.value.map(({ name, address, cwd }) => ({ name, address, cwd }))).toEqual([{ name: '阿福', address: '妈妈', cwd: '/Users/x/记事' }])
   })
 
+  it('imports from the empty assistant page and opens the fresh conversation after the host finishes', async () => {
+    const { form, mutations } = fakeForm({ people: [] })
+    const workspace = fakeWorkspace('/restored')
+    const { find } = loadClient(form, { uiWorkspace: workspace.uiWorkspace })
+    const Page = find('main', 'dsh-assisstant')
+    vi.stubGlobal('__DSH_HOST_PATHS__', { pathFor: () => '/downloads/assistant.zip' })
+    try {
+      render(<Page />)
+      fireEvent.click(screen.getByRole('button', { name: '导入助理' }))
+      expect(screen.queryByLabelText('助理的名字')).toBeNull()
+      const submit = screen.getByRole('button', { name: '导入助理' }) as HTMLButtonElement
+      expect(submit.disabled).toBe(true)
+      fireEvent.change(screen.getByLabelText('ZIP 文件'), { target: { files: [new File([], 'assistant.zip')] } })
+      await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
+      expect(submit.disabled).toBe(false)
+      await act(async () => { fireEvent.click(submit) })
+      const request = mutations[0]?.ops[0] as { path: string[]; value: { nonce: string } }
+      expect(request.path).toEqual(['archiveRequest'])
+      expect(request.value).toEqual({ action: 'import', nonce: expect.any(String), folder: '/restored', file: '/downloads/assistant.zip' })
+      expect(submit.disabled).toBe(true)
+      await act(async () => {
+        await form.mutate([
+          { op: 'set', path: ['archiveResult'], value: { nonce: request.value.nonce, personId: 'imported' } },
+          { op: 'set', path: ['people'], value: [{ id: 'imported', name: '小管家', cwd: '/restored', sessionId: 's-imported' }] },
+        ])
+      })
+      expect(workspace.opened).toContain('s-imported')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('opens the ZIP import form directly from an existing assistant menu', () => {
+    const { form } = fakeForm({ people: [mom] })
+    const selectPanel = vi.fn()
+    const { find } = loadMom(form, { layout: { selectPanel } })
+    const Switcher = find('conversation.session.header.actions', 'dsh-assisstant-switcher')
+    const Page = find('main', 'dsh-assisstant')
+    const { unmount } = render(<Switcher sessionId={mom.sessionId} />)
+    fireEvent.click(screen.getByRole('button', { name: '切换助理' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '导入助理' }))
+    expect(selectPanel).toHaveBeenCalledWith('dsh-assisstant')
+    unmount()
+    render(<Page />)
+    expect(screen.getByLabelText('ZIP 文件')).toBeTruthy()
+    expect(screen.queryByLabelText('助理的名字')).toBeNull()
+  })
+
+  it('opens an export request for the assistant in the header', async () => {
+    const { form, mutations } = fakeForm({ people: [mom] })
+    const workspace = fakeWorkspace('/downloads')
+    const selectPanel = vi.fn()
+    const { find } = loadMom(form, { uiWorkspace: workspace.uiWorkspace, layout: { selectPanel } })
+    const Switcher = find('conversation.session.header.actions', 'dsh-assisstant-switcher')
+    const Page = find('main', 'dsh-assisstant')
+    const { unmount } = render(<Switcher sessionId={mom.sessionId} />)
+    fireEvent.click(screen.getByRole('button', { name: '切换助理' }))
+    const actions = screen.getAllByRole('menuitem').map(item => item.textContent?.trim())
+    expect(actions).toEqual(['＋ 新建助理', '导入助理', '导出助理'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '导出助理' }))
+    expect(selectPanel).toHaveBeenCalledWith('dsh-assisstant')
+    unmount()
+    render(<Page />)
+    await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '导出助理' })) })
+    expect(mutations[0]?.ops[0]).toEqual({
+      op: 'set', path: ['archiveRequest'],
+      value: { action: 'export', nonce: expect.any(String), folder: '/downloads', personId: mom.id },
+    })
+  })
+
   it('keeps the folder required when the chooser is cancelled or fails, and refuses another assistant\'s folder', async () => {
     const { form } = fakeForm({ people: [{ id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }] })
     const workspace = fakeWorkspace('/w')

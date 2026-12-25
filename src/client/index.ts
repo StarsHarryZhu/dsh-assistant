@@ -45,7 +45,7 @@ import { hideSessionRows, hideWorkspaceMembers } from './hidden-sessions.ts'
 import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { createImView } from './im.tsx'
 import { en, fallbackT, zh } from './locales.ts'
-import { createMainPage } from './page.tsx'
+import { createMainPage, type PageRequest } from './page.tsx'
 import { createImageRow } from './image-row.tsx'
 import { RecordRow } from './record-row.tsx'
 import { createAssistantSettings, SettingsNotice } from './settings.tsx'
@@ -193,13 +193,13 @@ export function apply(ctx: ClientContextLike): void {
           // The page is not registered (yet); nothing to show.
         }
       }
-      let createRequested = false
+      let pageRequest: PageRequest | undefined
       const MainPage = createMainPage({
         form,
         workspace,
-        takeCreateRequest: () => {
-          const requested = createRequested
-          createRequested = false
+        takePageRequest: () => {
+          const requested = pageRequest
+          pageRequest = undefined
           return requested
         },
       })
@@ -242,7 +242,7 @@ export function apply(ctx: ClientContextLike): void {
         models: () => models,
         workspaces: () => workspaceList,
       })
-      const Switcher = createSwitcher({ form, workspace, createAssistant: () => { createRequested = true; openPage() } })
+      const Switcher = createSwitcher({ form, workspace, showPage: (request) => { pageRequest = request; openPage() } })
       const registerViews = (): (() => void) => {
         const disposeViews = scopedSlots.inject('conversation.view', () => {
           const board = scopedSlots.register({

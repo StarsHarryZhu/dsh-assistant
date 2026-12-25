@@ -15,11 +15,14 @@ import { SYSTEM_PREFIX } from './watchdog.ts'
  * speaks first. It also works out the user's time zone from what they wrote when
  * creating it, or asks.
  * @param person - the new assistant.
+ * @param knownZone - the time zone already saved in the workspace, if any.
  * @returns the system note.
  */
-export function greetingText(person: Pick<Person, 'zoneHint'>): string {
+export function greetingText(person: Pick<Person, 'zoneHint'>, knownZone?: string): string {
   const zone = person.zoneHint === undefined
-    ? 'You do not know their time zone yet: ask in the same message, in one short question, where they are.'
+    ? knownZone === undefined
+      ? 'You do not know their time zone yet: ask in the same message, in one short question, where they are.'
+      : `The workspace profile already records the user's time zone as ${knownZone}.`
     : `Asked where they are, they wrote: "${person.zoneHint}". Think about which IANA time zone that means, and record it first with profile_set (field Time zone). When it really cannot be told, ask in one short question instead.`
   return `${SYSTEM_PREFIX} This is your first meeting with the user. ${zone} Then say hello in one or two plain sentences: your name, and that you can keep their schedule, note things down, and run errands. Do not mention that this is a system message.`
 }

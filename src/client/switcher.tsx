@@ -9,14 +9,15 @@ import type { ReactNode } from 'react'
 import { assistantsView, useForm } from './assistants.ts'
 import type { ConfigFormLike, Translate, UiWorkspaceLike } from './host.ts'
 import { fallbackT } from './locales.ts'
+import type { PageRequest } from './page.tsx'
 import { Dropdown } from './menu.tsx'
 
 /** What the menu reads and does. */
 export interface SwitcherDeps {
   readonly form: ConfigFormLike
   workspace(): UiWorkspaceLike | undefined
-  /** Show the form that creates an assistant. */
-  createAssistant(): void
+  /** Show the form for the selected assistant action. */
+  showPage(request: PageRequest): void
 }
 
 /** Build the `conversation.session.header.actions` entry. */
@@ -44,8 +45,15 @@ export function createSwitcher(deps: SwitcherDeps) {
               </button>
             ))}
             <div role="separator" className="dsa-menu-separator" />
-            <button type="button" role="menuitem" className="dsa-menu-item" onClick={() => { close(); deps.createAssistant() }}>
+            <button type="button" role="menuitem" className="dsa-menu-item" onClick={() => { close(); deps.showPage('create') }}>
               ＋ {t('switcher.create')}
+            </button>
+            <button type="button" role="menuitem" className="dsa-menu-item" onClick={() => { close(); deps.showPage('import') }}>
+              {t('archive.import')}
+            </button>
+            <button type="button" role="menuitem" className="dsa-menu-item"
+              disabled={current.cwd === undefined} onClick={() => { close(); deps.showPage({ exportId: current.id }) }}>
+              {t('archive.export')}
             </button>
           </>
         )}
