@@ -15,7 +15,7 @@ import { ASSISTANT_FOLDER } from '../shared/files.ts'
 import type { Person } from '../shared/settings.ts'
 import { within } from './files.ts'
 import type { AssistantSettings, SandboxMode } from '../shared/settings.ts'
-import type { SandboxPolicyLike, SessionLike, WorkspaceRegistryLike } from './types.ts'
+import type { SandboxPolicyLike, SessionLike, WorkspaceRecordLike, WorkspaceRegistryLike } from './types.ts'
 
 /** One standard workspace an assistant took over. */
 export interface StandardWorkspace {
@@ -61,26 +61,36 @@ export function folderConflicts(people: readonly Person[]): Record<string, strin
  * @param settings - the assistant's choice.
  * @param registry - the host's workspace registry; without it there is none.
  * @param assistantFolders - every assistant's folder.
+ * @param warn - report registry failures without granting access to an unresolved folder.
  * @returns the workspaces in the registry's order, by real folder, without repeats.
  */
 export function takenOverWorkspaces(
   settings: Pick<AssistantSettings, 'takeover' | 'takeoverPaths'>,
   registry: WorkspaceRegistryLike | undefined,
   assistantFolders: readonly (string | undefined)[],
+  warn: (message: string) => void = console.warn,
 ): StandardWorkspace[] {
   if (settings.takeover === 'none' || registry === undefined) return []
-  let registered: readonly unknown[]
+  let registered: readonly WorkspaceRecordLike[]
   try {
     registered = registry.list()
-  } catch {
+  } catch (error) {
+    warn(`Could not list standard workspaces: ${String(error)}`)
     return []
   }
   const ticked = new Set(settings.takeoverPaths ?? [])
   const assistants = assistantFolders.flatMap(folder => (folder === undefined ? [] : [realFolder(folder) ?? folder]))
   const seen = new Set<string>()
   const workspaces: StandardWorkspace[] = []
-  for (const entry of registered) {
-    const { path, title } = (entry ?? {}) as { path?: unknown; title?: unknown }
+  for (const { defaultEnvironmentId, title } of registered) {
+    // Use the same main directory as the settings page. Other environment resources are not grants.
+    let path: string
+    try {
+      path = registry.environments.mainDirectory(defaultEnvironmentId)
+    } catch (error) {
+      warn(`Could not resolve the folder of workspace ${title}: ${String(error)}`)
+      continue
+    }
     if (typeof path !== 'string' || !isAbsolute(path)) continue
     const real = realFolder(path)
     if (real === undefined || seen.has(real)) continue

@@ -8,6 +8,20 @@ import type { SessionLike } from '../src/host/types.ts'
 import { ASSISTANT_DEFAULTS, readAssistantSettings } from '../src/shared/settings.ts'
 import { fakeSession } from './helpers.ts'
 
+/** Desktop exposes workspace metadata and environment directories through separate services. */
+function workspaceRegistry(entries: { path: string; title: string }[]) {
+  return {
+    list: () => entries.map(({ title }, i) => ({ title, defaultEnvironmentId: `env-${i}` })),
+    environments: {
+      mainDirectory(id: string) {
+        const entry = entries.find((_, i) => id === `env-${i}`)
+        if (!entry) throw new Error(`Unknown environment ${id}`)
+        return entry.path
+      },
+    },
+  }
+}
+
 /** A home with a few standard workspaces, an assistant's folder, and the registry listing them. */
 function home() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsa-takeover-')))
@@ -27,7 +41,7 @@ function home() {
     { path: documents, title: 'Documents' },
     { path: gone, title: 'gone' },
   ]
-  return { root, course, site, documents, assistant, gone, entries, registry: { list: () => entries } }
+  return { root, course, site, documents, assistant, gone, entries, registry: workspaceRegistry(entries) }
 }
 
 describe('the standard workspaces an assistant takes over', () => {
@@ -46,13 +60,35 @@ describe('the standard workspaces an assistant takes over', () => {
     expect(takenOverWorkspaces({ takeover: 'all' }, registry, [assistant]).at(-1)).toEqual({ path: join(course, '..', 'AMS310'), title: 'AMS310' })
   })
 
+  it('keeps selections bound to folders when the main directory changes', () => {
+    const { course, site, assistant, entries, registry } = home()
+    const selected = { takeover: 'some' as const, takeoverPaths: [course] }
+    expect(takenOverWorkspaces(selected, registry, [assistant])).toEqual([{ path: course, title: 'CSE220' }])
+    entries[0].path = site
+    expect(takenOverWorkspaces(selected, registry, [assistant])).toEqual([])
+    expect(takenOverWorkspaces({ takeover: 'all' }, registry, [assistant])).toEqual([{ path: site, title: 'CSE220' }])
+  })
+
+  it('reports a missing environment and skips only that workspace, ignoring any stale path', () => {
+    const { course, site, assistant, registry } = home()
+    const stale = { title: 'old', defaultEnvironmentId: 'missing', path: course }
+    const mixed = { ...registry, list: () => [stale, registry.list()[1]] }
+    const warnings: string[] = []
+    expect(takenOverWorkspaces({ takeover: 'all' }, mixed, [assistant], message => warnings.push(message)))
+      .toEqual([{ path: site, title: 'site' }])
+    expect(warnings).toEqual([expect.stringContaining('Unknown environment missing')])
+  })
+
   it('is none without a registry or when it fails, and goes by the real folder', () => {
     const { root, course, assistant } = home()
     expect(takenOverWorkspaces({ takeover: 'all' }, undefined, [assistant])).toEqual([])
-    expect(takenOverWorkspaces({ takeover: 'all' }, { list: () => { throw new Error('closed') } }, [assistant])).toEqual([])
+    const warnings: string[] = []
+    const closed = { ...workspaceRegistry([]), list: () => { throw new Error('closed') } }
+    expect(takenOverWorkspaces({ takeover: 'all' }, closed, [assistant], message => warnings.push(message))).toEqual([])
+    expect(warnings).toEqual([expect.stringContaining('closed')])
     const link = join(root, 'link')
     symlinkSync(course, link)
-    const registry = { list: () => [{ path: link, title: 'link' }, { path: course, title: 'CSE220' }, { path: 'relative/path', title: 'x' }] }
+    const registry = workspaceRegistry([{ path: link, title: 'link' }, { path: course, title: 'CSE220' }, { path: 'relative/path', title: 'x' }])
     expect(takenOverWorkspaces({ takeover: 'all' }, registry, [assistant])).toEqual([{ path: course, title: 'link' }])
     expect(takenOverWorkspaces({ takeover: 'some', takeoverPaths: [link] }, registry, [assistant])).toEqual([{ path: course, title: 'link' }])
     // A workspace that is an assistant's folder itself is never taken over.

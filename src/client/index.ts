@@ -154,7 +154,7 @@ export function apply(ctx: ClientContextLike): void {
     })
   })
   guard('model catalog', () => {
-    ctx.inject?.(['remote', 'remote.models'], (scope) => {
+    ctx.inject?.(['remote', 'remote:models'], (scope) => {
       const service = (scope.get?.('remote') as { models?: RemoteModelsLike } | undefined)?.models
       models = service
       scope.effect?.(() => () => { if (models === service) models = undefined }, `${PLUGIN_ID}: model catalog`)
@@ -169,7 +169,7 @@ export function apply(ctx: ClientContextLike): void {
   })
   guard('workspace files', () => {
     // Each remote namespace is its own service: reading one without its inject throws.
-    ctx.inject?.(['remote', 'remote.workspaceFiles'], (scope) => {
+    ctx.inject?.(['remote', 'remote:workspaceFiles'], (scope) => {
       const service = (scope.get?.('remote') as { workspaceFiles?: WorkspaceFilesLike } | undefined)?.workspaceFiles
       files = service
       scope.effect?.(() => () => { if (files === service) files = undefined }, `${PLUGIN_ID}: workspace files`)

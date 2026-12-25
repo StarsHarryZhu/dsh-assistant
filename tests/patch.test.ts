@@ -9,6 +9,7 @@ const ROOT = join(import.meta.dirname, '..')
 const patch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown> & {
   files: string[]
+  devDependencies: Record<string, string>
   peerDependencies: Record<string, string>
   engines: Record<string, string>
   exports: Record<string, unknown>
@@ -72,10 +73,14 @@ describe('the manifest', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
     expect(manifest.version).toBe('1.0.0')
     expect(manifest.license).toBe('MIT')
-    expect(manifest.engines.dsh).toBe('>=0.3.0-rc.1 <0.3.1-0')
-    const hostRanges = Object.values({ ...manifest.devDependencies, ...manifest.peerDependencies } as Record<string, string>).filter(range => range.includes('0.3.'))
-    expect(new Set(hostRanges)).toEqual(new Set(['>=0.3.0-rc.1 <0.3.1-0']))
-    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.3.0 (>=0.3.0-rc.1 <0.3.1)')
+    // The host includes prereleases in comparisons. Stop before the first 0.4.1 prerelease.
+    expect(manifest.engines.dsh).toBe('>=0.4.0-0 <0.4.1-0')
+    expect(manifest.peerDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
+    expect(manifest.devDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
+    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.0 (>=0.4.0-0 <0.4.1-0)')
+    for (const readme of ['README.md', 'README-zh.md']) {
+      expect(readFileSync(join(ROOT, readme), 'utf8')).toContain(manifest.engines.dsh)
+    }
     expect(Object.keys(manifest.exports)).toEqual(expect.arrayContaining(['.', './policy', './compactor', './complete-subagent', './im-robot', './client']))
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')

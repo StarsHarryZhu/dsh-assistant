@@ -14,7 +14,8 @@
  * - One research worker runs at a time; a model whose research failed waits a
  *   day before the next try. The first time it runs, the models that already
  *   have notes have their description written down, not researched.
- * - An eligible assistant owns the worker, preferring the last used. Its task
+ * - An eligible assistant owns the worker, preferring the last used. The worker
+ *   inherits that conversation's live model and reasoning effort. Its task
  *   appears on that board like any other. Its report goes to
  *   no one (the settings row drops the notice), so the assistant is never woken
  *   for it.
@@ -77,8 +78,8 @@ export interface NoteDate {
 export interface ResearchStart {
   readonly description: string
   readonly prompt: string
-  /** First allowed model that is still listed in the catalog. */
-  readonly model: string
+  /** Let Desktop use the owning conversation's current model and reasoning effort. */
+  readonly inheritModel: true
 }
 
 /** What the research needs. */
@@ -87,7 +88,7 @@ export interface ModelResearchDeps {
   readonly file: string
   now(): number
   warn(message: string): void
-  /** The models workers may run, in order. */
+  /** Checked models whose notes the plugin maintains. */
   models(): readonly WorkerModel[]
   /** The current DSH catalog for a provider. Undefined means it could not be read. */
   listed(provider: string): Promise<ReadonlySet<string> | undefined>
@@ -329,7 +330,11 @@ export class ModelResearch {
       const due = candidates.filter(entry => allowed.includes(keyOf(entry.model)) && (offPeak || entry.reason !== 'stale'))
       if (due.length === 0) continue
       const models = due.map(entry => entry.model)
-      const worker = await this.deps.start(owner.id, { description: 'Research worker models', prompt: researchPrompt(models), model: allowed[0] }, models.map(keyOf))
+      const worker = await this.deps.start(owner.id, {
+        description: 'Research worker models',
+        prompt: researchPrompt(models),
+        inheritModel: true,
+      }, models.map(keyOf))
       if (worker === undefined) return
       state.running = {
         worker,

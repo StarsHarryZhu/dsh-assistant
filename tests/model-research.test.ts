@@ -67,10 +67,10 @@ describe('the host\'s model research', () => {
     const { state, research } = world({ owners: [{ id: 'one', models: [FLASH] }, { id: 'two', models: [PRO] }] })
     research.used('two')
     await research.check()
-    expect(state.starts).toMatchObject([{ preferred: 'two', models: [PRO_KEY], run: { model: PRO_KEY } }])
+    expect(state.starts).toMatchObject([{ preferred: 'two', models: [PRO_KEY], run: { inheritModel: true } }])
     state.notes = [{ model: PRO_KEY, checked: today(NOW) }]
     expect(research.settled('w1', { status: 'done' })).toBe(true)
-    await vi.waitFor(() => expect(state.starts[1]).toMatchObject({ preferred: 'one', models: [FLASH_KEY], run: { model: FLASH_KEY } }))
+    await vi.waitFor(() => expect(state.starts[1]).toMatchObject({ preferred: 'one', models: [FLASH_KEY], run: { inheritModel: true } }))
     expect(state.removals).toEqual([])
   })
 
@@ -121,12 +121,14 @@ describe('the host\'s model research', () => {
     expect(state.notes).toHaveLength(2)
   })
 
-  it('never researches an absent model or runs the research on it, even with no notes', async () => {
+  it('omits absent models from the research and leaves the route to the conversation', async () => {
     const { state, research } = world()
     state.listed.delete(FLASH.model)
     await research.check()
     expect(state.lookups).toEqual([PRO.model])
-    expect(state.starts[0]).toMatchObject({ models: [PRO_KEY], run: { model: PRO_KEY } })
+    expect(state.starts[0]).toMatchObject({ models: [PRO_KEY], run: { inheritModel: true } })
+    expect(state.starts[0]?.run).not.toHaveProperty('model')
+    expect(state.starts[0]?.run).not.toHaveProperty('reasoningEffort')
     expect(state.starts[0]?.run.prompt).not.toContain(FLASH_KEY)
   })
 

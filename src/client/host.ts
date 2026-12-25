@@ -98,7 +98,7 @@ export interface WorkspaceFilesLike {
   readBytes?(sessionId: string, path: string, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
 }
 
-/** The model catalog shared with the host's composer in 0.3.0. */
+/** The model catalog shared with the host's composer in 0.4.0. */
 export interface RemoteModelsLike {
   catalog(): Promise<RemoteResultLike<{ groups: readonly CatalogGroup[] }>>
 }
@@ -164,7 +164,7 @@ export interface PanelActivityItem {
   readonly details?: { readonly title?: string; readonly statusText?: string; readonly description?: readonly string[] }
 }
 
-/** `ctx.sessionPanelActivities` of the host's Session panel (0.3.0 and later). */
+/** `ctx.sessionPanelActivities` of the host's Session panel. */
 export interface PanelActivitiesLike {
   /** Keep native worker rows available while the Session panel is closed. */
   hold?(sessionId: string): () => void

@@ -119,6 +119,8 @@ export interface DeepseekAccountLike {
 /** `ctx.tools` (`ToolsService` of `@deepseek-ai/dsh-tools`). */
 export interface ToolsLike {
   register(definition: unknown): () => void
+  /** Deny a call before dispatch, including tools registered on the agent itself. */
+  guard(check: (execution: { readonly name: string }) => string | undefined): () => void
   /** Mask global tools for the calling scope; the scope's own tools stay visible. */
   restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
   /** Called without a scope: the global tools' names (`restrictable`), before any restriction. */
@@ -185,13 +187,14 @@ export interface SandboxPolicyLike {
 
 /** One registered workspace (`Workspace` of `@deepseek-ai/dsh-workspace`). */
 export interface WorkspaceRecordLike {
-  /** Canonical folder: the real path given when it was registered. */
-  readonly path: string
+  readonly defaultEnvironmentId: string
   readonly title: string
 }
 
 /** `ctx.workspaceRegistry` (`WorkspaceRegistry` of `@deepseek-ai/dsh-workspace`): the host's standard workspaces. */
 export interface WorkspaceRegistryLike {
+  /** Desktop 0.4.0 resolves a workspace's current folder through its default environment. */
+  readonly environments: { mainDirectory(id: string): string }
   /** The registered workspaces, in the sidebar's order. */
   list(): readonly WorkspaceRecordLike[]
 }

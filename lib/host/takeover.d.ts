@@ -27,9 +27,10 @@ export declare function folderConflicts(people: readonly Person[]): Record<strin
  * @param settings - the assistant's choice.
  * @param registry - the host's workspace registry; without it there is none.
  * @param assistantFolders - every assistant's folder.
+ * @param warn - report registry failures without granting access to an unresolved folder.
  * @returns the workspaces in the registry's order, by real folder, without repeats.
  */
-export declare function takenOverWorkspaces(settings: Pick<AssistantSettings, 'takeover' | 'takeoverPaths'>, registry: WorkspaceRegistryLike | undefined, assistantFolders: readonly (string | undefined)[]): StandardWorkspace[];
+export declare function takenOverWorkspaces(settings: Pick<AssistantSettings, 'takeover' | 'takeoverPaths'>, registry: WorkspaceRegistryLike | undefined, assistantFolders: readonly (string | undefined)[], warn?: (message: string) => void): StandardWorkspace[];
 /**
  * What the assistant reads about the workspaces it took over.
  * @param workspaces - the workspaces.

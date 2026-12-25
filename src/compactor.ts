@@ -14,7 +14,7 @@
  * @module dsh-assisstant/compactor
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, EventOptions } from '@deepseek-ai/cordis'
 import type { AssistantService } from './host/service.ts'
 import type { AgentsLike, CompactionLike, PressureLike, SessionLike, TokenMeterLike } from './host/types.ts'
 
@@ -27,7 +27,7 @@ interface HostContext {
   readonly agents: AgentsLike
   readonly dshAssisstant: AssistantService
   get(name: 'compaction'): CompactionLike | undefined
-  on(name: string, listener: (...args: never[]) => unknown): () => void
+  on(name: string, listener: (...args: never[]) => unknown, options?: EventOptions): () => void
 }
 
 /**

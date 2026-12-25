@@ -59,7 +59,7 @@ export declare class OwnSubagents {
     /**
      * Start a worker of an assistant as `delegate` would, with no folder.
      * @param parent - the assistant's live agent.
-     * @param request - the task, and the model when not the first ticked one.
+     * @param request - the task and model choice. Automatic research inherits the conversation's model and effort.
      * @returns the worker's id.
      * @throws while the copy is off, or when the host refuses the start.
      */

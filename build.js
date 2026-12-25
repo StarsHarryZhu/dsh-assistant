@@ -230,7 +230,7 @@ async function selfCheck(source) {
       register: (namespace) => { dictionaries.push(namespace); return () => dictionaries.splice(dictionaries.indexOf(namespace), 1) },
     },
     remote: { models: { catalog: async () => ({ ok: true, value: { groups: [] } }) } },
-    'remote.models': {},
+    'remote:models': {},
     configForms: { get: () => ({ getSnapshot: () => ({ status: 'loading' }), subscribe: () => () => undefined, mutate: async () => true }) },
   }
   const ctx = {

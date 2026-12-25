@@ -36,7 +36,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, EventOptions } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { guarded, hostNote } from './host/service.ts'
@@ -59,7 +59,7 @@ import { ensureAssistantFolder } from './host/assistant-folder.ts'
 import { openTasksText } from './host/records/tasks.ts'
 import { recordTools } from './host/records/tools.ts'
 import { DELEGATION_TOOLS } from './host/own-subagents.ts'
-import { createToolFence } from './host/tool-fence.ts'
+import { blockMatcher, createToolFence } from './host/tool-fence.ts'
 import type {
   AgentLike,
   AgentsLike,
@@ -105,7 +105,7 @@ export const Config: z<Config> = z.object({
 export const DENIED_TOOLS: Record<Role, readonly string[]> = {
   assistant: [
     // Changing the folder would carry the conversation out of its workspace limit.
-    'working_directory',
+    'working_directory', 'enter_worktree', 'exit_worktree', 'change_host',
     // The heartbeat owns every timed thing; the host's automation tasks stay out.
     'schedule_*',
     // The assistant asks in plain words only.
@@ -114,8 +114,11 @@ export const DENIED_TOOLS: Record<Role, readonly string[]> = {
     'subagent', 'subagent_fork', 'list_subagent_models',
     // The host's shared task board would carry assistant work into other sessions.
     'team_task_*',
-    'bash', 'pwsh', 'job_*', 'terminal_*',
+    // Taking over a workspace never includes its ordinary conversations.
+    'session_send_message', 'session_search', 'session_trace', 'session_event_search', 'session_event_trace', 'session_event_read',
+    'bash', 'pwsh', 'job_*', 'terminal_*', 'cua', 'cua_run_code',
     'write', 'edit', 'apply_patch', 'str_replace_editor', 'office_*', 'univer_*',
+    'document_convert', 'document_recalculate',
     'web_fetch', 'web_search',
     'agy_*',
     // An installed complete-subagent's; the assistant's own copy keeps its own from the assistant (`own-subagents.ts`).
@@ -139,7 +142,7 @@ interface HostContext {
   readonly dshAssisstant: AssistantService
   get(name: 'commands'): CommandsLike | undefined
   get(name: 'sandboxPolicy'): SandboxPolicyLike | undefined
-  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
+  on(name: string, listener: (...args: never[]) => unknown, options?: EventOptions): () => void
 }
 
 /** How often the model gets the time, in milliseconds, as the host's own clock does. */
@@ -378,6 +381,12 @@ export function apply(ctx: Context, config: Config): void {
   // The fence and the permission pin come first: neither depends on the assistant's extras.
   // While the own complete-subagent is off, an installed one's tools do not take its place.
   const fence = createToolFence(host.tools, () => (service.delegating() ? DENIED_TOOLS[role] : [...DENIED_TOOLS[role], ...DELEGATION_TOOLS]))
+  // Desktop 0.4.0 can attach tools such as cua_run_code directly to an agent.
+  // Such registrations bypass inherited restrictions, but still pass the preset's dispatch guards.
+  if (role === 'assistant') {
+    const blocked = blockMatcher(DENIED_TOOLS.assistant)
+    ctx.effect(() => host.tools.guard(({ name }) => blocked(name) ? `The assistant cannot use ${name}.` : undefined))
+  }
   const warn = (message: string): void => { ctx.logger.warn(message) }
   host.on('tools/change', guarded(warn, 'tool fence', () => { fence.refresh() }) as never)
   ctx.effect(() => () => fence.dispose())

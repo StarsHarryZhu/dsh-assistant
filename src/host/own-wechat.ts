@@ -14,7 +14,7 @@
 
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, EventOptions } from '@deepseek-ai/cordis'
 import { WechatAdapter } from '../../vendor/im-robot/channels/wechat/index.js'
 import { DEFAULT_REPLY_MAX_CHARS, ImRobot } from '../../vendor/im-robot/service.js'
 import type { ServiceHost } from '../../vendor/im-robot/service.js'
@@ -36,7 +36,7 @@ interface HostContext {
   readonly sessionController: ServiceHost['sessionController']
   readonly logger: ServiceHost['logger']
   get(name: string): unknown
-  on(name: 'session/event', listener: (session: { readonly id: string }, event: Parameters<ImRobot['observe']>[1]) => void, options: { global: true }): () => void
+  on(name: 'session/event', listener: (session: { readonly id: string }, event: Parameters<ImRobot['observe']>[1]) => void, options: EventOptions): () => void
 }
 
 /** What the copy tells this package. */

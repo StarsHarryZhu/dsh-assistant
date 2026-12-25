@@ -273,9 +273,12 @@ function TakeoverSetting(props: {
   // The list folds away; it opens on its own when the user picks the mode that needs ticking.
   const [open, setOpen] = useState(false)
   const ticked = new Set(assistantSettings(person).takeoverPaths ?? [])
+  // Multiple default environments can share one main directory. A tick grants that path once.
+  const seen = new Set<string>()
   const workspaces = (snapshot?.items ?? []).flatMap((item) => {
-    if (typeof item.path !== 'string') return []
+    if (typeof item.path !== 'string' || seen.has(item.path)) return []
     const path = item.path
+    seen.add(path)
     // A workspace holding an assistant's folder would hand that assistant's records to workers.
     const blocked = view.people.some(entry => entry.cwd !== undefined && (containsFolder(path, entry.cwd) || containsFolder(`${entry.cwd}/${ASSISTANT_FOLDER}`, path)))
     return [{ path, title: item.title ?? path, blocked, checked: !blocked && (mode === 'all' || (mode === 'some' && ticked.has(path))) }]

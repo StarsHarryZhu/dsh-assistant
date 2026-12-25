@@ -24,7 +24,7 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Context, Volatile } from '@deepseek-ai/cordis'
+import type { Context, EventOptions, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
@@ -151,7 +151,7 @@ interface HostContext {
     isModelInCatalog(provider: string, model: string): Promise<boolean>
     resolveModelInfo(provider: string, model: string): Promise<Parameters<typeof fingerprintOf>[0]>
   } | undefined
-  on(name: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): () => void
+  on(name: string, listener: (...args: never[]) => unknown, options?: EventOptions): () => void
 }
 
 /** A live config value, or undefined when `apply` was called without the loader. */
@@ -282,7 +282,7 @@ export function apply(ctx: Context, config: Config): void {
     turnFromUser: sessionId => replies.current(sessionId)?.fromUser === true,
     workState: worker => taskTracker.stateOf(worker),
     peakWindows: person => assistantSettings(person).offPeakWork ? PEAK_WINDOWS : undefined,
-    takenOver: person => takenOverWorkspaces(assistantSettings(person), host.get('workspaceRegistry'), people.map(entry => entry.cwd)),
+    takenOver: person => takenOverWorkspaces(assistantSettings(person), host.get('workspaceRegistry'), people.map(entry => entry.cwd), warn),
     wakes: person => heartbeat.wakes(person.id),
     addWake: (person, wake) => heartbeat.addWake(person.id, wake),
     beatNotes: person => heartbeat.notes(person.id),

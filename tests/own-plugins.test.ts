@@ -180,6 +180,28 @@ describe('the assistant\'s own complete-subagent', () => {
     expect(host.tool('delegate', two).parameters.properties.model?.enum).toEqual(['p/b'])
   })
 
+  it('leaves the live model and effort to Desktop only for automatic research', async () => {
+    const host = fakeHost()
+    const checked = { provider: 'p', model: 'checked' }
+    const own = new OwnSubagents(temp(), async () => true, () => [checked])
+    own.setChildModels([checked])
+    own.start(host.context() as never)
+    own.mount(host.context('dsh-assisstant') as never)
+    own.mount(host.context('dsh-assisstant-worker') as never)
+    const parent = host.agent('one', 'dsh-assisstant')
+    const task = { description: 'Research', prompt: 'Check p/checked.' }
+    const id = await own.startWorker(parent, { ...task, inheritModel: true })
+    // Leave both fields from parent.model.current() intact when Desktop creates the child.
+    expect(host.started[0]).not.toHaveProperty('agentOptions')
+    const child = host.agent(id, 'dsh-assisstant-worker', { parentSession: 'one' })
+    expect(host.tool('model_notes_set', child).parameters.properties.model?.enum).toEqual(['p/checked'])
+    const delegate = host.tool('delegate', parent)
+    expect(delegate.parameters.properties).not.toHaveProperty('inheritModel')
+    expect(delegate.parameters.properties.model?.enum).toEqual(['p/checked'])
+    await delegate.execute({ ...task, inheritModel: true }, { agent: parent, signal: new AbortController().signal })
+    expect(host.started[1]?.agentOptions).toEqual(checked)
+  })
+
   it('keeps inactive notes unchanged even for an old tool, and expires them in memory and on disk', async () => {
     const host = fakeHost()
     const folder = temp()

@@ -19,6 +19,8 @@ const GLOBALS = [
   'compress', 'decompress', 'search_context', 'acp_status', 'acp_cache', 'acp_read_original_image',
   'mnemon_recall', 'mnemon_remember', 'univer_new', 'univer_execute', 'agy_image', 'ui_render', 'working_directory', 'team_task_create', 'team_task_list',
   'bash', 'pwsh', 'job_output', 'terminal_open', 'write', 'edit', 'apply_patch', 'office_convert', 'web_fetch', 'web_search',
+  'enter_worktree', 'exit_worktree', 'change_host', 'cua', 'cua_run_code', 'document_convert', 'document_recalculate',
+  'session_send_message', 'session_search', 'session_trace', 'session_event_search', 'session_event_trace', 'session_event_read',
   'subagent', 'subagent_fork', 'list_subagent_models', 'schedule_create', 'schedule_list', 'ask_user_question', 'run_code', 'brand_new_plugin_tool',
 ]
 
@@ -28,7 +30,7 @@ function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?:
   const commands: { name: string; handler: (input: { agent: unknown }) => { kind: string; text: string } }[] = []
   const tools = new FakeTools()
   for (const name of GLOBALS) tools.globals.add(name)
-  // On 0.2.2 hosts both presets mount subagent-control, whose tools land in the preset's scope.
+  // Both presets mount subagent-control, whose tools land in the preset's scope.
   for (const name of ['send_message', 'interrupt_agent', 'list_agents', 'wait_agent']) tools.presetRows.add(name)
   const cwd = options.cwd ?? '/nowhere'
   const own = options.sandboxMode === undefined ? {} : { settings: { sandboxMode: options.sandboxMode } }
@@ -75,6 +77,20 @@ describe('the assistant policy', () => {
     expect(tools.visibleGlobals()).toContain('another_new_tool')
     expect(tools.visibleGlobals()).not.toContain('univer_print_pdf')
     expect(DENIED_TOOLS.assistant).toContain('bash')
+  })
+
+  it('checks agent-local tools before dispatch only in the assistant preset', () => {
+    const { ctx, tools } = mount('assistant')
+    const [check] = tools.guards
+    for (const name of ['cua_run_code', 'enter_worktree', 'terminal_send', 'session_send_message']) {
+      expect(check({ name })).toContain(name)
+    }
+    for (const name of ['delegate', 'send_message', 'compress', 'brand_new_plugin_tool']) {
+      expect(check({ name })).toBeUndefined()
+    }
+    expect(mount('worker').tools.guards.size).toBe(0)
+    ctx.dispose()
+    expect(tools.guards.size).toBe(0)
   })
 
   it('gets no installed complete-subagent\'s tools while its own is off, for both roles, and tells the conversation why', () => {

@@ -6,6 +6,7 @@
 
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { EventOptions } from '@deepseek-ai/cordis'
 import { DEFAULTS } from '../src/shared/settings.ts'
 import type { Person } from '../src/shared/settings.ts'
 import type { BalanceState } from '../src/host/balance.ts'
@@ -32,9 +33,11 @@ export class FakeContext {
     return this.services[name] ?? this.provided.get(name)
   }
 
-  on(name: string, listener: Listener): () => void {
+  on(name: string, listener: Listener, options: EventOptions = {}): () => void {
+    if (options === null || typeof options !== 'object') throw new TypeError('Expected Cordis EventOptions')
     const list = this.listeners.get(name) ?? []
-    list.push(listener)
+    if (options.prepend) list.unshift(listener)
+    else list.push(listener)
     this.listeners.set(name, list)
     return () => { list.splice(list.indexOf(listener), 1) }
   }
@@ -69,11 +72,17 @@ export class FakeTools {
   readonly presetRows = new Set<string>()
   readonly scoped: { name: string }[] = []
   readonly restrictions: { deny?: readonly string[]; allow?: readonly string[] }[] = []
+  readonly guards = new Set<(execution: { name: string }) => string | undefined>()
   onChange: () => void = () => undefined
 
   register(definition: { name: string }): () => void {
     this.scoped.push(definition)
     return () => { this.scoped.splice(this.scoped.indexOf(definition), 1) }
+  }
+
+  guard(check: (execution: { name: string }) => string | undefined): () => void {
+    this.guards.add(check)
+    return () => { this.guards.delete(check) }
   }
 
   restrict(filter: { deny?: readonly string[]; allow?: readonly string[] }): () => void {

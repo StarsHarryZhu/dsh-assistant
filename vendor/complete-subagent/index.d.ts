@@ -94,11 +94,13 @@ export interface WorkerRequest {
     readonly description: string;
     /** The complete task. */
     readonly prompt: string;
-    /** One of the listed models, `provider/model`; omitted, the first. */
+    /** Ask the host to inherit the live parent model and effort. Only for package-initiated starts. */
+    readonly inheritModel?: boolean;
+    /** One of the listed models, `provider/model`; omitted, the first unless inheriting. */
     readonly model?: string;
     readonly reasoningEffort?: string;
 }
-/** An embedded copy; its children run only the models set here. */
+/** An embedded copy. Its delegation tools offer only the models set here. */
 export interface EmbeddedSubagents extends CompleteSubagentService {
     /**
      * Register the tools and prompt texts in one context, for the presets' own
@@ -109,7 +111,8 @@ export interface EmbeddedSubagents extends CompleteSubagentService {
     mount(ctx: Context): () => void;
     /**
      * Start a child of a parent as `delegate` would, with no folder, on the preset
-     * and the models set here; it reports to the parent like any other.
+     * set here. The package can request the parent's current model and reasoning
+     * effort together. That choice never changes the models offered to tools.
      * @param parent - the parent's live agent.
      * @param request - the task and the model.
      * @returns the child's id.

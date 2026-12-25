@@ -483,6 +483,10 @@ describe('the browser half', () => {
     act(() => { list.set({ items: [...list.getSnapshot().items, { workspaceId: 'w4', path: '/u/AMS310', title: 'AMS310', sessionIds: [] }] }) })
     expect(box('/u/AMS310').checked).toBe(true)
     expect(fold().textContent).toBe('工作区列表（接管 3 个，共 4 个）')
+    // A second environment using the same main directory needs no extra permission.
+    act(() => { list.set({ items: [...list.getSnapshot().items, { workspaceId: 'w5', path: '/u/AMS310', title: 'duplicate', sessionIds: [] }] }) })
+    expect(screen.queryByText('duplicate')).toBeNull()
+    expect(fold().textContent).toBe('工作区列表（接管 3 个，共 4 个）')
   })
 
   it('deletes an assistant from its settings tab after an inline confirmation, and leaves its conversation', async () => {
@@ -589,7 +593,7 @@ describe('the browser half', () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { made.push('blob:1'); return 'blob:1' })
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
     const fake = fakeSessions()
-    const { find } = loadClient(fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] }).form, { sessions: fake.sessions, remote: { workspaceFiles }, 'remote.workspaceFiles': {} })
+    const { find } = loadClient(fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] }).form, { sessions: fake.sessions, remote: { workspaceFiles }, 'remote:workspaceFiles': {} })
     fake.show('s-mom')
     const Row = find('tool.call.toolview', 'schedule_image')
     const opened: string[] = []
@@ -842,7 +846,7 @@ describe('the browser half', () => {
     const { form, mutations } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
     const models = { catalog: async () => ({ ok: true, value: { groups: [{ id: 'other', models: [{ id: 'sample' }] }] } }) }
-    const { find } = loadClient(form, { sessions: fake.sessions, remote: { models }, 'remote.models': models })
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { models }, 'remote:models': models })
     fake.show('s-mom')
     const View = find('conversation.view', 'dsh-assisstant-settings')
     const page = render(<View sessionId="s-mom" />)
@@ -871,7 +875,7 @@ describe('the browser half', () => {
     const { form, mutations } = fakeForm({ people: [mom], workerModels: [{ provider: 'local', model: 'saved' }] })
     const models = { catalog: vi.fn().mockImplementationOnce(() => { throw new Error('unavailable') })
       .mockResolvedValue({ ok: true, value: { groups: [{ id: 'local', models: [{ id: 'saved', name: 'Available' }] }] } }) }
-    const { find } = loadMom(form, { remote: { models }, 'remote.models': models })
+    const { find } = loadMom(form, { remote: { models }, 'remote:models': models })
     const Settings = find('conversation.view', 'dsh-assisstant-settings')
     render(<Settings sessionId="s-mom" />)
     chooseTab('模型与费用')
@@ -1025,7 +1029,7 @@ describe('the browser half', () => {
     const { form, mutations } = fakeForm({ people: [mom] })
     const catalog = { groups: [{ id: 'deepseek-account', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'Flash' }, { id: 'deepseek-pro', name: 'Pro' }] }] }
     const remote = { models: { catalog: async () => ({ ok: true, value: catalog }) } }
-    const { find } = loadMom(form, { remote, 'remote.models': remote.models })
+    const { find } = loadMom(form, { remote, 'remote:models': remote.models })
     const Settings = find('conversation.view', 'dsh-assisstant-settings')
     render(<Settings sessionId="s-mom" />)
     chooseTab('模型与费用')
@@ -1122,7 +1126,7 @@ describe('the task board', () => {
     const fake = fakeSessions()
     // The board reads the assistant folder; the specs name its files by their names there.
     const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
-    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: files.workspaceFiles }, 'remote.workspaceFiles': {}, ...extra })
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: files.workspaceFiles }, 'remote:workspaceFiles': {}, ...extra })
     fake.show('s-mom')
     const Board = find('conversation.view', 'dsh-assisstant-board')
     render(<Board sessionId="s-mom" />)
@@ -1186,7 +1190,7 @@ describe('the task board', () => {
   it('has no composer under the task board, IM, or settings tab: each view carries the class the stylesheet hides the composer\'s seat by', () => {
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: fakeFiles({}).workspaceFiles }, 'remote.workspaceFiles': {} })
+    const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: fakeFiles({}).workspaceFiles }, 'remote:workspaceFiles': {} })
     fake.show('s-mom')
     for (const id of ['dsh-assisstant-board', 'dsh-assisstant-im', 'dsh-assisstant-settings']) {
       const View = find('conversation.view', id)
@@ -1347,7 +1351,7 @@ describe('the task board', () => {
     const { find } = loadClient(form, {
       sessions: fake.sessions,
       remote: { workspaceFiles: { read: async () => ({ ok: false, error: { code: 'workspace-file/outside-workspace', message: 'not allowed' } }) } },
-      'remote.workspaceFiles': {},
+      'remote:workspaceFiles': {},
     })
     fake.show('s-mom')
     const Board = find('conversation.view', 'dsh-assisstant-board')
@@ -1382,7 +1386,7 @@ describe('the tasks in the host\'s Session panel', () => {
     const { find } = loadClient(form, {
       sessions: fake.sessions,
       remote: { workspaceFiles: files.workspaceFiles },
-      'remote.workspaceFiles': {},
+      'remote:workspaceFiles': {},
       sessionPanelActivities: {
         items: { getSnapshot: items.getSnapshot, subscribe },
         register: (activity: Activity) => { registered.push(activity); return () => { registered.splice(registered.indexOf(activity), 1) } },

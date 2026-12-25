@@ -401,6 +401,10 @@ function start(ctx, config, own) {
         async startWorker(parent, request) {
             if (disposed)
                 throw new Error(`${PLUGIN_ID} has stopped`);
+            const inherit = request.inheritModel === true;
+            if (inherit && (request.model !== undefined || request.reasoningEffort !== undefined)) {
+                throw new Error('Cannot override the model or reasoning effort when inheriting from the parent');
+            }
             const args = {
                 description: request.description,
                 prompt: request.prompt,
@@ -408,7 +412,9 @@ function start(ctx, config, own) {
                 ...request.reasoningEffort === undefined ? {} : { reasoning_effort: request.reasoningEffort },
             };
             // Nothing cancels a start the package makes on its own; the host still bounds it.
-            return startChild(deps, { tool: 'delegate', parent, models: readModels(choices(parent)), ownModel: false, args, signal: new AbortController().signal });
+            // With ownModel and no overrides, chooseRoute leaves agentOptions unset.
+            // The host reads the parent's current selection at child creation.
+            return startChild(deps, { tool: 'delegate', parent, models: readModels(choices(parent)), ownModel: inherit, args, signal: new AbortController().signal });
         },
         notes: () => notes.all(),
         removeNotes: keys => notes.remove(keys),
