@@ -31,7 +31,7 @@ export interface RouteLike {
 export interface SessionLike {
     readonly id: string;
     readonly header: SessionHeaderLike;
-    /** The latest request header; its `config` is the session's current route. */
+    /** The last sent request, used to identify failures when the agent is no longer live. */
     requestHeader?(): {
         readonly config?: RouteLike;
     } | undefined;
@@ -46,6 +46,7 @@ export interface AgentLike {
     };
     /** Its model for the next step (`AgentModel`). */
     readonly model?: {
+        current(): RouteLike | undefined;
         select(selection: {
             readonly provider: string;
             readonly model: string;

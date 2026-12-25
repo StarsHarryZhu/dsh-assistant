@@ -22,5 +22,6 @@ The assistant's own copies of its two sub-plugins, as their repositories built t
 - Done (2026-12-03, user request): complete-subagent 0.2.0 (with `embed`) and im-robot 0.3.1 (an answer stands when its turn then ends silent); neither version is published yet.
 - Done (2026-12-11): complete-subagent 0.3.0 (0.2.2 only, and `terms`, so the copy calls the roles worker and assistant) and im-robot 0.3.2 (0.2.2 only); neither is published yet.
 - Done (2026-12-13): both copies rebuilt for DeepSeek Harness 0.3.0 and 0.3.1 (`>=0.3.0-rc.1 <0.3.2`); complete-subagent starts a worker in the one shape those hosts read. Versions unchanged, since neither was published.
+- Done (2026-12-25): synced complete-subagent v1.0.1 (4f5d382) for Desktop 0.4.0. Tool visibility follows the calling agent and model selection uses the current parent model. im-robot stays at 0.3.2.
 - Open: nothing.
 - Goal later: nothing planned.

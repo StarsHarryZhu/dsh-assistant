@@ -33,9 +33,8 @@ export interface ModelRequest {
     readonly reasoning_effort?: unknown;
 }
 /**
- * The route an agent's next request uses, as the host hands it to a child
- * (`parentAgentOptionsForDelegation`): the session's request header once it
- * has one, the agent's creation options before.
+ * The route the host reads at child creation, including any pending selection
+ * the parent has made since its last request.
  * @param agent - the parent.
  * @returns its route, or undefined when the provider or model is unknown.
  */

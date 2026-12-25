@@ -16,12 +16,22 @@ type Tool = { name: string; description: string; parameters: { properties: Recor
 /** A host where each context registers into its own layer, and an agent of a preset sees that preset's layer before the global one. */
 function fakeHost() {
   const root = temp()
-  const layers = new Map<string, Map<string, { tool: Tool; when?: (context: { agent: unknown }) => boolean }>>()
   const presets = new Map<string, string>()
   type Source = { get(name: string, scope?: object): Tool | undefined; getAll(scope?: object): readonly Tool[] }
-  const sources = new Map<string, Source>()
+  const layers = new Map<string, Set<Source>>()
   const started: { childId: string; agentPreset?: string; maxDepth: number; agentOptions?: unknown }[] = []
-  const seen = (name: string, agent?: { id: string }) => layers.get(presets.get(agent?.id ?? '') ?? '')?.get(name) ?? layers.get('')?.get(name)
+  // Desktop includes multiple sources per preset. Each decides visibility for the calling agent.
+  const sourcesFor = (agent: { id: string }) => {
+    const preset = presets.get(agent.id)
+    const local = preset ? layers.get(preset) : undefined
+    return [...(local ?? []), ...(layers.get('') ?? [])]
+  }
+  const lookup = (name: string, agent: { id: string }) => {
+    for (const source of sourcesFor(agent)) {
+      const tool = source.get(name, agent)
+      if (tool) return tool
+    }
+  }
   class PolicyService {
     resolve(request: { session?: { header: { cwd?: string } } } = {}) { return { mode: 'workspace-write', workspaceRoot: request.session?.header.cwd ?? root } }
   }
@@ -39,21 +49,16 @@ function fakeHost() {
     agentPresets: { presetForSession: (session: { id: string }) => presets.get(session.id) ?? null },
   }
   const context = (preset = ''): FakeContext => {
-    const layer = layers.get(preset) ?? new Map()
+    const layer = layers.get(preset) ?? new Set<Source>()
     layers.set(preset, layer)
     const ctx = new FakeContext({
       ...shared,
       tools: {
         include(source: Source) {
-          sources.set(preset, source)
-          return () => sources.delete(preset)
+          layer.add(source)
+          return () => layer.delete(source)
         },
-        register(tool: Tool, options: { when?: (context: { agent: unknown }) => boolean } = {}) {
-          if (layer.has(tool.name)) throw new Error(`${tool.name} is already registered`)
-          layer.set(tool.name, { tool, ...options })
-          return () => layer.delete(tool.name)
-        },
-        get: (name: string, agent?: { id: string }) => seen(name, agent)?.tool,
+        get: lookup,
         resolve: () => undefined,
       },
       systemPrompt: { context: () => () => undefined, getContextOrder: () => 1 },
@@ -67,12 +72,9 @@ function fakeHost() {
   }
   return {
     root, context, agent, started, sandboxPolicy,
-    offered: (who: { id: string }) => [...new Set([...layers.values()].flatMap(layer => [...layer.keys()]))].filter((name) => {
-      const found = seen(name, who)
-      return found !== undefined && (found.when?.({ agent: who }) ?? true)
-    }).sort(),
-    tool: (name: string, who: { id: string }) => (sources.get(presets.get(who.id) ?? '')?.get(name, who) ?? seen(name, who)?.tool) as Tool,
-    registered: () => [...new Set([...layers.values()].flatMap(layer => [...layer.keys()]))],
+    offered: (who: { id: string }) => sourcesFor(who).flatMap(source => source.getAll(who).map(tool => tool.name)).sort(),
+    tool: (name: string, who: { id: string }) => lookup(name, who) as Tool,
+    registered: () => [...layers.values()].flatMap(layer => [...layer].flatMap(source => source.getAll().map(tool => tool.name))),
   }
 }
 
@@ -99,6 +101,8 @@ describe('the assistant\'s own complete-subagent', () => {
       expect(host.offered(working)).toContain('delegate')
       const helping = host.agent('h1', 'dsh-assisstant-worker', { parentSession: 'w1', origin: 'subagent', delegationDepth: 2 })
       expect(host.offered(helping)).not.toContain('delegate')
+      expect(host.tool('delegate', helping)).toBeUndefined()
+      expect(host.tool('delegate_fork', talking)).toBeUndefined()
       expect(host.offered(host.agent('n1', 'standard'))).toEqual([])
 
       expect(host.tool('delegate', talking).parameters.properties.model?.enum).toEqual(['p/a'])

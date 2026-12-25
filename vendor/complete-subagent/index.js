@@ -234,8 +234,9 @@ function start(ctx, config, own) {
         });
     });
     const tools = Object.keys(DELEGATE_TOOLS);
+    // Included registries cannot re-enter ctx.tools while resolving an agent's tools.
     const canDelegate = (agent) => serves(agent.session)
-        && tools.some(tool => host.tools.get(tool, agent) !== undefined && canStart(host.subagents, tool, agent, maxDepth));
+        && tools.some(tool => !withheld(tool, agent) && canStart(host.subagents, tool, agent, maxDepth));
     const conditions = {
         delegate: (agent) => serves(agent.session) && canStart(host.subagents, 'delegate', agent, maxDepth),
         delegate_fork: (agent) => serves(agent.session) && canStart(host.subagents, 'delegate_fork', agent, maxDepth),
@@ -246,8 +247,8 @@ function start(ctx, config, own) {
         [ANSWER_TOOL]: (agent) => canDelegate(agent) || (broker.pendingFor(agent.id).length > 0 && serves(agent.session)),
         [GRANT_TOOL]: canDelegate,
         [REVOKE_TOOL]: canDelegate,
-        [NOTES_TOOL]: (agent) => models().length > 0 && canDelegate(agent),
-        [SWITCH_TOOL]: (agent) => models().length > 0 && canDelegate(agent),
+        [NOTES_TOOL]: (agent) => choices(agent).length > 0 && canDelegate(agent),
+        [SWITCH_TOOL]: (agent) => choices(agent).length > 0 && canDelegate(agent),
     };
     const withheld = (tool, agent) => {
         const names = own?.withhold?.[sessionPreset(agent.session, presetSources) ?? ''];
@@ -293,24 +294,37 @@ function start(ctx, config, own) {
                 words,
             })],
     ];
-    const register = (site, tool, definition) => site.host.tools.register(localize(definition, terms), { when: ({ agent }) => visible(tool, agent) });
-    // A 0.3 registry passes the calling scope to included sources. Keep the
-    // same definition object across a model step and its subsequent dispatch.
-    const unscoped = {};
+    const localized = (entries) => entries.map(([tool, definition]) => [tool, localize(definition, terms)]);
+    // The host uses an unscoped read for its catalog and an agent scope for
+    // step assembly and dispatch. Both scoped lookups must see the same tools.
+    const register = (site, entries) => {
+        const select = (scope, name) => guarded('resolving tools', [], () => {
+            const agent = agentOf({ scope });
+            if (scope !== undefined && agent === undefined)
+                return [];
+            return entries(agent).flatMap(([tool, definition]) => {
+                if (name !== undefined && name !== definition.name)
+                    return [];
+                return agent === undefined || visible(tool, agent) ? [definition] : [];
+            });
+        });
+        return site.host.tools.include({
+            get: (name, scope) => select(scope, name)[0],
+            getAll: scope => select(scope),
+        });
+    };
+    // Preserve definition identity across the model step and dispatch, even
+    // when unrelated settings edits return an equivalent model list.
     const variants = new WeakMap();
-    const variantNames = new Set([...tools, NOTES_TOOL, SWITCH_TOOL].map(tool => toolName(tool, terms)));
-    const forScope = (scope = unscoped) => {
-        const list = choices(agentOf({ scope }));
-        const previous = variants.get(scope);
-        if (previous?.list === list)
-            return previous.definitions;
+    const forAgent = (agent) => {
+        const list = choices(agent);
         const key = JSON.stringify(list);
-        // Unrelated profile writes can return a fresh array for the same selection.
-        const definitions = previous?.key === key
-            ? previous.definitions
-            : buildDelegation(readModels(list)).map(([, definition]) => localize(definition, terms));
-        variants.set(scope, { list, key, definitions });
-        return definitions;
+        const previous = variants.get(agent);
+        if (previous?.key === key)
+            return previous.entries;
+        const entries = localized(buildDelegation(readModels(list)));
+        variants.set(agent, { key, entries });
+        return entries;
     };
     /** Bring the delegation tools of every site up to the current model list. */
     const refresh = () => {
@@ -319,44 +333,34 @@ function start(ctx, config, own) {
         const stale = [...sites].filter(site => site.key !== key);
         if (stale.length === 0)
             return;
-        // Build first, so a definition that fails to build leaves the old tools in place.
-        if (own?.modelsFor !== undefined) {
-            for (const site of stale) {
-                if (site.key === undefined) {
-                    if (site.host.tools.include === undefined)
-                        throw new Error('Per-conversation model lists require tools.include');
-                    site.tools.push(site.host.tools.include({
-                        get: (name, scope) => variantNames.has(name) ? forScope(scope).find(definition => definition.name === name) : undefined,
-                        getAll: forScope,
-                    }));
-                }
-                site.key = key;
-            }
-            return;
-        }
-        const definitions = buildDelegation(list);
+        const definitions = localized(buildDelegation(list));
         for (const site of stale) {
-            for (const dispose of site.tools.splice(0))
-                dispose();
+            site.removeTools?.();
+            site.removeTools = register(site, agent => own?.modelsFor && agent ? forAgent(agent) : definitions);
             site.key = key;
-            for (const [tool, definition] of definitions)
-                site.tools.push(register(site, tool, definition));
         }
     };
     const remove = (site) => {
         if (!sites.delete(site))
             return;
-        for (const dispose of [...site.tools.splice(0), ...site.rest.splice(0)])
+        site.removeTools?.();
+        for (const dispose of site.rest.splice(0))
             dispose();
     };
     const mount = (target) => {
         if (disposed)
             return () => { };
-        const site = { host: target, tools: [], rest: [] };
+        const site = { host: target, rest: [] };
         sites.add(site);
         target.effect(() => () => remove(site));
         refresh();
-        site.rest.push(register(site, REQUEST_TOOL, createRequestTool(deps)), register(site, ANSWER_TOOL, createAnswerTool(deps)), register(site, GRANT_TOOL, createGrantTool(deps)), register(site, REVOKE_TOOL, createRevokeTool(deps)), ...mountContexts(site.host));
+        const access = localized([
+            [REQUEST_TOOL, createRequestTool(deps)],
+            [ANSWER_TOOL, createAnswerTool(deps)],
+            [GRANT_TOOL, createGrantTool(deps)],
+            [REVOKE_TOOL, createRevokeTool(deps)],
+        ]);
+        site.rest.push(register(site, () => access), ...mountContexts(site.host));
         return () => remove(site);
     };
     ctx.effect(() => () => {

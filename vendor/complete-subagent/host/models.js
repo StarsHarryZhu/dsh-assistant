@@ -22,14 +22,13 @@ import { modelKey } from "../shared/settings.js";
 import { STALE_DAYS, WORK_KINDS } from "./notes.js";
 import { NOTES_TOOL } from "./types.js";
 /**
- * The route an agent's next request uses, as the host hands it to a child
- * (`parentAgentOptionsForDelegation`): the session's request header once it
- * has one, the agent's creation options before.
+ * The route the host reads at child creation, including any pending selection
+ * the parent has made since its last request.
  * @param agent - the parent.
  * @returns its route, or undefined when the provider or model is unknown.
  */
 export function routeOf(agent) {
-    const source = agent.session.requestHeader?.()?.config ?? agent.options ?? {};
+    const source = agent.model?.current() ?? agent.options ?? {};
     if (source.provider === undefined || source.model === undefined)
         return undefined;
     return {
