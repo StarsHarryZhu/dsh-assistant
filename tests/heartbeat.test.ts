@@ -848,27 +848,29 @@ describe('the state file', () => {
 })
 
 describe('clearing the automation tasks earlier versions left', () => {
-  it('stops and deletes them as that session, from the catalog of every task', async () => {
+  it('deletes active and ended tasks for the assistant through the public catalog and edit APIs', async () => {
     const calls: string[] = []
-    await clearAutomationTasks({
-      stopSessionTasks: async (sessionId) => { calls.push(`stop:${sessionId}`) },
+    const schedule = {
+      stopSessionTasks: () => { throw new Error('The host owns its session-stop lifecycle') },
       catalog: async () => [
-        { id: 'done', target: { kind: 'session', sessionId: 's-mom' } },
+        { id: 'live', status: 'active', target: { kind: 'session', sessionId: 's-mom' } },
+        { id: 'done', status: 'ended', target: { kind: 'session', sessionId: 's-mom' } },
         { id: 'other', target: { kind: 'session', sessionId: 's-dad' } },
         { id: 'fresh', target: { kind: 'new_once' } },
       ],
-      edit: async (request, actor) => { calls.push(`${request.action}:${request.id}:${actor}`) },
-    }, 's-mom')
-    expect(calls).toEqual(['stop:s-mom', 'delete:done:s-mom'])
+      edit: async (request: { action: string; id: string }, actor?: string) => { calls.push(`${request.action}:${request.id}:${actor}`) },
+    }
+    await clearAutomationTasks(schedule, 's-mom')
+    expect(calls).toEqual(['delete:live:s-mom', 'delete:done:s-mom'])
   })
 
-  it('deletes them when the host offers no way to stop a session\'s active tasks', async () => {
+  it('leaves an empty catalog alone', async () => {
     const calls: string[] = []
     await clearAutomationTasks({
-      catalog: async () => [{ id: 'done', target: { kind: 'session', sessionId: 's-mom' } }],
+      catalog: async () => [],
       edit: async (request, actor) => { calls.push(`${request.action}:${request.id}:${actor}`) },
     }, 's-mom')
-    expect(calls).toEqual(['delete:done:s-mom'])
+    expect(calls).toEqual([])
   })
 })
 

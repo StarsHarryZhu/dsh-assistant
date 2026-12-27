@@ -1,6 +1,6 @@
 /** Share polling across board views and the sidebar, released with the last subscriber. */
 import { inAssistantFolder } from '../shared/files.ts'
-import type { WorkspaceFilesLike } from './host.ts'
+import { workspacePath, type WorkspaceFilesLike } from './host.ts'
 
 export interface FileSnapshot {
   text?: string
@@ -22,7 +22,7 @@ async function readWorkspaceText(service: WorkspaceFilesLike, session: string, p
   let offset = 1
   let version: string | undefined
   while (reader.listeners.size) {
-    const result = await service.read(session, path, offset === 1 ? {} : { offset })
+    const result = await service.read(session, { path }, offset === 1 ? {} : { offset })
     if (!result.ok || !result.value) {
       if (offset === 1 && result.error?.code === 'workspace-file/not-found') return undefined
       throw new Error(result.error?.message ?? result.error?.code ?? 'workspace-file/read-failed')
@@ -45,7 +45,7 @@ export class BoardFiles {
   private readonly readers = new Map<string, Reader>()
 
   constructor(private readonly service: () => WorkspaceFilesLike | undefined,
-    private readonly assistant: (session: string) => boolean) {}
+    private readonly folderFor: (session: string) => string | undefined) {}
 
   private async read(session: string, path: string, reader: Reader): Promise<void> {
     if (reader.pending) return
@@ -53,9 +53,10 @@ export class BoardFiles {
     let next: FileSnapshot
     try {
       const service = this.service()
-      if (!this.assistant(session)) next = {}
+      const absolute = workspacePath(this.folderFor(session), inAssistantFolder(path))
+      if (absolute === undefined) next = {}
       else if (!service) next = { error: 'workspaceFiles' }
-      else next = { text: await readWorkspaceText(service, session, inAssistantFolder(path), reader) }
+      else next = { text: await readWorkspaceText(service, session, absolute, reader) }
     } catch (error) {
       next = { text: reader.value?.text, error: error instanceof Error ? error.message : String(error) }
     } finally {

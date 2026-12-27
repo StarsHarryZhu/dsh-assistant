@@ -133,9 +133,11 @@ export function apply(ctx: ClientContextLike): void {
     ctx.effect?.(() => mountStyles(css), `${PLUGIN_ID}: styles`)
   })
   let files: WorkspaceFilesLike | undefined
+  let assistantFolder: ((session: string) => string | undefined) | undefined
   guard('record rows', () => {
     const ImageRow = createImageRow({
       files: () => files,
+      folderFor: session => assistantFolder?.(session),
       sessionId: () => (typeof document === 'undefined' ? undefined : document.documentElement.getAttribute(ASSISTANT_ATTRIBUTE) ?? undefined),
     })
     slots.inject('tool.call.toolview', () => {
@@ -216,8 +218,10 @@ export function apply(ctx: ClientContextLike): void {
         }
       })
 
-      const boardFiles = new BoardFiles(() => files,
-        session => readPeople(form.getSnapshot().value?.people).some(person => person.sessionId === session))
+      const folderFor = (session: string) => readPeople(form.getSnapshot().value?.people).find(person => person.sessionId === session)?.cwd
+      assistantFolder = folderFor
+      scope.effect?.(() => () => { if (assistantFolder === folderFor) assistantFolder = undefined }, `${PLUGIN_ID}: assistant folders`)
+      const boardFiles = new BoardFiles(() => files, folderFor)
       let hub: PanelActivitiesLike | undefined
       guard('session panel tasks', () => {
         scope.inject?.(['sessionPanelActivities'], (inner) => {

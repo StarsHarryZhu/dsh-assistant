@@ -15,7 +15,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encode } from '../src/client/qr.tsx'
 import { picturePath } from '../src/client/image-row.tsx'
-import type { PanelActivityItem, PathOp } from '../src/client/host.ts'
+import { workspacePath, type PanelActivityItem, type PathOp, type WorkspaceLocation } from '../src/client/host.ts'
 
 type Component = (props: Record<string, unknown>) => React.ReactNode
 
@@ -651,12 +651,21 @@ describe('the browser half', () => {
     expect(picturePath([{ type: 'text', text: 'nothing here' }])).toBeUndefined()
   })
 
-  it('shows the schedule picture under its title, read from the conversation\'s workspace, and opens it on a click', async () => {
-    const reads: string[] = []
+  it('builds absolute local file paths and refuses missing roots and path traversal', () => {
+    expect(workspacePath('/测试 目录/', '.assistant/tasks.md')).toBe('/测试 目录/.assistant/tasks.md')
+    expect(workspacePath('/', '.assistant/tasks.md')).toBe('/.assistant/tasks.md')
+    expect(workspacePath('C:\\Users\\Work', '.assistant/tasks.md')).toBe('C:\\Users\\Work\\.assistant\\tasks.md')
+    expect(workspacePath(undefined, '.assistant/tasks.md')).toBeUndefined()
+    expect(workspacePath('relative', '.assistant/tasks.md')).toBeUndefined()
+    expect(workspacePath('/w', '.assistant/temp/../../elsewhere.png')).toBeUndefined()
+  })
+
+  it.each(['/w/', undefined])('reads and opens a schedule picture by its absolute local path (row cwd %s)', async (cwd) => {
+    const reads: [string, WorkspaceLocation][] = []
     const workspaceFiles = {
       read: async () => ({ ok: false }),
-      readBytes: async (sessionId: string, path: string) => {
-        reads.push(`${sessionId}:${path}`)
+      readBytes: async (sessionId: string, location: WorkspaceLocation) => {
+        reads.push([sessionId, location])
         return { ok: true, value: { data: new Uint8Array([137, 80, 78, 71]) } }
       },
     }
@@ -672,7 +681,7 @@ describe('the browser half', () => {
     expect(preparing.container.textContent).toBe('画一周日程')
     expect(preparing.container.querySelector('img')).toBeNull()
     preparing.unmount()
-    const done = render(<Row toolName="schedule_image" phase="result" cwd="/w" openFile={(path: string) => { opened.push(path) }}
+    const done = render(<Row toolName="schedule_image" phase="result" cwd={cwd} openFile={(path: string) => { opened.push(path) }}
       block={{ isError: false, content: [{ type: 'text', text: '{"ok":true,"message":"Saved .assistant/temp/日程-2026-12-12.png: their schedule …"}' }] }} />)
     const image = await waitFor(() => {
       const found = done.container.querySelector('img')
@@ -680,7 +689,7 @@ describe('the browser half', () => {
       return found as HTMLImageElement
     })
     expect(image.getAttribute('src')).toBe('blob:1')
-    expect(reads).toEqual(['s-mom:.assistant/temp/日程-2026-12-12.png'])
+    expect(reads).toEqual([['s-mom', { path: '/w/.assistant/temp/日程-2026-12-12.png' }]])
     fireEvent.click(image)
     expect(opened).toEqual(['/w/.assistant/temp/日程-2026-12-12.png'])
     done.unmount()
@@ -1163,7 +1172,7 @@ function fakeFiles(initial: Record<string, string>) {
     files,
     reads,
     workspaceFiles: {
-      read: async (sessionId: string, path: string) => {
+      read: async (sessionId: string, { path }: WorkspaceLocation) => {
         reads.push(`${sessionId}:${path}`)
         return path in files
           ? { ok: true, value: { text: files[path], eof: true } }
@@ -1196,7 +1205,7 @@ describe('the task board', () => {
     const { form, mutations } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
     // The board reads the assistant folder; the specs name its files by their names there.
-    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
+    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`/w/.assistant/${name}`, text])))
     const { find } = loadClient(form, { sessions: fake.sessions, remote: { workspaceFiles: files.workspaceFiles }, 'remote:workspaceFiles': {}, ...extra })
     fake.show('s-mom')
     const Board = find('conversation.view', 'dsh-assisstant-board')
@@ -1209,8 +1218,8 @@ describe('the task board', () => {
     const offsets: number[] = []
     let failure: 'missing' | 'changed' | undefined
     const workspaceFiles = {
-      read: async (_session: string, path: string, range: { offset?: number }) => {
-        if (!path.endsWith('schedule.json')) return { ok: true, value: { text: PROFILE, eof: true } }
+      read: async (_session: string, { path }: WorkspaceLocation, range: { offset?: number }) => {
+        if (path !== '/w/.assistant/schedule.json') return { ok: true, value: { text: PROFILE, eof: true } }
         const offset = range.offset ?? 1
         offsets.push(offset)
         if (failure === 'missing' && offset > 1) return { ok: false, error: { code: 'workspace-file/not-found' } }
@@ -1238,7 +1247,7 @@ describe('the task board', () => {
   it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
     const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
     expect(await screen.findByText('2026年12月')).toBeTruthy()
-    expect(files.reads).toEqual(['s-mom:.assistant/schedule.json', 's-mom:.assistant/tasks.md', 's-mom:.assistant/profile.md'])
+    expect(files.reads).toEqual(['s-mom:/w/.assistant/schedule.json', 's-mom:/w/.assistant/tasks.md', 's-mom:/w/.assistant/profile.md'])
     expect(screen.getByText('14:00 看牙医')).toBeTruthy()
     expect(screen.getAllByText('19:00 钢琴课').length).toBeGreaterThan(0)
     expect(screen.getByText('12月7日 周一')).toBeTruthy()
@@ -1399,7 +1408,7 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     const button = screen.getByRole('button', { name: '忽视' })
     expect(button.closest('.dsa-task-error')?.textContent).toContain('获取能力')
-    files.files['.assistant/tasks.md'] = TASKS + error.replace('## 报错', '## 已完成').replace(' · 报错 ', ' · 忽视 ')
+    files.files['/w/.assistant/tasks.md'] = TASKS + error.replace('## 报错', '## 已完成').replace(' · 报错 ', ' · 忽视 ')
     fireEvent.click(button)
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ path: ['boardRequest'], value: { personId: 'mom', action: 'ignore', taskId: 'err1' } })
     expect((await screen.findByText('已忽视')).closest('.dsa-task-done')?.textContent).toContain('错误：HTTP 403')
@@ -1410,7 +1419,7 @@ describe('the task board', () => {
     const { files } = await openBoard({ 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     expect(screen.getByText('还没有任务。助理把事情交给员工时，会记在这里。')).toBeTruthy()
-    files.files['.assistant/tasks.md'] = TASKS
+    files.files['/w/.assistant/tasks.md'] = TASKS
     await act(async () => { vi.advanceTimersByTime(5000) })
     expect(await screen.findByText('查一月去东京的机票')).toBeTruthy()
   })
@@ -1445,7 +1454,7 @@ describe('the tasks in the host\'s Session panel', () => {
   function panel(initial: Record<string, string>) {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
-    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`.assistant/${name}`, text])))
+    const files = fakeFiles(Object.fromEntries(Object.entries(initial).map(([name, text]) => [`/w/.assistant/${name}`, text])))
     const registered: Activity[] = []
     const items = observable(new Map<string, ReturnType<typeof sections>>())
     const stopLinks = vi.fn()
@@ -1503,7 +1512,7 @@ describe('the tasks in the host\'s Session panel', () => {
     const { registered, files } = panel({ 'tasks.md': TASKS })
     const { observed } = observeAll(registered, 's-mom')
     await vi.waitFor(() => { expect(observed.working?.getSnapshot()).toHaveLength(2) })
-    expect(files.reads).toEqual(['s-mom:.assistant/tasks.md'])
+    expect(files.reads).toEqual(['s-mom:/w/.assistant/tasks.md'])
     const ids = (status: string) => observed[status]?.getSnapshot().map(item => item.id)
     expect([ids('working'), ids('todo'), ids('error'), ids('done')]).toEqual([['a1b2', 'b2c3'], ['k3f9'], ['e1e2'], ['c7d8']])
     expect(observed.working?.getSnapshot()[0]).toEqual({
@@ -1584,7 +1593,7 @@ describe('the tasks in the host\'s Session panel', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(observed.working?.getSnapshot()).toBe(before)
     expect(files.reads).toHaveLength(2)
-    files.files['.assistant/tasks.md'] = '# 任务\n\n## 工作中\n\n- [#n1n2] 新的活 · 更新 2026-12-07T04:00Z\n'
+    files.files['/w/.assistant/tasks.md'] = '# 任务\n\n## 工作中\n\n- [#n1n2] 新的活 · 更新 2026-12-07T04:00Z\n'
     await vi.advanceTimersByTimeAsync(5000)
     expect(observed.working?.getSnapshot().map(item => item.id)).toEqual(['n1n2'])
     expect(observed.done?.getSnapshot()).toEqual([])

@@ -213,12 +213,10 @@ export interface ReminderRecordLike {
 
 /**
  * `ctx.schedule` (`ScheduleService` of `@deepseek-ai/dsh-schedule`): only to remove what earlier versions left there.
- * It lists every task (`catalog`), stops a session's active ones (`stopSessionTasks`), and deletes through `edit`.
+ * The public catalog includes active and ended tasks. Deleting with `edit` also updates the host timer.
  */
 export interface ScheduleLike {
   catalog(): Promise<readonly ReminderRecordLike[]>
-  /** Declared private by the host's types, though present at run time; skipped when missing. */
-  stopSessionTasks?(sessionId: string): Promise<void>
   /** The acting session hears of no change it made itself. */
   edit(request: { id: string; action: 'delete' }, actorSessionId?: string): Promise<unknown>
 }

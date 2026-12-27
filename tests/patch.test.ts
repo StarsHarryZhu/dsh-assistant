@@ -71,13 +71,13 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('1.0.2')
+    expect(manifest.version).toBe('1.0.3')
     expect(manifest.license).toBe('MIT')
-    // The host includes prereleases in comparisons. Stop before the first 0.4.1 prerelease.
-    expect(manifest.engines.dsh).toBe('>=0.4.0-0 <0.4.1-0')
+    // Start at RC1 and stop before the first 0.4.1 prerelease.
+    expect(manifest.engines.dsh).toBe('>=0.4.0-rc.1 <0.4.1-0')
     expect(manifest.peerDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
     expect(manifest.devDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
-    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.0 (>=0.4.0-0 <0.4.1-0)')
+    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.0 (>=0.4.0-rc.1 <0.4.1-0)')
     for (const readme of ['README.md', 'README-zh.md']) {
       expect(readFileSync(join(ROOT, readme), 'utf8')).toContain(manifest.engines.dsh)
     }

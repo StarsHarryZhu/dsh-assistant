@@ -90,12 +90,26 @@ export interface WorkspaceFileTextLike {
   readonly version?: string
 }
 
+/** Desktop assistants use local folders. RC1 selects the local host when hostId is omitted. */
+export interface WorkspaceLocation {
+  readonly path: string
+}
+
+/** Join a workspace-relative record or picture name without using Node in the browser. */
+export function workspacePath(cwd: string | undefined, relative: string): string | undefined {
+  if (!cwd || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/u.test(cwd)) return undefined
+  if (relative.split(/[\\/]/u).some(part => !part || part === '.' || part === '..')) return undefined
+  const windows = !cwd.startsWith('/') && cwd.includes('\\')
+  const root = cwd.replace(/[\\/]+$/u, '')
+  return windows ? `${root}\\${relative.replaceAll('/', '\\')}` : `${root}/${relative}`
+}
+
 /** `ctx.remote.workspaceFiles`, reduced to reading a file of a session's workspace. */
 export interface WorkspaceFilesLike {
-  /** A path relative to the session's workspace; the range counts lines from 1. */
-  read(sessionId: string, path: string, range: { readonly offset?: number; readonly limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileTextLike>>
+  /** The location contains an absolute path. The range counts lines from 1. */
+  read(sessionId: string, location: WorkspaceLocation, range: { readonly offset?: number; readonly limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileTextLike>>
   /** A whole file's bytes, for the schedule picture. */
-  readBytes?(sessionId: string, path: string, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
+  readBytes?(sessionId: string, location: WorkspaceLocation, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
 }
 
 /** The model catalog shared with the host's composer in 0.4.0. */

@@ -7,7 +7,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { recordToolTitle } from '../shared/record-tools.ts'
-import type { WorkspaceFilesLike } from './host.ts'
+import { workspacePath, type WorkspaceFilesLike } from './host.ts'
 import { TEMP_FOLDER, inAssistantFolder } from '../shared/files.ts'
 
 /** The picture's path in the tool's result: ".assistant/temp/日程-2026-12-12.png", or "exports/日程-2026-12-12.png" before 0.3.6. */
@@ -31,6 +31,7 @@ export interface ImageRowDeps {
   files(): WorkspaceFilesLike | undefined
   /** The assistant conversation on screen. */
   sessionId(): string | undefined
+  folderFor(sessionId: string): string | undefined
 }
 
 /** @returns the picture's workspace path in a result's text, if it names one. */
@@ -47,15 +48,18 @@ export function picturePath(content: readonly unknown[] | undefined): string | u
 /** Build the row. */
 export function createImageRow(deps: ImageRowDeps) {
   return function ImageRow(props: ImageRowProps): ReactNode {
-    const path = props.phase === 'result' && props.block.isError !== true ? picturePath(props.block.content) : undefined
+    const sessionId = deps.sessionId()
+    const relative = props.phase === 'result' && props.block.isError !== true ? picturePath(props.block.content) : undefined
+    const cwd = props.cwd ?? (sessionId && deps.folderFor(sessionId))
+    const path = relative === undefined ? undefined : workspacePath(cwd, relative)
     const [url, setUrl] = useState<string>()
     useEffect(() => {
       const files = deps.files()
-      const sessionId = deps.sessionId()
+      setUrl(undefined)
       if (path === undefined || files?.readBytes === undefined || sessionId === undefined) return
       const abort = new AbortController()
       let made: string | undefined
-      files.readBytes(sessionId, path, {}, abort.signal).then((result) => {
+      files.readBytes(sessionId, { path }, {}, abort.signal).then((result) => {
         if (!result.ok || result.value === undefined || abort.signal.aborted) return
         made = URL.createObjectURL(new Blob([new Uint8Array(result.value.data)], { type: 'image/png' }))
         setUrl(made)
@@ -66,16 +70,16 @@ export function createImageRow(deps: ImageRowDeps) {
         abort.abort()
         if (made !== undefined) URL.revokeObjectURL(made)
       }
-    }, [path])
+    }, [path, sessionId])
     const open = (): void => {
-      if (path !== undefined) props.openFile?.(props.cwd === undefined ? path : `${props.cwd.replace(/\/$/u, '')}/${path}`)
+      if (path !== undefined) props.openFile?.(path)
     }
     return (
       <div className="dsa-record-row dsa-image-row">
         <span>{recordToolTitle('schedule_image', {})}</span>
         {url !== undefined && (
           <button type="button" className="dsa-image-button" onClick={open}>
-            <img className="dsa-image" src={url} alt={path} />
+            <img className="dsa-image" src={url} alt={relative} />
           </button>
         )}
       </div>

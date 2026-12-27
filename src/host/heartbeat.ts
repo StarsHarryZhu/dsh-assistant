@@ -59,7 +59,6 @@ import { SILENT_REPLY } from '../shared/silent.ts'
  * @param sessionId - the assistant conversation.
  */
 export async function clearAutomationTasks(schedule: ScheduleLike, sessionId: string): Promise<void> {
-  await schedule.stopSessionTasks?.(sessionId)
   const left = (await schedule.catalog()).filter(task => task.target?.kind !== undefined && task.target.sessionId === sessionId)
   for (const task of left) await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
 }
