@@ -10,8 +10,7 @@
  * - assistant conversations left out of the host's session lists;
  * - while the host's conversation view shows an assistant conversation: the header
  *   menu that switches assistants or creates one, the task board, the IM tab,
- *   and the assistant's own settings tab among its view tabs, and a root attribute
- *   that hides the composer's permission picker (the host pins it anyway);
+ *   and the assistant's own settings tab among its view tabs, with native composer controls;
  * - the task board's tasks in place of Subagents in the assistant's Session panel.
  *
  * Assistant conversations use the host's own conversation view, so plugins that

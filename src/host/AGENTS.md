@@ -50,6 +50,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `service.ts` — the `dshAssisstant` service interface, per-session preferences, the serialized settings writer, the listener guard, and the host-note sender.
 - `workspace-zip.ts` — writes workspace-root ZIP archives, validates and stages ZIP imports, and merges into a chosen folder with rollback for replacement failures.
 - `workspace.ts` — the workspace context: the assistant's name and form of address, profile, persona with its cooldown, project list.
+- `chat-fallback.ts` — opt-in, assistant-only retry on an API or unclassified error before streaming, scoped to one turn.
 - `balance.ts` — the RMB balance for each provider and the reminder text.
 - `hide-preset.ts` — hides preset ids from the registry's `list()`.
 - `tool-fence.ts` — denies the tools the block list of the moment names (exact names at once, even before they exist, and prefixes ending in `*` over the registry's `names()`), following registry changes.

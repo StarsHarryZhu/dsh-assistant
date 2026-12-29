@@ -48,6 +48,11 @@ export interface WorkerModel {
   readonly model: string
 }
 
+/** A provider route for assistant conversation failover. An omitted effort uses that model's default. */
+export interface ChatModel extends WorkerModel {
+  readonly reasoningEffort?: string
+}
+
 /** The models workers may run until the user chooses others. */
 export const DEFAULT_WORKER_MODELS: readonly WorkerModel[] = [{ provider: 'deepseek-account', model: 'deepseek-flash' }]
 
@@ -74,7 +79,7 @@ export const MAX_TAKEOVER_PATHS = 500
 export const ASSISTANT_DEFAULTS = {
   ...DEFAULTS,
   workerModels: DEFAULT_WORKER_MODELS,
-  sandboxMode: 'workspace-write',
+  fallbackEnabled: false,
   reminderLeadMinutes: 30,
   dailyBriefTime: '08:00',
   heartbeatMinutes: 60,
@@ -107,8 +112,9 @@ export interface ModelPreferences {
 
 /** The settings each assistant has for itself. */
 export interface AssistantSettings extends ModelPreferences {
-  /** What this assistant's workers may change; picked in its IM tab. */
-  readonly sandboxMode: SandboxMode
+  /** One opt-in fallback for this conversation. Without a pin, follow DSH's live primary selection. */
+  readonly fallbackEnabled: boolean
+  readonly fallbackModel?: ChatModel
   readonly reminderLeadMinutes: number
   /** `HH:MM` local time of the daily brief, or an empty string when it is off. */
   readonly dailyBriefTime: string
@@ -257,6 +263,17 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
+/** Reject incomplete routes instead of silently sending a conversation to a different provider. */
+export function readChatModel(value: unknown): ChatModel | undefined {
+  if (!value || typeof value !== 'object') return
+  const entry = value as Record<string, unknown>
+  const provider = text(entry.provider)
+  const model = text(entry.model)
+  const reasoningEffort = text(entry.reasoningEffort)
+  if (!provider || !model || (entry.reasoningEffort !== undefined && !reasoningEffort)) return
+  return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+}
+
 /** One validation path for assistant settings and older profile values. */
 export function preferences(record: Record<string, unknown>): Partial<ModelPreferences> {
   const bounded = (value: unknown, min: number, max = Infinity): number | undefined =>
@@ -371,9 +388,12 @@ function instant(value: unknown): number | undefined {
 export function readAssistantSettings(value: unknown): Partial<AssistantSettings> | undefined {
   if (value === null || typeof value !== 'object') return undefined
   const record = value as Record<string, unknown>
+  const fallbackModel = readChatModel(record.fallbackModel)
   const fields: Partial<AssistantSettings> = {
     ...preferences(record),
-    ...fieldOf('sandboxMode', SANDBOX_MODES.includes(record.sandboxMode as SandboxMode) ? record.sandboxMode as SandboxMode : undefined),
+    ...fieldOf('fallbackEnabled', typeof record.fallbackEnabled === 'boolean' && (record.fallbackModel === undefined || fallbackModel)
+      ? record.fallbackEnabled : undefined),
+    ...fieldOf('fallbackModel', fallbackModel),
     ...fieldOf('reminderLeadMinutes', atLeast(record.reminderLeadMinutes, 0)),
     ...fieldOf('dailyBriefTime', typeof record.dailyBriefTime === 'string' ? record.dailyBriefTime.trim() : undefined),
     ...fieldOf('heartbeatMinutes', heartbeatInterval(record.heartbeatMinutes)),

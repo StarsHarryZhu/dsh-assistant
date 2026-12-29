@@ -3,6 +3,20 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Translate } from './host.ts'
 
 export type Value = string | number | boolean
+
+/** Native focus, keyboard activation and form state with the DSH switch geometry. */
+export function Switch(props: { label: string; checked: boolean; disabled?: boolean; onChange?: (checked: boolean) => void }): ReactNode {
+  return <input className="dsa-switch" type="checkbox" role="switch" aria-label={props.label}
+    checked={props.checked} disabled={props.disabled || !props.onChange} onChange={event => props.onChange?.(event.target.checked)} />
+}
+
+export function SwitchRow(props: { label: string; checked: boolean; disabled?: boolean; onChange?: (checked: boolean) => void; hint?: string }): ReactNode {
+  return <label className="dsa-check">
+    <span>{props.label}{props.hint && <span className="dsa-note">{props.hint}</span>}</span>
+    <Switch {...props} />
+  </label>
+}
+
 /** How one field is edited. */
 type FieldKind = 'textarea' | 'number' | 'percent' | 'boolean' | 'time' | 'select'
 
@@ -17,6 +31,8 @@ export interface Field {
   readonly decimal?: boolean
   /** 0 is allowed below `min`, and means off. */
   readonly zeroIsOff?: boolean
+  /** Older numeric and time preferences encode "off" as zero or an empty string. */
+  readonly toggle?: { label: string; initial: number | string }
   /** For a choice: what may be chosen, each with a few words under it when chosen. */
   readonly options?: readonly { readonly value: string; readonly label: string; readonly description?: string }[]
 }
@@ -187,6 +203,7 @@ function CorrectedInput(props: {
   type: 'number' | 'text'
   min?: number | undefined
   max?: number | undefined
+  disabled?: boolean
   correct: (text: string, fallback: string) => string
   onChange: (value: string, ready: boolean) => void
 }): ReactNode {
@@ -203,7 +220,7 @@ function CorrectedInput(props: {
   return (
     <label className="dsa-field">
       <span>{props.label}</span>
-      <input className="dsa-text" type={props.type} min={props.min} max={props.max} value={text}
+      <input className="dsa-text" type={props.type} disabled={props.disabled && before === undefined} min={props.min} max={props.max} value={text}
         onFocus={() => { setBefore(props.value) }}
         onChange={(event) => {
           setText(event.target.value)
@@ -215,15 +232,23 @@ function CorrectedInput(props: {
   )
 }
 
-export function FieldInput(props: { field: Field; value: Value; label: string; onChange: (value: Value, ready?: boolean) => void }): ReactNode {
+export function FieldInput(props: { field: Field; value: Value; label: string; disabled?: boolean; onChange: (value: Value, ready?: boolean) => void }): ReactNode {
   const { field, value } = props
+  const remembered = useRef<Value | undefined>(undefined)
   if (field.kind === 'boolean') {
-    return (
-      <label className="dsa-check">
-        <input type="checkbox" checked={value === true} onChange={(event) => { props.onChange(event.target.checked) }} />
-        <span>{props.label}</span>
-      </label>
-    )
+    return <SwitchRow label={props.label} checked={value === true} disabled={props.disabled} onChange={props.onChange} />
+  }
+  if (field.toggle) {
+    const { toggle, ...control } = field
+    const off = typeof toggle.initial === 'string' ? '' : 0
+    const checked = value !== off
+    return <>
+      <SwitchRow label={toggle.label} checked={checked} disabled={props.disabled} onChange={enabled => {
+        if (!enabled) remembered.current = value
+        props.onChange(enabled ? remembered.current ?? toggle.initial : off)
+      }} />
+      <FieldInput {...props} field={control} disabled={props.disabled || !checked} />
+    </>
   }
   if (field.kind === 'select') {
     const chosen = field.options?.find(option => option.value === value)
@@ -231,7 +256,7 @@ export function FieldInput(props: { field: Field; value: Value; label: string; o
       <>
         <label className="dsa-field">
           <span>{props.label}</span>
-          <select className="dsa-text" value={String(value)} onChange={(event) => { props.onChange(event.target.value) }}>
+          <select className="dsa-text" disabled={props.disabled} value={String(value)} onChange={(event) => { props.onChange(event.target.value) }}>
             {field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
@@ -244,16 +269,16 @@ export function FieldInput(props: { field: Field; value: Value; label: string; o
     return (
       <label className="dsa-field">
         <span>{props.label}</span>
-        <textarea className="dsa-text" rows={3} value={String(value)} onChange={(event) => { props.onChange(event.target.value) }} />
+        <textarea className="dsa-text" disabled={props.disabled} rows={3} value={String(value)} onChange={(event) => { props.onChange(event.target.value) }} />
       </label>
     )
   }
   if (field.kind === 'time') {
-    return <CorrectedInput label={props.label} type="text" value={String(value)} correct={correctedTime} onChange={props.onChange} />
+    return <CorrectedInput disabled={props.disabled} label={props.label} type="text" value={String(value)} correct={correctedTime} onChange={props.onChange} />
   }
   const percent = field.kind === 'percent'
   return (
-    <CorrectedInput label={props.label} type="number" min={field.min} max={field.max}
+    <CorrectedInput disabled={props.disabled} label={props.label} type="number" min={field.min} max={field.max}
       value={String(percent ? Math.round(Number(value) * 100) : Number(value))}
       correct={(text, fallback) => correctedNumber(text, field, fallback)}
       onChange={(text, ready) => { props.onChange(percent ? Number(text) / 100 : Number(text), ready) }} />

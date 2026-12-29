@@ -402,7 +402,7 @@ describe('the browser half', () => {
     await autosave()
     expect(mutations).toHaveLength(0)
     fireEvent.blur(watchdog)
-    chooseTab('基本与权限')
+    chooseTab('基本与工作区')
     // An emptied name is never saved, and leaving the field brings the stored one back.
     const name = screen.getByLabelText('助理的名字') as HTMLInputElement
     fireEvent.change(name, { target: { value: '' } })
@@ -455,7 +455,7 @@ describe('the browser half', () => {
     await act(async () => { await form.mutate([{ op: 'set', path: ['people'], value: [{ ...person, settings: { dailyBriefTime: '07:00' } }] }]) })
     chooseTab('日程与任务')
     expect((screen.getByLabelText('早上提示时间（如 08:00，留空关闭）') as HTMLInputElement).value).toBe('07:00')
-    chooseTab('基本与权限')
+    chooseTab('基本与工作区')
     expect((screen.getByLabelText('希望它怎么称呼你') as HTMLInputElement).value).toBe('妈')
     await autosave()
     expect(peopleOf(form)).toEqual([{ ...person, address: '妈', settings: { dailyBriefTime: '07:00' } }])
@@ -475,7 +475,7 @@ describe('the browser half', () => {
     const Tab = find('conversation.view', 'dsh-assisstant-settings')
     render(<Tab sessionId="s-a1" />)
     fireEvent.click(screen.getByText('恢复默认'))
-    expect(screen.getByText('把「阿福」所有标签页的设置都恢复成默认值？员工模型和权限也会重置，名字、称呼和工作区不变。')).toBeTruthy()
+    expect(screen.getByText('把「阿福」所有标签页的设置都恢复成默认值？员工模型和备选模型也会重置，名字、称呼、工作区和聊天权限不变。')).toBeTruthy()
     fireEvent.click(screen.getByText('取消'))
     expect(peopleOf(form)).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only', takeover: 'some', takeoverPaths: ['/u/x'], tempQuietFrom: 1, tempQuietUntil: until } }])
     fireEvent.click(screen.getByText('恢复默认'))
@@ -487,25 +487,16 @@ describe('the browser half', () => {
     expect((screen.getByText('恢复默认') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('changes the permission from the assistant\'s settings tab too, and a save after it keeps it', async () => {
-    const person = { id: 'a1', name: '阿福', cwd: '/w', sessionId: 's-a1' }
-    const { form, mutations } = fakeForm({ people: [{ ...person, settings: { watchdogStallMinutes: 5 } }] })
-    const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions })
-    fake.show('s-a1')
-    const Tab = find('conversation.view', 'dsh-assisstant-settings')
-    render(<Tab sessionId="s-a1" />)
-    expect(screen.getByRole('heading', { name: '权限' })).toBeTruthy()
-    chooseTab('日程与任务')
-    const watchdog = screen.getByLabelText('多少分钟没有进展就自动停下')
-    fireEvent.focus(watchdog)
-    fireEvent.change(watchdog, { target: { value: '30' } })
-    fireEvent.blur(watchdog)
-    chooseTab('基本与权限')
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('工作区写入'), { target: { value: 'read-only' } }) })
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only' } }])
+  it('leaves permission, effort and the primary model in the DSH composer', async () => {
+    const { form, mutations } = fakeForm({ people: [{ ...mom, settings: { sandboxMode: 'read-only' } }] })
+    const { find } = loadMom(form)
+    const Settings = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Settings sessionId={mom.sessionId} />)
+    expect(screen.queryByLabelText('权限')).toBeNull()
+    expect(document.head.textContent).not.toContain('conversation.input.permission')
+    fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '小草' } })
     await autosave()
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 30, sandboxMode: 'read-only' } }])
+    expect(JSON.stringify(mutations.at(-1))).not.toContain('sandboxMode')
   })
 
   it('takes over none, the ticked, or all standard workspaces from the settings tab, never one holding an assistant\'s folder, from a list that folds', async () => {
@@ -595,7 +586,7 @@ describe('the browser half', () => {
     expect(selected.at(-1)).toBe('dsh-assisstant')
   })
 
-  it('adds the task board, IM, and settings tabs and locks the pickers while the conversation view shows an assistant conversation', () => {
+  it('adds the task board, IM, and settings tabs and preserves native pickers while the conversation view shows an assistant conversation', () => {
     const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
     const fake = fakeSessions()
     const { registrations } = loadClient(form, { sessions: fake.sessions })
@@ -762,15 +753,15 @@ describe('the browser half', () => {
     render(<Im sessionId="s-mom" />)
     expect(screen.getByText('已连接')).toBeTruthy()
     expect(screen.getByText('wx_abc***')).toBeTruthy()
-    expect((screen.getByDisplayValue('工作区写入') as HTMLSelectElement).disabled).toBe(false)
-    expect((screen.getByDisplayValue('关闭（保持原会话）') as HTMLSelectElement).disabled).toBe(true)
+    expect(screen.queryByLabelText('权限')).toBeNull()
+    expect((screen.getByRole('switch', { name: '空闲新开会话' }) as HTMLInputElement).disabled).toBe(true)
     for (const label of ['名称备注', '当前工作区', 'Agent 预设', '私聊准入']) expect(screen.queryByText(label)).toBeNull()
     expect(screen.queryByDisplayValue('跟对话输入框的选择一致')).toBeNull()
     expect(screen.getByText('✕ 登录有效：已过期')).toBeTruthy()
 
     await act(async () => { fireEvent.change(screen.getByDisplayValue('排队发送'), { target: { value: 'steer' } }) })
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ value: { personId: 'mom', action: 'options', options: { sendMode: 'steer' } } })
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('可以执行命令'), { target: { value: 'off' } }) })
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '私聊命令', checked: true })) })
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ value: { action: 'options', options: { commands: false } } })
     await act(async () => { fireEvent.click(screen.getByText('诊断连接')) })
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ value: { action: 'diagnose' } })
@@ -781,32 +772,7 @@ describe('the browser half', () => {
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ value: { action: 'unbind' } })
   })
 
-  it('changes the permission on the assistant, asking first for full access', async () => {
-    const person = { id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }
-    const { form, mutations } = fakeForm({
-      people: [{ ...person, settings: { watchdogStallMinutes: 5 } }],
-      wechatState: { mom: { status: 'bound', user: 'wx', updatedAt: 1 } },
-    })
-    const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions })
-    fake.show('s-mom')
-    const Im = find('conversation.view', 'dsh-assisstant-im')
-    render(<Im sessionId="s-mom" />)
-    const before = mutations.length
-    fireEvent.change(screen.getByDisplayValue('工作区写入'), { target: { value: 'danger-full-access' } })
-    expect(screen.getByText(/确定开启吗/)).toBeTruthy()
-    fireEvent.click(screen.getByText('取消'))
-    expect(mutations).toHaveLength(before)
-    fireEvent.change(screen.getByDisplayValue('工作区写入'), { target: { value: 'danger-full-access' } })
-    await act(async () => { fireEvent.click(screen.getByText('开启完全访问')) })
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'danger-full-access' } }])
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('完全访问'), { target: { value: 'workspace-write' } }) })
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5 } }])
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('工作区写入'), { target: { value: 'read-only' } }) })
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only' } }])
-  })
-
-  it('shows permission in IM without requesting the composer model directory', () => {
+  it('omits permissions in IM without requesting the composer model directory', () => {
     const directoryFor = vi.fn()
     const { form } = fakeForm({ people: [mom], wechatState: { mom: { status: 'bound', user: 'wx', updatedAt: 1 } } })
     const { find } = loadMom(form, { modelDirectories: { directoryFor } })
@@ -814,7 +780,7 @@ describe('the browser half', () => {
     render(<Im sessionId="s-mom" />)
     expect(screen.queryByLabelText('模型')).toBeNull()
     expect(screen.queryByLabelText('推理等级')).toBeNull()
-    expect(screen.getByDisplayValue('工作区写入')).toBeTruthy()
+    expect(screen.queryByLabelText('权限')).toBeNull()
     expect(directoryFor).not.toHaveBeenCalled()
   })
 
@@ -892,13 +858,13 @@ describe('the browser half', () => {
     expect(screen.queryByText('删除这个助理')).toBeNull()
     fireEvent.click(screen.getByLabelText('员工模型'))
     fireEvent.click(screen.getByText('sample'))
-    await act(async () => { chooseTab('基本与权限') })
+    await act(async () => { chooseTab('基本与工作区') })
     expect((screen.getByLabelText('助理的名字') as HTMLInputElement).value).toBe('新名字')
     await autosave()
     expect(mutations.map(entry => entry.ops.map(op => op.path))).toEqual([[['people']]])
-    expect(screen.getAllByRole('tab').map(element => element.textContent)).toEqual(['基本与权限', '模型与费用', '日程与任务', '人设与画像'])
+    expect(screen.getAllByRole('tab').map(element => element.textContent)).toEqual(['基本与工作区', '模型与费用', '日程与任务', '人设与画像'])
     expect(screen.queryByLabelText('回复已绑定的微信')).toBeNull()
-    fireEvent.keyDown(screen.getByRole('tab', { name: '基本与权限' }), { key: 'End' })
+    fireEvent.keyDown(screen.getByRole('tab', { name: '基本与工作区' }), { key: 'End' })
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '人设与画像', selected: true }))
     expect(screen.getByLabelText('对话语气（persona）')).toBeTruthy()
     page.unmount()
@@ -998,7 +964,7 @@ describe('the browser half', () => {
     render(<View sessionId="s-mom" />)
     chooseTab('日程与任务')
     expect(screen.getByText(/临时勿扰到/u)).toBeTruthy()
-    chooseTab('基本与权限')
+    chooseTab('基本与工作区')
     fireEvent.change(screen.getByLabelText('希望它怎么称呼你'), { target: { value: '妈' } })
     await autosave()
     expect((value().people as { address?: string }[])[0]?.address).toBe('妈')
@@ -1059,6 +1025,81 @@ describe('the browser half', () => {
     await autosave()
     expect(JSON.stringify(mutations.at(-1))).not.toContain('"peakHours"')
     expect(peopleOf(form)).toEqual([{ ...mom, settings: { offPeakWork: false } }])
+  })
+
+  it('enables one chat fallback, starts on DSH defaults and updates the effort list for a different model', async () => {
+    const other = { id: 'second', name: '小星', sessionId: 's-2', cwd: '/w-2' }
+    const { form } = fakeForm({ people: [mom, other] })
+    const catalog = { default: { provider: 'p', model: 'chat', reasoningEffort: 'deep' }, groups: [
+      { id: 'p', name: 'P', models: [{ id: 'chat', name: 'Chat', reasoning: { efforts: [{ id: 'deep', name: '深入' }] } }] },
+      { id: 'p2', name: 'P2', models: [{ id: 'fast', name: 'Fast', reasoning: {
+        defaultEffort: 'normal', efforts: [{ id: 'normal', name: '中' }, { id: 'high', name: '高' }],
+      } }, { id: 'fixed', name: 'Fixed' }] },
+    ] }
+    const models = { catalog: vi.fn(async () => ({ ok: true, value: catalog })) }
+    const { find } = loadMom(form, { remote: { models }, 'remote:models': models })
+    const Settings = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Settings sessionId="s-mom" />)
+    await act(async () => { chooseTab('模型与费用') })
+    expect(models.catalog).toHaveBeenCalledTimes(1)
+    const toggle = screen.getByRole('switch', { name: '启用备选模型', checked: false })
+    const picker = screen.getByLabelText('备选模型') as HTMLSelectElement
+    const effort = screen.getByLabelText('推理强度') as HTMLSelectElement
+    expect(picker.disabled).toBe(true)
+    expect(picker.selectedOptions[0].textContent).toContain('跟随 DSH 主模型 · Chat')
+    expect(effort.value).toBe('deep')
+    fireEvent.click(toggle)
+    expect(picker.disabled).toBe(false)
+    fireEvent.change(picker, { target: { value: JSON.stringify(['p2', 'fixed']) } })
+    expect(effort.disabled).toBe(true)
+    expect(effort.value).toBe('')
+    fireEvent.change(picker, { target: { value: JSON.stringify(['p2', 'fast']) } })
+    expect(effort.value).toBe('normal')
+    fireEvent.change(effort, { target: { value: 'high' } })
+    await autosave()
+    const fallbackModel = { provider: 'p2', model: 'fast', reasoningEffort: 'high' }
+    expect(peopleOf(form)).toEqual([{ ...mom, settings: { fallbackEnabled: true, fallbackModel } }, other])
+    fireEvent.click(toggle)
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...mom, settings: { fallbackModel } }, other])
+    fireEvent.click(toggle)
+    fireEvent.change(picker, { target: { value: '' } })
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...mom, settings: { fallbackEnabled: true } }, other])
+  })
+
+  it('uses native switches for schedule settings including previously implicit off values', async () => {
+    const { form } = fakeForm({ people: [mom] })
+    const { find } = loadMom(form)
+    const Settings = find('conversation.view', 'dsh-assisstant-settings')
+    const page = render(<Settings sessionId="s-mom" />)
+    chooseTab('日程与任务')
+    expect(page.container.querySelector<HTMLElement>('.dsa-tab-indicator')?.style.transform).toBe('translateX(200%)')
+    for (const name of ['每日简报', '每天定时勿扰', '定时唤醒助理', '自动清理已完成任务']) {
+      fireEvent.click(screen.getByRole('switch', { name, checked: true }))
+    }
+    await autosave()
+    expect(peopleOf(form)).toEqual([{ ...mom, settings: { dailyBriefTime: '', quietStart: '', quietEnd: '', heartbeatMinutes: 0, completedTaskDays: 0 } }])
+    expect((screen.getByRole('switch', { name: /没有到期/ }) as HTMLInputElement).disabled).toBe(true)
+    expect(page.container.querySelectorAll('input[type=checkbox]:not([role=switch])')).toHaveLength(0)
+  })
+
+  it('restores custom quiet hours when toggled off and back on', async () => {
+    const { form } = fakeForm({ people: [{ ...mom, settings: { quietStart: '23:30', quietEnd: '06:45' } }] })
+    const { find } = loadMom(form)
+    const Settings = find('conversation.view', 'dsh-assisstant-settings')
+    render(<Settings sessionId="s-mom" />)
+    chooseTab('日程与任务')
+    fireEvent.click(screen.getByRole('switch', { name: '每天定时勿扰', checked: true }))
+    await autosave()
+    expect(peopleOf(form)).toEqual([expect.objectContaining({
+      settings: expect.objectContaining({ quietStart: '', quietEnd: '' }),
+    })])
+    fireEvent.click(screen.getByRole('switch', { name: '每天定时勿扰', checked: false }))
+    await autosave()
+    expect(peopleOf(form)).toEqual([expect.objectContaining({
+      settings: expect.objectContaining({ quietStart: '23:30', quietEnd: '06:45' }),
+    })])
   })
 
   it('chooses several worker models, with no way to run none', async () => {

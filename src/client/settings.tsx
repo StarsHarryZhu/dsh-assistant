@@ -3,19 +3,18 @@
  * @module dsh-assisstant/client/settings
  */
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { COMPACT_RATIO_RANGE, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MIN_WATCHDOG_MINUTES, TAKEOVER_MODES, assistantSettings } from '../shared/settings.ts'
-import type { Person, WorkerModel } from '../shared/settings.ts'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { ASSISTANT_DEFAULTS, COMPACT_RATIO_RANGE, MAX_BALANCE_CHECK_MINUTES, MAX_HEARTBEAT_MINUTES, MIN_HEARTBEAT_MINUTES, MIN_WATCHDOG_MINUTES, TAKEOVER_MODES, assistantSettings } from '../shared/settings.ts'
+import type { ChatModel, Person, WorkerModel } from '../shared/settings.ts'
 import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { PERSONAS } from '../shared/personas.ts'
 import { containsFolder, ASSISTANT_FOLDER } from '../shared/files.ts'
 import { conflictingOwner, assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, requestRemoval, resetAssistant, useForm } from './assistants.ts'
 import type { AssistantPatch, AssistantsView } from './assistants.ts'
-import type { CatalogGroup, ConfigFormLike, RemoteModelsLike, Translate, UiWorkspaceLike } from './host.ts'
+import type { CatalogGroup, ModelCatalog, ConfigFormLike, RemoteModelsLike, Translate, UiWorkspaceLike } from './host.ts'
 import { heartbeatSlots } from '../shared/time.ts'
 import { fallbackT } from './locales.ts'
-import { FieldInput, RestoreRow, useAutoSave, type Field, type Value } from './form-controls.tsx'
-import { PermissionSetting } from './im.tsx'
+import { FieldInput, Switch, SwitchRow, RestoreRow, useAutoSave, type Field, type Value } from './form-controls.tsx'
 import { Dropdown } from './menu.tsx'
 
 /** Fields in display order within each group. The worker models have their own picker. */
@@ -41,14 +40,25 @@ export const FIELDS: readonly Field[] = [
 ]
 
 const TABS = {
-  basic: [['assistant'], ['permission', 'takeover']],
-  models: [['model', 'compact', 'offPeak'], ['balance']],
+  basic: [['assistant'], ['takeover']],
+  models: [['model', 'compact'], ['balance', 'offPeak']],
   schedule: [['schedule', 'quiet', 'tasks'], ['heartbeat', 'watchdog']],
   persona: [['tone'], ['persona']],
 } as const
 type Tab = keyof typeof TABS
 const TAB_ORDER = Object.keys(TABS) as Tab[]
-type Values = Record<string, Value | readonly WorkerModel[]>
+type Values = Record<string, Value | readonly WorkerModel[] | ChatModel | undefined>
+
+function withToggle(field: Field, t: Translate): Field {
+  switch (field.key) {
+    case 'dailyBriefTime':
+    case 'heartbeatMinutes':
+    case 'balanceThreshold':
+    case 'completedTaskDays':
+      return { ...field, toggle: { label: t('settings.toggle.' + field.key), initial: ASSISTANT_DEFAULTS[field.key] } }
+    default: return field
+  }
+}
 
 /** The Plugins page directs users to the assistant that owns the preferences. */
 export function SettingsNotice(props: { t?: Translate }): ReactNode {
@@ -59,21 +69,21 @@ export function SettingsNotice(props: { t?: Translate }): ReactNode {
  * The host's model catalog.
  * @param getModels - the same namespace the host's model picker reads.
  * @param attempt - changes when the user retries a failed read.
- * @returns undefined while it loads, null when it cannot be read, else its provider groups.
+ * @returns undefined while it loads, null when it cannot be read, else its default and provider groups.
  */
-function useCatalog(getModels: () => RemoteModelsLike | undefined, attempt: number): readonly CatalogGroup[] | undefined | null {
-  const [groups, setGroups] = useState<readonly CatalogGroup[] | undefined | null>(undefined)
+function useCatalog(getModels: () => RemoteModelsLike | undefined, attempt: number): ModelCatalog | undefined | null {
+  const [catalog, setCatalog] = useState<ModelCatalog | undefined | null>(undefined)
   useEffect(() => {
     let alive = true
     const load = async (): Promise<void> => {
       // An unavailable remote may throw before returning a promise. Keep the rest of the form usable.
       const result = await getModels()?.catalog()
-      if (alive) setGroups(result?.ok && result.value !== undefined ? result.value.groups : null)
+      if (alive) setCatalog(result?.ok ? result.value ?? null : null)
     }
-    void load().catch(() => { if (alive) setGroups(null) })
+    void load().catch(() => { if (alive) setCatalog(null) })
     return () => { alive = false }
   }, [getModels, attempt])
-  return groups
+  return catalog
 }
 
 /** What an assistant's settings tab reads and does. */
@@ -124,6 +134,7 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
   }, view.writable)
   const values = auto.values
   const [tab, setTab] = useState<Tab>('basic')
+  const lastQuietRef = useRef<{ quietStart: string; quietEnd: string } | null>(null)
   const selectTab = (next: Tab): void => {
     if (!removing) setConfirming(false)
     setTab(next)
@@ -157,6 +168,7 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
   return (
     <div className="dsa-settings">
       <div className="dsa-settings-head" role="tablist" aria-label={t('view.settings')}>
+        <span aria-hidden="true" className="dsa-tab-indicator" style={{ transform: 'translateX(' + TAB_ORDER.indexOf(tab) * 100 + '%)' }} />
         {TAB_ORDER.map((key, index) => (
           <button type="button" className="dsa-setting-tab" key={key} id={`dsa-tab-${person.id}-${key}`}
             role="tab" aria-selected={key === tab} aria-controls={`dsa-pane-${person.id}`} tabIndex={key === tab ? 0 : -1}
@@ -199,15 +211,40 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
                     </label>
                   </>
                 )}
-                {group === 'permission' && <PermissionSetting view={view} person={person} form={deps.form} t={t} />}
                 {group === 'takeover' && (
                   <TakeoverSetting view={view} person={person} mode={String(values.takeover)} store={deps.workspaces?.()} form={deps.form} t={t}
                     onMode={(mode) => { auto.change('takeover', mode) }} />
                 )}
                 {group === 'model' && <ModelSetting getModels={deps.models} selected={values.workerModels as readonly WorkerModel[]}
-                  onChange={models => { auto.change('workerModels', models) }} t={t} />}
+                  enabled={values.fallbackEnabled === true} backup={values.fallbackModel as ChatModel | undefined}
+                  onEnable={enabled => auto.change('fallbackEnabled', enabled)} onBackup={model => auto.change('fallbackModel', model)}
+                  disabled={!view.writable} onChange={models => { auto.change('workerModels', models) }} t={t} />}
+                {group === 'quiet' && (
+                  <SwitchRow label={t('settings.quietEnabled')} disabled={!view.writable}
+                    checked={!!values.quietStart && !!values.quietEnd && values.quietStart !== values.quietEnd}
+                    onChange={enabled => {
+                      if (enabled) {
+                        const saved = lastQuietRef.current
+                        auto.change('quietStart', saved?.quietStart ?? ASSISTANT_DEFAULTS.quietStart)
+                        auto.change('quietEnd', saved?.quietEnd ?? ASSISTANT_DEFAULTS.quietEnd)
+                        return
+                      }
+                      const quietStart = typeof values.quietStart === 'string' ? values.quietStart : ''
+                      const quietEnd = typeof values.quietEnd === 'string' ? values.quietEnd : ''
+                      if (quietStart && quietEnd && quietStart !== quietEnd) {
+                        lastQuietRef.current = { quietStart, quietEnd }
+                      }
+                      auto.change('quietStart', '')
+                      auto.change('quietEnd', '')
+                    }} />
+                )}
                 {FIELDS.filter(field => field.group === group).map(field => (
-                  <FieldInput key={field.key} field={field} value={values[field.key] as Value} label={t(`settings.${field.key}`)}
+                  <FieldInput key={field.key} field={withToggle(field, t)} value={values[field.key] as Value}
+                    disabled={!view.writable || (field.key === 'heartbeatIdleWake' && !interval)
+                      || (field.key === 'personaCooldownHours' && !values.personaSelfCorrect)
+                      || (group === 'balance' && field.key !== 'balanceThreshold' && !values.balanceThreshold)
+                      || (group === 'quiet' && !values.quietStart && !values.quietEnd)}
+                    label={t(`settings.${field.key}`)}
                     onChange={(value, ready) => { auto.change(field.key, value, ready) }} />
                 ))}
                 {group === 'heartbeat' && <p className={blocked ? 'dsa-note dsa-error' : 'dsa-note'} aria-live="polite">
@@ -244,26 +281,76 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
   )
 }
 
-/** Fetch only while the model tab is open. A retry preserves the current selection. */
+/** One shared catalog for conversation fallback and the independently selected worker models. */
 function ModelSetting(props: {
   getModels: () => RemoteModelsLike | undefined
   selected: readonly WorkerModel[]
+  enabled: boolean
+  disabled: boolean
+  backup?: ChatModel
+  onEnable: (enabled: boolean) => void
+  onBackup: (model: ChatModel | undefined) => void
   onChange: (models: readonly WorkerModel[]) => void
   t: Translate
 }): ReactNode {
-  const { t } = props
+  const { t, enabled, backup, disabled } = props
   const [attempt, setAttempt] = useState(0)
-  const groups = useCatalog(props.getModels, attempt)
+  const catalog = useCatalog(props.getModels, attempt)
+  const groups = catalog?.groups ?? []
+  const primary = catalog?.default
+  const route = backup ?? primary
+  const current = groups.find(group => group.id === route?.provider)?.models.find(model => model.id === route?.model)
+  const efforts = current?.reasoning?.efforts ?? []
+  const effort = route?.reasoningEffort ?? current?.reasoning?.defaultEffort ?? ''
+  const keyOf = (model: WorkerModel) => JSON.stringify([model.provider, model.model])
+  const primaryLabel = primary ? t('settings.primary') + ' · ' + modelName(primary, groups) : t('settings.primary')
   return (
     <>
-      <WorkerModels label={t('settings.workerModels')} hint={t('settings.workerModels.hint')}
-        selected={props.selected} groups={groups ?? []} onChange={props.onChange} />
-      {groups === null && (
+      <SwitchRow label={t('settings.fallbackEnabled')} hint={t('settings.fallbackHint')} checked={enabled} disabled={disabled} onChange={props.onEnable} />
+      <label className="dsa-field">
+        <span>{t('settings.fallbackModel')}</span>
+        <select className="dsa-text" disabled={disabled || !enabled || !catalog} value={backup ? keyOf(backup) : ''}
+          onChange={event => {
+            const key = event.target.value
+            if (!key) return props.onBackup(undefined)
+            for (const group of groups) {
+              const model = group.models.find(entry => keyOf({ provider: group.id, model: entry.id }) === key)
+              if (model) return props.onBackup({ provider: group.id, model: model.id })
+            }
+          }}>
+          <option value="">{primaryLabel}</option>
+          {backup && !current && <option value={keyOf(backup)}>{backup.provider + ' / ' + backup.model}</option>}
+          {groups.map(group => <optgroup key={group.id} label={group.name ?? group.id}>
+            {group.models.map(model => <option key={model.id} value={keyOf({ provider: group.id, model: model.id })}>
+              {(group.name ?? group.id) + ' / ' + (model.name ?? model.id)}
+            </option>)}
+          </optgroup>)}
+        </select>
+      </label>
+      <label className="dsa-field">
+        <span>{t('settings.fallbackEffort')}</span>
+        <select className="dsa-text" disabled={disabled || !enabled || !route || !efforts.length} value={effort}
+          onChange={event => {
+            if (!route) return
+            const { provider, model } = route
+            const reasoningEffort = event.target.value
+            props.onBackup({ provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) })
+          }}>
+          {!current?.reasoning?.defaultEffort && <option value="">{t('settings.effortDefault')}</option>}
+          {effort && !efforts.some(entry => entry.id === effort) && <option value={effort}>{effort}</option>}
+          {efforts.map(entry => <option key={entry.id} value={entry.id}>{entry.name ?? entry.id}</option>)}
+        </select>
+      </label>
+      {enabled && catalog && (!current || (effort && !efforts.some(entry => entry.id === effort))) &&
+        <p role="alert" className="dsa-note dsa-error">{t('settings.fallbackUnavailable')}</p>}
+      {catalog === null && (
         <div className="dsa-row">
           <span className="dsa-note dsa-error">{t('settings.workerModels.catalogFailed')}</span>
           <button type="button" className="dsa-button" onClick={() => { setAttempt(attempt + 1) }}>{t('settings.retry')}</button>
         </div>
       )}
+      <WorkerModels label={t('settings.workerModels')} hint={t('settings.workerModels.hint')} disabled={disabled}
+        selected={props.selected} groups={groups} onChange={props.onChange} />
     </>
   )
 }
@@ -335,10 +422,10 @@ function TakeoverSetting(props: {
               <div className="dsa-takeover-list">
                 {workspaces.map(workspace => (
                   <label key={workspace.path} className="dsa-check" title={workspace.path}>
-                    <input type="checkbox" checked={workspace.checked} disabled={workspace.blocked || mode !== 'some' || !view.writable}
-                      onChange={(event) => { toggle(workspace.path, event.target.checked) }} />
                     <span>{workspace.title}</span>
                     <span className="dsa-takeover-path">{workspace.blocked ? t('settings.takeover.holdsAssistant') : workspace.path}</span>
+                    <Switch label={workspace.title} checked={workspace.checked} disabled={workspace.blocked || mode !== 'some' || !view.writable}
+                      onChange={checked => toggle(workspace.path, checked)} />
                   </label>
                 ))}
               </div>
@@ -377,6 +464,7 @@ function modelName(entry: WorkerModel, groups: readonly CatalogGroup[]): string 
 function WorkerModels(props: {
   label: string
   hint: string
+  disabled: boolean
   selected: readonly WorkerModel[]
   groups: readonly CatalogGroup[]
   onChange: (models: readonly WorkerModel[]) => void
@@ -386,11 +474,11 @@ function WorkerModels(props: {
   const row = (provider: string, model: string, name: string): ReactNode => {
     const chosen = isChosen(provider, model)
     return (
-      <label key={`${provider}/${model}`} className="dsa-menu-item" role="menuitemcheckbox" aria-checked={chosen}>
-        <input type="checkbox" checked={chosen} disabled={chosen && selected.length === 1} onChange={() => {
+      <label key={`${provider}/${model}`} className="dsa-menu-item" role="menuitemcheckbox" aria-label={name} aria-checked={chosen}>
+        <span className="dsa-menu-name">{name}</span>
+        <Switch label={name} checked={chosen} disabled={props.disabled || (chosen && selected.length === 1)} onChange={() => {
           props.onChange(chosen ? selected.filter(entry => entry.provider !== provider || entry.model !== model) : [...selected, { provider, model }])
         }} />
-        <span className="dsa-menu-name">{name}</span>
       </label>
     )
   }

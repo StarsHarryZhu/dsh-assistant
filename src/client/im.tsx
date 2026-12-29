@@ -1,6 +1,6 @@
 /**
  * The IM tab of an assistant conversation: the assistant's WeChat connection.
- * Unbound, it runs the QR binding. Bound, it shows the account, permissions,
+ * Unbound, it runs the QR binding. Bound, it shows the account,
  * send mode and commands, the fixed settings disabled,
  * the latest problem or diagnosis, and diagnose, reconnect, and remove. WeChat
  * actions are requests through the settings form, carried out by the host
@@ -9,13 +9,13 @@
  */
 
 import { useState, type ReactNode } from 'react'
-import { SANDBOX_MODES, MIN_WECHAT_REPLY_CHARS, MAX_WECHAT_MEDIA_DAYS, ASSISTANT_DEFAULTS, assistantSettings } from '../shared/settings.ts'
-import type { Person, SandboxMode, WechatState } from '../shared/settings.ts'
-import { assistantsView, patchAssistant, requestWechat, setSandboxMode, useForm } from './assistants.ts'
+import { MIN_WECHAT_REPLY_CHARS, MAX_WECHAT_MEDIA_DAYS, ASSISTANT_DEFAULTS, assistantSettings } from '../shared/settings.ts'
+import type { Person, WechatState } from '../shared/settings.ts'
+import { assistantsView, patchAssistant, requestWechat, useForm } from './assistants.ts'
 import type { AssistantsView } from './assistants.ts'
 import type { ConfigFormLike, Translate } from './host.ts'
 import { fallbackT } from './locales.ts'
-import { FieldInput, RestoreRow, useAutoSave, type Field } from './form-controls.tsx'
+import { FieldInput, SwitchRow, RestoreRow, useAutoSave, type Field } from './form-controls.tsx'
 import { QrCode } from './qr.tsx'
 
 /** What the tab reads. */
@@ -64,11 +64,10 @@ function ImPanel(props: { view: AssistantsView; person: Person; state: WechatSta
           </div>
         </div>
         {bound ? <Connection person={person} state={state} deps={deps} t={t} /> : <Binding person={person} state={state} form={deps.form} t={t} />}
-        {bound && <Conversation view={view} person={person} deps={deps} t={t} />}
       </div>
       <div className="dsa-settings-column">
         <WechatPreferences view={view} person={person} form={deps.form} t={t} />
-        {bound && <MessageSettings person={person} state={state} deps={deps} t={t} />}
+        {bound && <MessageSettings disabled={!view.writable} person={person} state={state} deps={deps} t={t} />}
       </div>
     </div>
   )
@@ -121,39 +120,6 @@ function Setting(props: { label: string; value: string; options?: readonly { val
   )
 }
 
-/** What the assistant's workers may change; full access asks first. Also on the assistant's settings tab. */
-export function PermissionSetting(props: { view: AssistantsView; person: Person; form: ConfigFormLike; t: Translate }): ReactNode {
-  const { view, person, form, t } = props
-  const mode = assistantSettings(person).sandboxMode
-  const [confirming, setConfirming] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const save = (next: SandboxMode): void => {
-    setConfirming(false)
-    setFailed(false)
-    setSandboxMode(form, view, person.id, next).then((ok) => { setFailed(!ok) }, () => { setFailed(true) })
-  }
-  return (
-    <>
-      <Setting label={t('im.permission')} value={mode}
-        options={SANDBOX_MODES.map(value => ({ value, label: t(`im.permission.${value}`) }))}
-        onChange={(value) => {
-          if (value === 'danger-full-access') setConfirming(true)
-          else save(value as SandboxMode)
-        }} />
-      {confirming
-        ? (
-          <div className="dsa-row dsa-confirm">
-            <p>{t('im.permission.confirm')}</p>
-            <button type="button" className="dsa-button dsa-danger" onClick={() => { save('danger-full-access') }}>{t('im.permission.enable')}</button>
-            <button type="button" className="dsa-button" onClick={() => { setConfirming(false) }}>{t('form.cancel')}</button>
-          </div>
-        )
-        : <p className="dsa-note">{t(`im.permission.${mode}.hint`)}</p>}
-      {failed && <p className="dsa-error">{t('im.failed')}</p>}
-    </>
-  )
-}
-
 const WECHAT_FIELDS = [
   { key: 'wechatEnabled', kind: 'boolean', group: 'wechat' },
   { key: 'wechatReplyMaxChars', kind: 'number', group: 'wechat', min: MIN_WECHAT_REPLY_CHARS },
@@ -173,20 +139,12 @@ function WechatPreferences(props: { view: AssistantsView; person: Person; form: 
     <section className="dsa-group">
       <h3>{t('im.replies')}</h3>
       {!view.writable && <p className="dsa-note dsa-error">{t('settings.readonly')}</p>}
-      {WECHAT_FIELDS.map(field => <FieldInput key={field.key} field={field} value={auto.values[field.key]} label={t(`settings.${field.key}`)}
+      {WECHAT_FIELDS.map(field => <FieldInput key={field.key} disabled={!view.writable}
+        field={field.key === 'wechatMediaDays' ? { ...field, toggle: { label: t('settings.toggle.wechatMediaDays'), initial: ASSISTANT_DEFAULTS.wechatMediaDays } } : field}
+        value={auto.values[field.key]} label={t(`settings.${field.key}`)}
         onChange={(value, ready) => { auto.change(field.key, value as number | boolean, ready) }} />)}
       <RestoreRow disabled={!changed || !view.writable} status={auto.status} confirm={t('im.restore')}
         onRestore={() => { auto.restore(restore) }} t={t} />
-    </section>
-  )
-}
-
-function Conversation(props: { view: AssistantsView; person: Person; deps: ImDeps; t: Translate }): ReactNode {
-  const { view, person, deps, t } = props
-  return (
-    <section className="dsa-group">
-      <h3>{t('im.conversation')}</h3>
-      <PermissionSetting view={view} person={person} form={deps.form} t={t} />
     </section>
   )
 }
@@ -198,7 +156,7 @@ interface BoundProps {
   t: Translate
 }
 
-function MessageSettings({ person, state, deps, t }: BoundProps): ReactNode {
+function MessageSettings({ person, state, deps, t, disabled }: BoundProps & { disabled: boolean }): ReactNode {
   const sendMode = state.sendMode ?? 'queue'
   const commands = state.commands ?? true
   return (
@@ -208,14 +166,13 @@ function MessageSettings({ person, state, deps, t }: BoundProps): ReactNode {
         <Setting label={t('im.sendMode')} value={sendMode}
           options={[{ value: 'queue', label: t('im.sendMode.queue') }, { value: 'steer', label: t('im.sendMode.steer') }]}
           onChange={(value) => { void requestWechat(deps.form, person.id, 'options', { sendMode: value === 'steer' ? 'steer' : 'queue' }) }} />
-        <Setting label={t('im.idleNew')} value={t('im.idleNew.value')} />
+        <SwitchRow label={t('im.idleNew')} checked={false} hint={t('im.idleNew.value')} />
       </div>
       <p className="dsa-note">{sendMode === 'steer' ? t('im.sendMode.steer.hint') : t('im.sendMode.queue.hint')}</p>
       <div className="dsa-group">
-        <Setting label={t('im.commands')} value={commands ? 'on' : 'off'}
-          options={[{ value: 'on', label: t('im.commands.on') }, { value: 'off', label: t('im.commands.off') }]}
-          onChange={(value) => { void requestWechat(deps.form, person.id, 'options', { commands: value === 'on' }) }} />
-        <Setting label={t('im.groupCommands')} value={t('im.groupCommands.value')} />
+        <SwitchRow label={t('im.commands')} checked={commands} disabled={disabled}
+          onChange={value => { void requestWechat(deps.form, person.id, 'options', { commands: value }) }} />
+        <SwitchRow label={t('im.groupCommands')} checked={false} hint={t('im.groupCommands.value')} />
       </div>
       <p className="dsa-note">{t('im.fixed.hint')}</p>
     </section>

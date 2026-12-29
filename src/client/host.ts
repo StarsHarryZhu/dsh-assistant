@@ -47,6 +47,10 @@ export interface RemoteResultLike<T> {
 
 /** One model of the catalog (`ModelCatalogModel`). */
 export interface CatalogModel {
+  readonly reasoning?: {
+    readonly efforts: readonly { readonly id: string; readonly name: string }[]
+    readonly defaultEffort?: string
+  }
   readonly id: string
   readonly name?: string
 }
@@ -90,8 +94,12 @@ export interface WorkspaceFilesLike {
 }
 
 /** The model catalog shared with the host's composer in 0.4.0. */
+export interface ModelCatalog {
+  readonly default?: import('../shared/settings.ts').ChatModel
+  readonly groups: readonly CatalogGroup[]
+}
 export interface RemoteModelsLike {
-  catalog(): Promise<RemoteResultLike<{ groups: readonly CatalogGroup[] }>>
+  catalog(): Promise<RemoteResultLike<ModelCatalog>>
 }
 
 /** `ctx.sessions` (`ISessions`), reduced to who retains a session. */

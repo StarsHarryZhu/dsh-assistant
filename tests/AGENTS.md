@@ -47,7 +47,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `vendor.test.ts` — the vendored copies: their versions, licenses, and that they load nothing this package lacks.
 - `patch.test.ts` — the bundle patch (the sub-plugins' rows and titles, the worker's skill rows, and the built-in skill folder expression run the way the loader runs it), the manifest (nothing that would make an install fetch dsh-mails), and the locale titles.
 - `workflow.test.ts` — the prompts: the rules the design depends on, the choice of a worker's model by the model notes, asking before forcing a model, switching a worker stopped by its model, looking an unknown error up instead of guessing or dropping it, and other plugins' tools among them.
-- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the Session panel's task groups and live worker links, the view tabs and the hidden permission picker, the IM tab, the permission in the settings tab, four settings categories, legacy preference migration and the two-column IM view, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
+- `client.test.tsx` — the built browser half under jsdom: opening from the sidebar row, the create form, the header menu, the Session panel's task groups and live worker links, the view tabs and preserved native composer pickers, the IM tab, four settings categories (including fallback model controls and native switches), legacy preference migration and the two-column IM view, the standard workspaces group and its folding list, their auto-save (what waits, what the host stores meanwhile, closing the tab) and Restore defaults.
 - `agents-md.test.ts` — this documentation set.
 
 ## 4. Progress
@@ -70,4 +70,5 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - Done (2026-12-03): specs for unfinished work after a start, notes for later heartbeats, and tidying the records.
 - Done (2026-12-14): specs for taking over the host's standard workspaces.
 - Done (2026-12-15): `takeover.test.ts` takes `within` from the host's `files.ts`. The fake host no longer offers the projection service, which nothing reads since 0.2.1-rc.5 support ended. The birthday greeting's specs are gone with it; specs for a schedule item's description (the tool, the model's lines, `recall`, the old `note`, the task board).
+- Done (2026-12-29): specs for live native `sandboxPolicy` tracking, per-assistant chat fallback (`ACCOUNT_QUOTA`, HTTP 402, HTTP 429/400 billing refusals, sticky multi-step rerouting, `replayState` stripping, and rate-limit/transport exclusions), and native Settings/IM switches.
 - Goal later: nothing planned.

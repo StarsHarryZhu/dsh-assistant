@@ -8,8 +8,8 @@
 
 import { useSyncExternalStore } from 'react'
 import { foldersOverlap } from '../shared/files.ts'
-import { ASSISTANT_DEFAULTS, PLUGIN_ID, readPeople, readWechatStates, legacyPreferences, storedSettings } from '../shared/settings.ts'
-import type { AssistantSettings, BoardRequest, Person, SandboxMode, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
+import { PLUGIN_ID, readPeople, readWechatStates, legacyPreferences, storedSettings } from '../shared/settings.ts'
+import type { AssistantSettings, BoardRequest, Person, WechatOptions, WechatRequest, WechatState } from '../shared/settings.ts'
 import type { ConfigFormLike, FormSnapshotLike } from './host.ts'
 
 /** What the page needs from the form. */
@@ -126,7 +126,7 @@ export function patchAssistant(form: ConfigFormLike, view: AssistantsView, id: s
   return form.mutate([{ op: 'set', path: ['people'], value: people }], view.revision)
 }
 
-/** Put an assistant's own settings back to the defaults, permission included; its name, address, folder, temporary quiet hours and IM preferences stay. */
+/** Put an assistant's own settings back to the defaults; its name, address, folder, temporary quiet hours and IM preferences stay. */
 export function resetAssistant(form: ConfigFormLike, view: AssistantsView, id: string): Promise<boolean> {
   const people = withSettings(view.people, id, (person) => {
     // Temporary quiet hours are not a setting: the assistant set them when asked, and they end on their own.
@@ -139,18 +139,6 @@ export function resetAssistant(form: ConfigFormLike, view: AssistantsView, id: s
 /** @returns whether an assistant has any setting of its own that differs from the defaults. */
 export function hasOwnSettings(person: Person): boolean {
   return Object.keys(person.settings ?? {}).some(key => key !== 'tempQuietFrom' && key !== 'tempQuietUntil' && !key.startsWith('wechat'))
-}
-
-/** Change what an assistant's workers may touch; the default is not stored. */
-export function setSandboxMode(form: ConfigFormLike, view: AssistantsView, id: string, mode: SandboxMode): Promise<boolean> {
-  const people = view.people.map((person) => {
-    if (person.id !== id) return person
-    const { settings: stored, ...rest } = person
-    const { sandboxMode: _old, ...others } = stored ?? {}
-    const settings = mode === ASSISTANT_DEFAULTS.sandboxMode ? others : { ...others, sandboxMode: mode }
-    return { ...rest, ...(Object.keys(settings).length === 0 ? {} : { settings }) }
-  })
-  return form.mutate([{ op: 'set', path: ['people'], value: plain(people) }], view.revision)
 }
 
 /** End an assistant's temporary quiet hours. */

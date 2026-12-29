@@ -45,7 +45,7 @@ describe('the schedule picture', () => {
   it.runIf(onMac)('is saved in the assistant folder\'s temp/ by schedule_image, which says how to send it', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'dsa-image-'))
     writeFileSync(own(folder, 'schedule.json'), writeSchedule([{ id: 'a1b2', title: '看牙医', kind: '日程', start: at('2026-12-14T09:30'), reminders: [] }]))
-    const tools = assistantTools({ service: fakeService(), person: () => ({ id: 'mom', name: '阿福', cwd: folder, sessionId: 's' }), zone: () => ZONE, now: () => NOW }) as { name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }> }[]
+    const tools = assistantTools({ canWrite: () => true, service: fakeService(), person: () => ({ id: 'mom', name: '阿福', cwd: folder, sessionId: 's' }), zone: () => ZONE, now: () => NOW }) as { name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }> }[]
     const tool = tools.find(entry => entry.name === 'schedule_image')
     const result = await tool?.execute({}, { agent: fakeAgent(fakeSession('s')) })
     expect(result).toMatchObject({ ok: true })

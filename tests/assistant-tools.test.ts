@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-11-05T14:00:00+08:00')
 
 type Tool = { name: string; execute(args: unknown, exec: unknown): Promise<{ ok: boolean; message: string }> }
 
-function setup(person: Person = { id: 'mom', name: '阿福', cwd: '/w', sessionId: 's', settings: { quietStart: '22:00', quietEnd: '08:00' } }) {
+function setup(person: Person = { id: 'mom', name: '阿福', cwd: '/w', sessionId: 's', settings: { quietStart: '22:00', quietEnd: '08:00' } }, canWrite = true) {
   const service = fakeService({}, [person])
   const wakes: Omit<WakeRequest, 'id'>[] = []
   const patches: { personId: string; patch: unknown }[] = []
@@ -28,7 +28,7 @@ function setup(person: Person = { id: 'mom', name: '阿福', cwd: '/w', sessionI
   }
   service.updateSettings = async (personId, patch) => { patches.push({ personId, patch }) }
   const agent = fakeAgent(fakeSession('s'))
-  const tools = assistantTools({ service, person: () => person, zone: () => ZONE, now: () => NOW }) as Tool[]
+  const tools = assistantTools({ service, canWrite: () => canWrite, person: () => person, zone: () => ZONE, now: () => NOW }) as Tool[]
   const call = (name: string, args: Record<string, unknown>) => (tools.find(tool => tool.name === name) as Tool).execute(args, { agent })
   return { service, call, wakes, patches, setFromUser: (value: boolean) => { fromUser = value } }
 }
@@ -468,7 +468,7 @@ describe('the titles', () => {
 describe('no assistant', () => {
   it('does nothing without one', async () => {
     const service = fakeService()
-    const tools = assistantTools({ service, person: () => undefined, zone: () => ZONE }) as Tool[]
+    const tools = assistantTools({ service, canWrite: () => false, person: () => undefined, zone: () => ZONE }) as Tool[]
     expect((await tools[0]!.execute({ send: true }, {})).ok).toBe(false)
   })
 })
@@ -482,7 +482,7 @@ describe('release review safeguards', () => {
     mkdirSync(inbox, { recursive: true })
     mkdirSync(standard)
     writeFileSync(join(inbox, 'demo.txt'), 'demo')
-    const { service, call } = setup({ id: 'test', name: 'Test', cwd, sessionId: 's', settings: { sandboxMode: 'read-only', takeover: 'all' } })
+    const { service, call } = setup({ id: 'test', name: 'Test', cwd, sessionId: 's', settings: { takeover: 'all' } }, false)
     service.takenOver = () => [{ path: standard, title: 'standard' }]
     const to = kind === 'local' ? join(cwd, 'docs') : standard
     const result = await call('media_copy', { file: 'demo.txt', to })

@@ -20,10 +20,13 @@ describe('settings readers', () => {
     expect(DEFAULT_WORKER_MODELS).toEqual([{ provider: 'deepseek-account', model: 'deepseek-flash' }])
   })
 
-  it('keeps a known permission on an assistant and drops anything else', () => {
-    expect(readAssistantSettings({ sandboxMode: 'read-only' })).toEqual({ sandboxMode: 'read-only' })
-    expect(readAssistantSettings({ sandboxMode: 'anything' })).toBeUndefined()
-    expect(assistantSettings(undefined).sandboxMode).toBe('workspace-write')
+  it('leaves native permissions alone and accepts only complete fallback selections', () => {
+    expect(readAssistantSettings({ sandboxMode: 'read-only' })).toBeUndefined()
+    expect(assistantSettings(undefined).fallbackEnabled).toBe(false)
+    const backup = { provider: 'p', model: 'm', reasoningEffort: 'high' }
+    expect(readAssistantSettings({ fallbackEnabled: true, fallbackModel: backup })).toEqual({ fallbackEnabled: true, fallbackModel: backup })
+    expect(readAssistantSettings({ fallbackEnabled: true, fallbackModel: { model: 'm' } })).toBeUndefined()
+    expect(readAssistantSettings({ fallbackEnabled: 'true' })).toBeUndefined()
   })
 
   it('fills every setting with its default and rejects out-of-range values', () => {

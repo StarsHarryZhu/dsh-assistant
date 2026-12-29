@@ -13,9 +13,7 @@
  * - the standard workspaces it took over, registered as writable folders of its
  *   conversation (`host/takeover.ts`);
  * - the clock, every few minutes, in the user's own time zone;
- * - the permission pin (the sandbox mode the assistant's IM tab chose, never
- *   ask); the model and effort are whatever the composer chose for this
- *   conversation;
+ * - the conversation's live file policy, as selected in the composer;
  * - a turn holding the user's message sent back once when it would end
  *   without an answer (`host/answer-guard.ts`);
  * - every global tool but its block list (`DENIED_TOOLS`);
@@ -187,7 +185,7 @@ export function balanceText(service: AssistantService, sessionId?: string): stri
 /** @returns what the assistant must know when an assistant's permission is not the default the prompt assumes. */
 export function permissionText(mode: SandboxMode): string {
   if (mode === 'read-only') {
-    return '# Permission\n\nThis assistant is read-only: workers cannot change any file and you cannot grant anything, so deny write-access requests. Your own records still work. When a request needs files changed, say in one plain sentence that the current permission does not allow it and that it can be changed in the IM tab.'
+    return '# Permission\n\nThis assistant is read-only: workers cannot change any file and you cannot grant anything, so deny write-access requests. Your own records still work. When a request needs files changed, say in one plain sentence that the current permission does not allow it and that it can be changed in the chat composer.'
   }
   if (mode === 'danger-full-access') {
     return '# Permission\n\nThis assistant has full access to this computer, which replaces the workspace limit under "Approving workers\' write access": you can grant paths, and start workers, outside the workspace folder. Allow what the task plainly needs when the user asked for that place; still deny hidden files, keys, system folders, and other users\' folders unless they asked for exactly that.'
@@ -378,7 +376,7 @@ export function apply(ctx: Context, config: Config): void {
     }
   }) as never, { prepend: true })
 
-  // The fence and the permission pin come first: neither depends on the assistant's extras.
+  // The fence comes first: it does not depend on the assistant's extras.
   // While the own complete-subagent is off, an installed one's tools do not take its place.
   const fence = createToolFence(host.tools, () => (service.delegating() ? DENIED_TOOLS[role] : [...DENIED_TOOLS[role], ...DELEGATION_TOOLS]))
   // Desktop 0.4.0 can attach tools such as cua_run_code directly to an agent.
@@ -391,27 +389,20 @@ export function apply(ctx: Context, config: Config): void {
   host.on('tools/change', guarded(warn, 'tool fence', () => { fence.refresh() }) as never)
   ctx.effect(() => () => fence.dispose())
 
-  // ---- the fixed permissions on the assistant conversation ----
+  // ---- the live DSH permission, owned by the composer and restored by the session ----
   // Agent and session events reach a preset's plugins only for that preset's agents.
   const governed = (session: SessionLike): boolean => role === 'assistant' && session.header.parentSession === undefined
-  const modeOf = (session: SessionLike): SandboxMode => assistantSettings(service.personForSession(session.id)).sandboxMode
-  const pinPermissions = (session: SessionLike): void => {
-    session.append('sandbox/mode', { mode: modeOf(session) })
-    session.append('approval/policy', { policy: 'never' })
-  }
-  host.on('agent/created', guarded(warn, 'pin', ({ agent }: { agent: AgentLike }) => {
-    if (!governed(agent.session)) return
-    pinPermissions(agent.session)
-  }) as never)
-  host.on('session/event', guarded(warn, 'pin', (session: SessionLike, event: { type: string; data?: { mode?: string; policy?: string } }) => {
-    if (!governed(session)) return
-    // The conversation view's permission picker is hidden on the page; a change made anyway (a command) is undone.
-    if ((event.type === 'sandbox/mode' && event.data?.mode !== modeOf(session))
-      || (event.type === 'approval/policy' && event.data?.policy !== 'never')
-      || event.type === 'agent-preset/selected') {
-      queueMicrotask(guarded(warn, 'permission pin', () => { pinPermissions(session) }))
+  const modeOf = (agent: AgentLike | undefined): SandboxMode => {
+    if (agent) {
+      try {
+        const mode = host.get('sandboxPolicy')?.resolve({ session: agent.session }).mode
+        if (mode) return mode
+      } catch (error) {
+        warn('Could not read the conversation file policy: ' + String(error))
+      }
     }
-  }) as never)
+    return 'read-only'
+  }
 
   // ---- workers that start nested workers of their own wait for them ----
   function nestedWorkers(): void {
@@ -488,7 +479,7 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
-  for (const tool of assistantTools({ service, person: personOf, zone: zoneOf })) ctx.effect(() => host.tools.register(tool))
+  for (const tool of assistantTools({ service, person: personOf, zone: zoneOf, canWrite: agent => modeOf(agent) !== 'read-only' })) ctx.effect(() => host.tools.register(tool))
 
   // ---- the standard workspaces this assistant took over: writable for its conversation, so it can start workers and approve writes there ----
   const writable = new WritableRoots(() => host.get('sandboxPolicy'), warn)
@@ -518,8 +509,8 @@ export function apply(ctx: Context, config: Config): void {
   })
   context('balance', 108, agent => balanceText(service, agent?.session.id))
   context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id)))
-  context('permission', 110, agent => permissionText(assistantSettings(personOf(agent)).sandboxMode))
-  context('takeover', 112, agent => takeoverText(takenOver(agent), assistantSettings(personOf(agent)).sandboxMode))
+  context('permission', 110, agent => permissionText(modeOf(agent)))
+  context('takeover', 112, agent => takeoverText(takenOver(agent), modeOf(agent)))
   context('delegation', 114, () => (service.delegating() ? '' : NO_DELEGATION))
   const failures = new OwnFailures()
   host.on('session/event', guarded(warn, 'own failure', (session: SessionLike, event: { type: string; data?: unknown }) => {

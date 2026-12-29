@@ -38,6 +38,10 @@ export interface WorkerModel {
     readonly provider: string;
     readonly model: string;
 }
+/** A provider route for assistant conversation failover. An omitted effort uses that model's default. */
+export interface ChatModel extends WorkerModel {
+    readonly reasoningEffort?: string;
+}
 /** The models workers may run until the user chooses others. */
 export declare const DEFAULT_WORKER_MODELS: readonly WorkerModel[];
 /** What an assistant's workers may change, in the host's sandbox modes. */
@@ -57,7 +61,7 @@ export declare const MAX_TAKEOVER_PATHS = 500;
 /** Factory settings for a new assistant. */
 export declare const ASSISTANT_DEFAULTS: {
     readonly workerModels: readonly WorkerModel[];
-    readonly sandboxMode: "workspace-write";
+    readonly fallbackEnabled: false;
     readonly reminderLeadMinutes: 30;
     readonly dailyBriefTime: "08:00";
     readonly heartbeatMinutes: 60;
@@ -97,8 +101,9 @@ export interface ModelPreferences {
 }
 /** The settings each assistant has for itself. */
 export interface AssistantSettings extends ModelPreferences {
-    /** What this assistant's workers may change; picked in its IM tab. */
-    readonly sandboxMode: SandboxMode;
+    /** One opt-in fallback for this conversation. Without a pin, follow DSH's live primary selection. */
+    readonly fallbackEnabled: boolean;
+    readonly fallbackModel?: ChatModel;
     readonly reminderLeadMinutes: number;
     /** `HH:MM` local time of the daily brief, or an empty string when it is off. */
     readonly dailyBriefTime: string;
@@ -232,6 +237,8 @@ export interface WechatState {
     /** When the host wrote this state, epoch milliseconds. */
     readonly updatedAt: number;
 }
+/** Reject incomplete routes instead of silently sending a conversation to a different provider. */
+export declare function readChatModel(value: unknown): ChatModel | undefined;
 /** One validation path for assistant settings and older profile values. */
 export declare function preferences(record: Record<string, unknown>): Partial<ModelPreferences>;
 /** Store only deviations from factory settings, including ordered model choices. */

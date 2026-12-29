@@ -59,7 +59,7 @@ The plugin automatically converts `.assistant/tasks.md` to `.assistant/tasks.jso
 
 ## Import, export and deletion
 
-**Export** from the assistant’s **Settings → Basics and permissions** tab. The export button is immediately to the left of **Delete this assistant**. Choose a destination outside its workspace. The ZIP opens directly onto the workspace contents, including `.assistant/`, other hidden files and empty folders. Keep the archive private. It can contain personal details, WeChat attachments and project files.
+**Export** from the assistant’s **Settings → Basics and workspaces** tab. The export button is immediately to the left of **Delete this assistant**. Choose a destination outside its workspace. The ZIP opens directly onto the workspace contents, including `.assistant/`, other hidden files and empty folders. Keep the archive private. It can contain personal details, WeChat attachments and project files.
 
 **Import** an assistant using the option below **New assistant**. You can also import from the first-run creation page. Select a ZIP and a workspace folder. Matching folders merge, files at the same relative path are replaced by the copies in the ZIP, and other files stay in place. Use a trusted archive and back up important files first.
 
@@ -67,7 +67,7 @@ The ZIP comment preserves the assistant's name and how it addresses you. For an 
 
 Use a single, unencrypted ZIP with regular files and directories, under 4 GiB both packed and unpacked, with at most 65,534 entries. Stored and Deflate entries are supported. Symlinks, special files and ZIP64 archives are rejected. If a file and a directory share a path, resolve the conflict before importing. Exporting to a folder that already contains a ZIP of the same name leaves that ZIP intact.
 
-**Delete this assistant** in **Settings → Basics and permissions** asks for confirmation. Deletion clears the WeChat inbox `IM/`, `profile.md`, `schedule.json`, `tasks.json`, the old task file and both schedule and task migration backups inside `.assistant/`. Export first to keep a copy.
+**Delete this assistant** in **Settings → Basics and workspaces** asks for confirmation. Deletion clears the WeChat inbox `IM/`, `profile.md`, `schedule.json`, `tasks.json`, the old task file and both schedule and task migration backups inside `.assistant/`. Export first to keep a copy.
 
 The hidden `.assistant/` folder keeps the persona, memos, lists, logs, project records and temporary files. Look for `assistant-readme.md` at the workspace root. A new assistant in the same workspace can use the retained records. Existing ZIP exports stay intact.
 
@@ -75,14 +75,15 @@ The hidden `.assistant/` folder keeps the persona, memos, lists, logs, project r
 
 Open **Settings** in the assistant's conversation. Existing assistants each inherit the former shared preferences once. Subsequent changes affect only the selected assistant. New assistants use the factory defaults. The Plugins page points to these settings.
 
-- **Basics and permissions** covers names, permission and standard workspace takeover.
-- **Models and costs** lets you select at least one worker model and set compaction, the balance reminder and its check interval. DeepSeek off-peak work has one switch. Peak hours ship with the plugin.
+- **Basics and workspaces** covers names and standard workspace takeover. Chat permissions stay in the native DSH composer picker.
+- **Models and costs** lets you enable an optional chat fallback model, select at least one worker model, and set compaction, the balance reminder and its check interval. DeepSeek off-peak work has one switch. Peak hours ship with the plugin.
+  When the primary model hits an API or uncertain error before any output, a different backup model is tried only once. It never switches on Harness internal errors or cancellation. If the backup succeeds, the rest of the turn stays on that backup model. If the backup fails, the errors are kept and the turn stops. The next turn starts on the primary model again.
 - **Schedule and tasks** covers reminders, heartbeat, quiet hours, the watchdog and retention of completed tasks.
 - **Persona and profile** covers conversation style, self-correction and file length limits.
 
-In **IM**, the left column contains connection, diagnosis and permission controls. The right column contains WeChat replies, message length, inbox retention, send mode and commands. Both pages collapse to one column in narrow windows.
+In **IM**, the left column contains connection and diagnosis controls. The right column contains WeChat replies, message length, inbox retention, send mode and commands. Both pages collapse to one column in narrow windows.
 
-Changes save automatically. Numbers and times save on blur. **Restore defaults** asks first. Settings resets all four categories for that assistant while preserving names, folder, temporary quiet hours and dedicated WeChat preferences. The IM reset affects only reply and file settings.
+Changes save automatically. Numbers and times save on blur. **Restore defaults** asks first. Settings resets all four categories for that assistant (including worker and fallback models) while preserving names, folder, temporary quiet hours, chat permission and dedicated WeChat preferences. The IM reset affects only reply and file settings.
 
 Choose a separate workspace for each new assistant. Settings flag overlapping folders and regular heartbeats fully covered by quiet hours. In read-only mode the assistant can still maintain its own records but cannot copy attachments into workspaces.
 

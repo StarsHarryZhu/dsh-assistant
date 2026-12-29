@@ -71,6 +71,7 @@ export interface AssistantToolDeps {
   person(agent: AgentLike | undefined): Person | undefined
   /** The user's IANA zone. */
   zone(agent: AgentLike | undefined): string
+  canWrite(agent: AgentLike): boolean
   now?(): number
 }
 
@@ -366,9 +367,9 @@ export function assistantTools(deps: AssistantToolDeps): unknown[] {
       },
       output: OUTPUT,
       presentCall: args => card(recordToolTitle('media_copy', args)),
-      execute: (args, exec) => run(exec, (person) => {
+      execute: (args, exec) => run(exec, (person, agent) => {
         if (person.cwd === undefined) return { ok: false, message: 'This assistant has no workspace.' }
-        if (assistantSettings(person).sandboxMode === 'read-only') {
+        if (!deps.canWrite(agent)) {
           return { ok: false, message: 'This assistant is read-only. No folder or file was created.' }
         }
         return copyFromInbox(person.cwd, args.file, args.to, deps.service.takenOver(person).map(workspace => workspace.path))

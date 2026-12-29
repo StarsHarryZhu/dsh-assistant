@@ -31,6 +31,8 @@ import z from '@deepseek-ai/schemastery'
 import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readRemovalRequest, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
 import { DEFAULT_PEAK_HOURS, parsePeakHours, peakSpanAt } from './shared/peak.ts'
+import { ChatFallback, type ChatRequest, type ChatChunk } from './host/chat-fallback.ts'
+import type { ChatModel } from './shared/settings.ts'
 import { queryBalance } from './host/balance.ts'
 import { readArchiveRequest } from './shared/archive.ts'
 import type { ArchiveResult } from './shared/archive.ts'
@@ -159,7 +161,9 @@ interface HostContext {
   get(name: 'sessionTitle'): SessionTitleLike | undefined
   get(name: 'hmr'): unknown
   get(name: 'workspaceRegistry'): WorkspaceRegistryLike | undefined
+  get(name: 'agentDefaultModel'): { currentSelection(): ChatModel } | undefined
   get(name: 'llm'): {
+    stream(request: ChatRequest): AsyncIterable<ChatChunk>
     listProviders(): readonly { id: string }[]
     listModels(provider: string): Promise<readonly { id: string }[]>
     isModelInCatalog(provider: string, model: string): Promise<boolean>
@@ -601,12 +605,36 @@ export function apply(ctx: Context, config: Config): void {
   const note = (sessionId: string, text: string, throughQuiet = false): void => {
     submitNote(sessionId, text, throughQuiet).catch((error: unknown) => { warn(`could not send a system note to ${sessionId}: ${String(error)}`) })
   }
-  // A reminder's reply is its own text: answered here, without the model, when nothing else came with it.
-  host.on('llm/stream', ((options: { sessionId?: string; messages?: readonly unknown[] } | undefined, next: () => unknown) => {
-    const sessionId = options?.sessionId
-    const text = sessionId === undefined || service.personForSession(sessionId) === undefined ? undefined : reminderReply(options?.messages ?? [])
-    return text === undefined ? next() : replyStream(text)
+  const chatFallback = new ChatFallback({
+    person: personForSession,
+    primary: () => host.get('agentDefaultModel')?.currentSelection(),
+    stream: request => {
+      const llm = host.get('llm')
+      if (!llm) throw new Error('DSH model service is unavailable.')
+      return llm.stream(request)
+    },
+    warn,
+  })
+  // Reminders never visit either model. Standard conversations and workers pass through untouched.
+  host.on('llm/stream', ((options: ChatRequest | undefined, next: () => AsyncIterable<ChatChunk>) => {
+    if (!options?.sessionId || !personForSession(options.sessionId)) return next()
+    const text = reminderReply(options.messages ?? [])
+    return text === undefined ? chatFallback.handle(options, next) : replyStream(text)
   }) as never, { global: true, prepend: true })
+  // Skip llm-retry for a terminal backup failure in the same turn and session.
+  host.on(
+    'agent/request-finish',
+    ((
+      payload: { signal?: AbortSignal; reason: { kind: string }; agent: { session: { id: string } } },
+      next: () => Promise<unknown>
+    ) => {
+      if (payload.reason.kind === 'error' && chatFallback.stopsRetry(payload.signal, payload.agent.session.id)) {
+        return Promise.resolve(undefined)
+      }
+      return next()
+    }) as never,
+    { global: true, prepend: true }
+  )
   const migration = new WorkspaceMigration(join(dataDirectory(), 'layout.json'), warn, person => heartbeat.recordImport(person))
   const prepareFolder = (person: Person): void => migration.prepare(person)
   const watchdog = new Watchdog({
@@ -872,13 +900,8 @@ export function apply(ctx: Context, config: Config): void {
         ledger.forget(person.sessionId)
       }
     }
-    const moved = next.filter(person => assistantSettings(person).sandboxMode !== assistantSettings(people.find(entry => entry.id === person.id)).sandboxMode)
     people = next
     for (const person of next) heartbeat.observe(person)
-    for (const person of moved) {
-      const session = person.sessionId === undefined ? undefined : host.get('agents').get(person.sessionId)?.session
-      session?.append('sandbox/mode', { mode: assistantSettings(person).sandboxMode })
-    }
     const ticked = JSON.stringify(selections())
     if (ticked !== researchedModels) {
       pushWorkerModels()

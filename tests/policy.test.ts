@@ -24,7 +24,7 @@ const GLOBALS = [
   'subagent', 'subagent_fork', 'list_subagent_models', 'schedule_create', 'schedule_list', 'ask_user_question', 'run_code', 'brand_new_plugin_tool',
 ]
 
-function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; sandboxMode?: SandboxMode; people?: Person[]; services?: Record<string, unknown> } = {}) {
+function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?: Partial<SharedSettings>; people?: Person[]; services?: Record<string, unknown> } = {}) {
   const sections: { name: string; order: number; text: string | ((assembly: unknown) => string) }[] = []
   const contexts: { name: string; text: (assembly: unknown) => string }[] = []
   const commands: { name: string; handler: (input: { agent: unknown }) => { kind: string; text: string } }[] = []
@@ -33,8 +33,7 @@ function mount(role: 'assistant' | 'worker', options: { cwd?: string; settings?:
   // Both presets mount subagent-control, whose tools land in the preset's scope.
   for (const name of ['send_message', 'interrupt_agent', 'list_agents', 'wait_agent']) tools.presetRows.add(name)
   const cwd = options.cwd ?? '/nowhere'
-  const own = options.sandboxMode === undefined ? {} : { settings: { sandboxMode: options.sandboxMode } }
-  const service = fakeService(options.settings, options.people ?? [{ id: 'mom', name: '阿福', address: '妈妈', cwd, sessionId: 'r1', ...own }])
+  const service = fakeService(options.settings, options.people ?? [{ id: 'mom', name: '阿福', address: '妈妈', cwd, sessionId: 'r1' }])
   const agents = new Map<string, ReturnType<typeof fakeAgent>>()
   const ctx = new FakeContext({
     systemPrompt: {
@@ -173,17 +172,14 @@ describe('the assistant policy', () => {
     expect(mount('worker').contexts.map(context => context.name)).not.toContain('dsh-assisstant:takeover')
   })
 
-  it('pins permissions and the model on the assistant conversation only', async () => {
+  it('never overwrites native session permission, approval or model choices', async () => {
     const { ctx, agents } = mount('assistant')
     const root = fakeAgent(fakeSession('r1'))
     const child = fakeAgent(fakeSession('w1', { parentSession: 'r1' }))
     agents.set('r1', root)
     ctx.emit('agent/created', { agent: root })
     ctx.emit('agent/created', { agent: child })
-    expect(root.session.appended).toEqual([
-      { type: 'sandbox/mode', data: { mode: 'workspace-write' } },
-      { type: 'approval/policy', data: { policy: 'never' } },
-    ])
+    expect(root.session.appended).toEqual([])
     expect(root.selections).toEqual([])
     expect(child.session.appended).toEqual([])
     expect(child.selections).toEqual([])
@@ -191,16 +187,13 @@ describe('the assistant policy', () => {
     ctx.emit('session/event', root.session, { type: 'model/selection', data: { provider: 'x', model: 'y', reasoningEffort: 'low' } })
     await Promise.resolve()
     expect(root.selections).toEqual([])
-    expect(root.session.appended).toHaveLength(2)
+    expect(root.session.appended).toHaveLength(0)
 
     root.session.appended.length = 0
     ctx.emit('session/event', root.session, { type: 'sandbox/mode', data: { mode: 'workspace-write' } })
     ctx.emit('session/event', root.session, { type: 'approval/policy', data: { policy: 'on-request' } })
     await Promise.resolve()
-    expect(root.session.appended).toEqual([
-      { type: 'sandbox/mode', data: { mode: 'workspace-write' } },
-      { type: 'approval/policy', data: { policy: 'never' } },
-    ])
+    expect(root.session.appended).toEqual([])
   })
 
   it('shows the schedule from schedule.json and prints its week on /ddl', () => {
@@ -258,41 +251,32 @@ describe('the assistant policy', () => {
     expect((await call(workers.tools, 'memo_set', { key: 'x', value: 'y' }, lost)).ok).toBe(false)
   })
 
-  it('pins the permission the assistant chose and tells the assistant when it is not the default', async () => {
-    const { ctx, contexts } = mount('assistant', { sandboxMode: 'danger-full-access' })
+  it('follows the live DSH session policy in the prompt and media tool without writing events', async () => {
+    let mode: SandboxMode = 'workspace-write'
     const root = fakeAgent(fakeSession('r1'))
+    const sandboxPolicy = { resolve: ({ session }: { session: unknown }) => {
+      if (session !== root.session) throw new Error('wrong session')
+      return { mode }
+    } }
+    const { ctx, contexts, tools } = mount('assistant', { services: { sandboxPolicy } })
     ctx.emit('agent/created', { agent: root })
-    expect(root.session.appended[0]).toEqual({ type: 'sandbox/mode', data: { mode: 'danger-full-access' } })
-    root.session.appended.length = 0
-    ctx.emit('session/event', root.session, { type: 'sandbox/mode', data: { mode: 'danger-full-access' } })
-    await Promise.resolve()
+    const text = () => contexts.find(context => context.name === 'dsh-assisstant:permission')?.text({ agent: root })
+    expect(text()).toBe('')
+    mode = 'danger-full-access'
+    expect(text()).toContain('full access to this computer')
+    mode = 'read-only'
+    expect(text()).toContain('chat composer')
+    const tool = tools.scoped.find(t => t.name === 'media_copy') as unknown as { execute(args: unknown, exec: unknown): Promise<{ message: string }> }
+    expect((await tool.execute({ file: 'test', to: 'docs' }, { agent: root })).message).toContain('read-only')
     expect(root.session.appended).toEqual([])
-    ctx.emit('session/event', root.session, { type: 'sandbox/mode', data: { mode: 'workspace-write' } })
-    await Promise.resolve()
-    expect(root.session.appended[0]).toEqual({ type: 'sandbox/mode', data: { mode: 'danger-full-access' } })
-    const text = contexts.find(context => context.name === 'dsh-assisstant:permission')?.text({ agent: root })
-    expect(text).toContain('full access to this computer')
     expect(permissionText('read-only')).toContain('deny write-access requests')
-    expect(permissionText('workspace-write')).toBe('')
   })
 
-  it('keeps a failing pin inside the plugin on every path, including the deferred ones', async () => {
-    const { ctx } = mount('assistant')
-    const session = fakeSession('r1')
-    session.append = () => { throw new Error('pin broke') }
-    const failing = fakeAgent(session)
-    expect(() => {
-      ctx.emit('agent/created', { agent: failing })
-      ctx.emit('session/event', session, { type: 'sandbox/mode', data: { mode: 'read-only' } })
-      ctx.emit('session/event', session, { type: 'agent-preset/selected', data: { agentPreset: 'dsh-assisstant' } })
-    }).not.toThrow()
-    const uncaught: unknown[] = []
-    const onError = (error: unknown) => { uncaught.push(error) }
-    process.on('uncaughtException', onError)
-    await new Promise(resolve => setTimeout(resolve, 5))
-    process.off('uncaughtException', onError)
-    expect(uncaught).toEqual([])
-    expect(ctx.warnings.join('\n')).toContain('pin broke')
+  it('fails closed if the host cannot resolve the file policy', () => {
+    const { ctx, contexts } = mount('assistant', { services: { sandboxPolicy: { resolve() { throw new Error('sandbox unavailable') } } } })
+    const root = fakeAgent(fakeSession('r1'))
+    expect(contexts.find(c => c.name === 'dsh-assisstant:permission')?.text({ agent: root })).toContain('read-only')
+    expect(ctx.warnings.join(' ')).toContain('sandbox unavailable')
   })
 
   it('tells the conversation DeepSeek\'s peak hours only while work waits for off-peak hours', () => {

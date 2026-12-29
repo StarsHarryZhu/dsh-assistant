@@ -383,7 +383,7 @@ describe('the settings row', () => {
     expect(user.model.current()).toEqual({ provider: 'p', model: 'chosen', reasoningEffort: 'low' })
   })
 
-  it('moves a live conversation at once when its assistant\'s permission changes', async () => {
+  it('ignores legacy assistant permissions instead of overwriting a live composer choice', async () => {
     const person = { id: 'mom', name: '妈妈', cwd: '/w', sessionId: 'r1' }
     const { agents, update } = setup({ people: [person] })
     const user = fakeAgent(fakeSession('r1'))
@@ -391,7 +391,7 @@ describe('the settings row', () => {
     await update({ compactRatio: 0.8 })
     expect(user.session.appended).toEqual([])
     await update({ people: [{ ...person, settings: { sandboxMode: 'read-only' } }] })
-    expect(user.session.appended).toEqual([{ type: 'sandbox/mode', data: { mode: 'read-only' } }])
+    expect(user.session.appended).toEqual([])
   })
 
   it('ticks on the clock minute even when the plugin was mounted mid-minute', async () => {
@@ -1269,5 +1269,204 @@ describe('assistant workspace actions', () => {
     expect(JSON.parse(readFileSync(join(target, '.assistant/tasks.json'), 'utf8'))).toMatchObject({
       version: 1, items: [{ id: 'aaaa', worker: 'worker', title: '做事', status: 'working' }],
     })
+  })
+})
+
+describe('fallback on model API and unclassified errors', () => {
+  const base = { provider: 'p', model: 'chat', reasoningEffort: 'high', sessionId: 's', messages: [{ role: 'user', content: 'hello' }], tools: [{ name: 'schedule' }], maxTokens: 3000 }
+  const other = { provider: 'secondary', model: 'alternate', reasoningEffort: 'low' }
+  const failure = (code: string, message: string, status?: number) => ({ type: 'finish', reason: { kind: 'error', failure: { code, message, status } } })
+  const refusal = failure('QUOTA', 'Insufficient Balance', 402)
+  const ok = { type: 'finish', reason: { kind: 'stop' } }
+  const text = { type: 'text-delta', text: 'answer' }
+  const options = (settings: Record<string, unknown>) => ({ people: [{ id: 'a', name: 'An', sessionId: 's', settings }] })
+  const mock = (settings: Record<string, unknown>, response: unknown[] = [text, { ...ok, replayState: 'provider-secret' }]) => {
+    const sent: unknown[] = []
+    const primary = vi.fn(() => other)
+    const llm = {
+      ...{ listProviders: () => [], listModels: async () => [] },
+      stream: (request: unknown): AsyncIterable<unknown> => {
+        sent.push(request)
+        if (sent.length > 8) throw new Error('recursion')
+        return hook(request, async function* () { yield* response })
+      },
+    }
+    const { ctx, update } = setup(options(settings), { services: { llm, agentDefaultModel: { currentSelection: primary } } })
+    const hook = ctx.listeners.get('llm/stream')?.[0] as (options: unknown, next: () => AsyncIterable<unknown>) => AsyncIterable<unknown>
+    const finish = ctx.listeners.get('agent/request-finish')?.[0] as (
+      payload: { signal?: AbortSignal; reason: { kind: string }; agent: { session: { id: string } } },
+      next: () => Promise<unknown>
+    ) => Promise<unknown>
+    const first = vi.fn()
+    const run = async (changes = {}, chunks: unknown[] = [refusal]) => {
+      const results: unknown[] = []
+      const request = Object.freeze({ ...base, signal: new AbortController().signal, ...changes })
+      for await (const chunk of hook(request, async function* () { first(); yield* chunks })) results.push(chunk)
+      return results
+    }
+    return { run, sent, first, primary, update, finish }
+  }
+
+  it('continues this turn once on the live DSH default, with the same messages and tools, then resets', async () => {
+    const { run, sent, first, primary } = mock({ fallbackEnabled: true })
+    const signal = new AbortController().signal
+    expect(await run({ signal })).toEqual([text, ok])
+    expect(sent).toEqual([{ ...other, messages: base.messages, tools: base.tools, sessionId: 's', signal }])
+    expect(await run({ signal, messages: [{ role: 'tool' }] })).toEqual([text, ok])
+    expect(sent).toHaveLength(2)
+    expect(primary).toHaveBeenCalledTimes(1)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(await run({}, [ok])).toEqual([ok])
+    expect(first).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses a pinned model on an explicit credit refusal, preserving a model-owned default effort', async () => {
+    const { run, sent, primary } = mock({ fallbackEnabled: true, fallbackModel: { provider: 'p2', model: 'm2' } })
+    await run({}, [failure('QUOTA', '余额不足')])
+    expect(sent[0]).toMatchObject({ provider: 'p2', model: 'm2' })
+    expect(sent[0]).not.toHaveProperty('reasoningEffort')
+    expect(primary).not.toHaveBeenCalled()
+  })
+
+  it('keeps both errors when the backup also fails, with no recursion', async () => {
+    const { run, sent } = mock({ fallbackEnabled: true, fallbackModel: other }, [failure('QUOTA', 'Out of credits')])
+    const answer = await run()
+    expect(JSON.stringify(answer)).toContain('Insufficient Balance')
+    expect(JSON.stringify(answer)).toContain('Out of credits')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('never reroutes other sessions, workers, auxiliary calls, cancelled calls, or a disabled option', async () => {
+    const { run, sent, update } = mock({ fallbackEnabled: true })
+    for (const changes of [{ sessionId: 'w' }, { purpose: 'compaction' }, { purpose: 'session-title' }, { signal: AbortSignal.abort() }]) {
+      expect(await run(changes)).toEqual([refusal])
+    }
+    await update(options({ fallbackEnabled: false, fallbackModel: other }))
+    expect(await run()).toEqual([refusal])
+    expect(sent).toEqual([])
+  })
+
+  it('does not retry the same provider and model even if the effort differs', async () => {
+    const { run, sent } = mock({ fallbackEnabled: true, fallbackModel: { provider: 'p', model: 'chat', reasoningEffort: 'low' } })
+    expect(await run()).toEqual([refusal])
+    expect(sent).toEqual([])
+  })
+
+  it('preserves backup failure and blocks retry only for the same turn and session', async () => {
+    const { run, sent, finish } = mock({ fallbackEnabled: true }, [failure('SERVER', 'backup 503', 503)])
+    const primary = [failure('RATE_LIMIT', 'primary 429', 429)]
+    const signal = new AbortController().signal
+
+    const first = await run({ signal }, primary)
+    const serialized = JSON.stringify(first)
+    expect(serialized).toContain('primary 429')
+    expect(serialized).toContain('backup 503')
+
+    expect(await run({ signal }, primary)).toEqual(first)
+    expect(sent).toHaveLength(1)
+
+    const next = vi.fn(async () => 'retried')
+    const base = { signal, reason: { kind: 'error' }, agent: { session: { id: 's' } } }
+
+    await expect(finish(base, next)).resolves.toBeUndefined()
+    expect(next).not.toHaveBeenCalled()
+
+    await expect(finish({ ...base, agent: { session: { id: 'other' } } }, next)).resolves.toBe('retried')
+    await expect(finish({ ...base, signal: new AbortController().signal }, next)).resolves.toBe('retried')
+    await expect(finish({ ...base, reason: { kind: 'stop' } }, next)).resolves.toBe('retried')
+    expect(next).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps local Harness failures, explicit cancellation, and partial output', async () => {
+    const { run, sent } = mock({ fallbackEnabled: true })
+    const localFailures = [
+      failure('ABORTED', 'Insufficient balance', 402),
+      failure('ACCOUNT_SIGN_IN_REQUIRED', 'Sign in required', 401),
+      failure('CLIENT_UPGRADE_REQUIRED', 'upgrade required'),
+      failure('DISCOVERY_FAILED', 'discovery failed'),
+      failure('DISCOVERY_UNSUPPORTED', 'discovery unsupported'),
+      failure('DUPLICATE_ADAPTER', 'duplicate adapter'),
+      failure('DUPLICATE_DIRECTORY', 'duplicate directory'),
+      failure('DUPLICATE_DISCOVERY', 'duplicate discovery'),
+      failure('IMAGE_OFFLOAD_REQUIRED', 'image offload required'),
+      failure('INVALID_ADAPTER', 'invalid adapter'),
+      failure('INVALID_CATALOG', 'invalid catalog'),
+      failure('INVALID_CONFIG', 'Payment Required', 402),
+      failure('INVALID_CREDENTIAL', 'invalid credential', 401),
+      failure('INVALID_DIRECTORY', 'invalid directory'),
+      failure('INVALID_DISCOVERY', 'invalid discovery'),
+      failure('INVALID_MODEL_CONTEXT', 'invalid model context'),
+      failure('INVALID_MODEL_INFO', 'invalid model info'),
+      failure('INVALID_MODEL_MAX_TOKENS', 'invalid model max tokens'),
+      failure('INVALID_MODEL_REASONING', 'invalid model reasoning'),
+      failure('INVALID_PREPARED_CALL', 'invalid prepared call'),
+      failure('INVALID_REPLAY_STATE', 'invalid replay state'),
+      failure('MISSING_CREDENTIAL', 'Your credit balance is too low', 402),
+      failure('MODEL_SWITCH_COMPACTION_FAILED', 'compaction failed'),
+      failure('MODEL_UNSUPPORTED', 'model unsupported'),
+      failure('NO_ADAPTER', 'no adapter'),
+      failure('NO_CREDENTIAL_STORE', 'no credential store'),
+      failure('NO_DISCOVERY', 'no discovery'),
+      failure('REGISTRATION_DISPOSED', 'registration disposed'),
+      failure('REQUEST_EXTENSION', 'request extension'),
+      failure('REQUEST_HEADERS', 'request headers'),
+      failure('UNKNOWN_MODEL', 'ACCOUNT_QUOTA', 429),
+      failure('UNSTORABLE_PROVIDER_ID', 'unstorable provider id'),
+      failure('UNSUPPORTED_CONTENT', 'unsupported content'),
+      failure('UNSUPPORTED_OPTION', 'unsupported option'),
+      failure('UNSUPPORTED_REASONING_EFFORT', 'unsupported reasoning effort'),
+    ]
+    for (const err of localFailures) {
+      expect(await run({}, [err])).toEqual([err])
+    }
+    for (const chunks of [
+      [text, refusal],
+      [{ type: 'tool-call-delta' }, refusal],
+      [{ type: 'usage' }, refusal],
+      [{ type: 'finish', reason: { kind: 'aborted', failure: refusal.reason.failure } }],
+    ]) {
+      expect(await run({}, chunks)).toEqual(chunks)
+    }
+    expect(sent).toEqual([])
+  })
+
+  it('reroutes API, rate-limit, transport, and unclassified failures', async () => {
+    const codeless = { ...refusal, reason: { ...refusal.reason, failure: { message: 'unclassified failure' } } }
+    const cases = [
+      failure('ACCOUNT_QUOTA', 'Quota exceeded'),
+      failure('ACCOUNT_QUOTA', '', 429),
+      failure('ACCOUNT_QUOTA', 'Quota exceeded for quota metric Requests per minute', 429),
+      failure('HTTP_402', 'Payment Required'),
+      failure('QUOTA', 'You exceeded your current quota, please check your plan and billing details.', 429),
+      failure('QUOTA', 'insufficient_quota', 429),
+      failure('QUOTA', 'Insufficient balance', 429),
+      failure('QUOTA', '账户额度已用完'),
+      failure('INVALID_REQUEST', 'Your credit balance is too low to access the Anthropic API.', 400),
+      failure('QUOTA', 'usage limit reached'),
+      failure('QUOTA', 'usage limit reached', 429),
+      failure('QUOTA', 'Quota exceeded for quota metric Requests per minute', 429),
+      failure('RATE_LIMIT', 'rate limit', 429),
+      failure('RATE_LIMIT', 'Insufficient balance', 429),
+      failure('HTTP_429', 'Too Many Requests', 429),
+      failure('TRANSPORT', 'fetch failed'),
+      failure('NETWORK', 'connection reset'),
+      failure('TIMEOUT', 'request timed out'),
+      failure('STREAM_CLOSED', 'stream closed unexpectedly'),
+      failure('ACCOUNT_TOKEN_INVALID', 'Token invalid', 401),
+      failure('CONTEXT_WINDOW_EXCEEDED', 'context length exceeded', 400),
+      failure('SERVER', 'service unavailable', 500),
+      failure('AUTH', 'no access', 401),
+      failure('CONTENT_REFUSED', 'safety refusal'),
+      failure('INVALID_REQUEST', 'bad request'),
+      failure('UNKNOWN', ''),
+      failure('UNRECOGNIZED_PROVIDER_CODE', 'unexpected upstream error'),
+      failure('', 'unclassified failure'),
+      codeless,
+    ]
+    for (const err of cases) {
+      const { run, sent } = mock({ fallbackEnabled: true, fallbackModel: other })
+      expect(await run({}, [err])).toEqual([text, ok])
+      expect(sent).toHaveLength(1)
+    }
   })
 })

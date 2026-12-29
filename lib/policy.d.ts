@@ -13,9 +13,7 @@
  * - the standard workspaces it took over, registered as writable folders of its
  *   conversation (`host/takeover.ts`);
  * - the clock, every few minutes, in the user's own time zone;
- * - the permission pin (the sandbox mode the assistant's IM tab chose, never
- *   ask); the model and effort are whatever the composer chose for this
- *   conversation;
+ * - the conversation's live file policy, as selected in the composer;
  * - a turn holding the user's message sent back once when it would end
  *   without an answer (`host/answer-guard.ts`);
  * - every global tool but its block list (`DENIED_TOOLS`);

@@ -40,6 +40,7 @@ export interface AssistantToolDeps {
     person(agent: AgentLike | undefined): Person | undefined;
     /** The user's IANA zone. */
     zone(agent: AgentLike | undefined): string;
+    canWrite(agent: AgentLike): boolean;
     now?(): number;
 }
 /**

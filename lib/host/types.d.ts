@@ -208,6 +208,12 @@ export interface CompactionLike {
 }
 /** `ctx.sandboxPolicy` (`SandboxPolicyService` of `@deepseek-ai/dsh-sandbox-policy`). */
 export interface SandboxPolicyLike {
+    /** Resolve the composer's live session override over the host default. */
+    resolve(request: {
+        session: SessionLike;
+    }): {
+        mode: import('../shared/settings.ts').SandboxMode;
+    };
     /**
      * Let one live session's `workspace-write` calls also modify a folder.
      * @returns the disposer of this registration alone; registrations are not saved and end with the registering context.

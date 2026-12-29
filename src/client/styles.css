@@ -1,17 +1,10 @@
 /* dsh-assisstant: the assistant page, the IM and settings tabs, and the
    settings page. Every class carries the dsa- prefix. The only rules that
    target host markup apply while the conversation view shows an assistant
-   conversation (the root attribute the browser half sets): they hide the
-   permission picker, hide the composer under the plugin's own tabs, and name the
+   conversation (the root attribute the browser half sets): they hide the composer under the plugin's own tabs, and name the
    preset in the header. Colors come from the
    host theme, so light and dark modes follow it. */
 
-/* The assistant's sandbox mode with automatic refusal may match no host
-   permission preset and read "Custom"; the IM tab picks it instead. The
-   slot element itself carries an inline display, so its children are hidden. */
-:root[data-dsh-assisstant-session] [data-slot='conversation.input.permission'] > * {
-  display: none;
-}
 /* Keep the task groups. The host owns the Subagents section, while dsh-context
    puts a fourth counter after tools, commands and skills, with a separator on
    the preceding counter. Only match that four-counter layout. */
@@ -84,15 +77,68 @@
 .dsa-outline { border-color: var(--dsw-alias-state-error-primary, #c0392b); }
 
 /* Each column keeps its own flow when the workspace list opens or saves change. */
-.dsa-settings-view { scrollbar-gutter: stable; }
-.dsa-settings, .dsa-settings-head { max-width: 760px; margin-inline: auto; font-size: 13px; }
-.dsa-settings-head { display: flex; gap: 4px; margin: 0; overflow-x: auto; padding: 4px; background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.09)); border-radius: 10px; }
-.dsa-setting-tab { flex: 1 0 auto; padding: 8px 12px; min-width: 6em; border: none; border-radius: 7px; background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
-.dsa-setting-tab[aria-selected='true'] { background: var(--dsw-alias-state-business-primary, #4d6bfe); color: white; font-weight: 600; }
-.dsa-setting-tab[aria-selected='false']:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
+/* Keep the four equal targets stationary. One highlight follows the active tab,
+   including when a click or key press interrupts an unfinished transition. */
+.dsa-settings-view { scrollbar-gutter: stable; container-type: inline-size; }
+.dsa-settings { max-width: 760px; margin-inline: auto; font-size: 13px; }
+.dsa-settings-head {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding: 4px;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.09));
+  border-radius: 11px;
+}
+.dsa-tab-indicator {
+  position: absolute;
+  pointer-events: none;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 7px;
+  background: var(--dsw-alias-brand-primary, #60d8e6);
+  transition: transform 350ms cubic-bezier(.2,.86,.26,1.08);
+  transition-timing-function: linear(0, .02 4%, .105 9%, .33 17%, .58 25%, .802 34%, .94 44%, .998 54%, 1.014 63%, 1.009 74%, 1 100%);
+}
+.dsa-setting-tab {
+  position: relative;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  padding: 7px 0;
+  min-width: 0;
+  cursor: pointer;
+  border: none;
+  border-radius: 7px;
+  white-space: nowrap;
+  transition: color 170ms ease;
+}
+.dsa-setting-tab[aria-selected='true'] { color: var(--dsw-alias-label-primary-foreground, #0f1d24); font-weight: 600; }
+.dsa-setting-tab[aria-selected='false']:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .1)); color: var(--dsw-alias-label-primary, inherit); }
+@container (max-width: 355px) {
+  .dsa-settings-head { font-size: clamp(10px, 3.8cqw, 12px); }
+}
+@container (max-width: 264px) {
+  .dsa-setting-tab { white-space: normal; text-wrap: balance; line-height: 1.35; }
+}
 .dsa-settings, .dsa-settings-column { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
 .dsa-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 22px clamp(20px, 4vw, 40px); }
 .dsa-settings-column { max-width: 360px; width: 100%; }
+.dsa-settings .dsa-group { gap: 14px; min-width: 0; }
+.dsa-settings .dsa-group h3 { line-height: 22px; font-weight: 600; color: var(--dsw-alias-label-primary, inherit); }
+.dsa-settings .dsa-field { gap: 6px; min-width: 0; }
+.dsa-settings .dsa-text { line-height: 20px; padding-inline: 10px; transition: border-color 140ms ease; }
+.dsa-settings .dsa-text:enabled:hover { border-color: var(--dsw-alias-border-l4, #9ea7b3); }
+.dsa-settings textarea { resize: vertical; }
+.dsa-settings .dsa-note { text-wrap: pretty; }
+.dsa-settings .dsa-button { min-height: 32px; justify-content: center; }
+.dsa-settings-actions > .dsa-row:last-child { flex-wrap: nowrap; }
+@container (max-width: 559px) {
+  .dsa-settings-column, .dsa-settings .dsa-field, .dsa-takeover-list { max-width: none; }
+}
 .dsa-settings-column .dsa-group + .dsa-group, .dsa-settings > .dsa-row, .dsa-settings-actions {
   border-top: 1px solid var(--dsw-alias-border-l2, #ddd);
   padding-top: 16px;
@@ -100,15 +146,55 @@
 .dsa-settings-actions { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 .dsa-settings .dsa-text { min-width: 0; min-height: 32px; }
 .dsa-settings .dsa-text:focus-visible, .dsa-setting-tab:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe); outline-offset: -2px; }
-.dsa-settings input[type='checkbox'], .dsa-menu-item input { accent-color: var(--dsw-alias-state-business-primary, #4d6bfe); }
 .dsa-settings .dsa-note { line-height: 1.55; }
 .dsa-settings .dsa-quiet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
-.dsa-quiet > :is(h3, .dsa-row) { grid-column: 1 / -1; }
+.dsa-quiet > :is(h3, .dsa-row, .dsa-check) { grid-column: 1 / -1; }
 .dsa-group { display: flex; flex-direction: column; gap: 12px; }
 .dsa-group > h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .dsa-field { display: flex; flex-direction: column; gap: 4px; max-width: 360px; font-size: 13px; }
 .dsa-field > span:first-child { font-weight: 500; }
-.dsa-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+/* DSH Switch metrics and theme tokens. The native checkbox remains the focus target. */
+.dsa-check { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 20px; min-height: 28px; cursor: pointer; }
+.dsa-check .dsa-note { display: block; margin-top: 3px; }
+.dsa-check:has(:disabled) { cursor: default; }
+input.dsa-switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  display: block;
+  width: 36px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l3, #969ea9);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+input.dsa-switch::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-switch-thumb, #fff);
+  transition: transform 180ms cubic-bezier(.22,.84,.25,1.1), background-color 120ms ease;
+}
+input.dsa-switch:checked { background: var(--dsw-alias-brand-primary, #60d8e6); }
+input.dsa-switch:checked::before { transform: translateX(16px); background: var(--dsw-alias-label-primary-foreground, #0f151a); }
+input.dsa-switch:disabled { cursor: default; opacity: .5; }
+input.dsa-switch:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 2px; }
+@media (forced-colors: active) {
+  input.dsa-switch { appearance: auto; }
+  input.dsa-switch::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsa-tab-indicator, .dsa-setting-tab, input.dsa-switch, input.dsa-switch::before, .dsa-settings .dsa-text, .dsa-settings .dsa-disclosure::before { transition: none; }
+}
 /* The standard workspaces: always drawn, whichever takeover is chosen, so nothing below moves; long lists scroll. */
 .dsa-disclosure { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .dsa-disclosure::before { content: ''; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform 0.15s; }
@@ -117,7 +203,6 @@
 .dsa-takeover-list .dsa-check { display: flex; min-width: 0; }
 .dsa-takeover-list .dsa-check > span { flex: none; }
 .dsa-takeover-list .dsa-check > .dsa-takeover-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary, #666); font-size: 12px; }
-.dsa-takeover-list .dsa-check:has(input:disabled) { cursor: default; }
 .dsa-text {
   box-sizing: border-box;
   width: 100%;
