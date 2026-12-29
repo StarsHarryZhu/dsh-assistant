@@ -12,7 +12,7 @@
  *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
- * - carries out the task board's requests (ignore, restore, delete) on `tasks.md`;
+ * - carries out the task board's requests (ignore, restore, delete) on `tasks.json`;
  * - runs the page's WeChat requests against its im-robot and stores each binding
  *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
@@ -43,6 +43,8 @@ export interface Config {
     folderConflicts: Volatile<Record<string, string>>;
     wechatRequest: Volatile<unknown>;
     wechatState: Volatile<Record<string, unknown>>;
+    removalRequest: Volatile<unknown>;
+    removalResult: Volatile<unknown>;
     boardRequest: Volatile<unknown>;
     archiveRequest: Volatile<unknown>;
     archiveResult: Volatile<unknown>;

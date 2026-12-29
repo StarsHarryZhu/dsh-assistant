@@ -25,7 +25,8 @@ export const TEMP_FOLDER = 'temp'
 export const PROFILE_FILE = 'profile.md'
 
 /** The task board: the work handed to workers, kept by the assistant conversation. */
-export const TASKS_FILE = 'tasks.md'
+export const TASKS_FILE = 'tasks.json'
+export const OLD_TASKS_FILE = 'tasks.md'
 
 /** The chat inbox, `IM/<app>/`, where what the user sends from a chat app lands. */
 export const INBOX_FOLDER = 'IM'

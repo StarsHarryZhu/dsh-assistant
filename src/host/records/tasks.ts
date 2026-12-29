@@ -1,5 +1,5 @@
 /**
- * Edits of `tasks.md`, the task board: the assistant's (`task_set`), the
+ * Edits of `tasks.json`, the task board: the assistant's (`task_set`), the
  * host's as a task's worker works and ends (`host/task-status.ts`), and the
  * user's from the board (ignore, archive, restore, delete). Pure: text in, text out.
  * The format is `shared/tasks.ts`'s.
@@ -11,9 +11,25 @@
  * @module dsh-assisstant/host/records/tasks
  */
 
-import { MAX_TASK_DETAIL, newTaskId, parseTasks, taskDetail, taskIdOf, taskTitle, writeTasks } from '../../shared/tasks.ts'
+import { MAX_TASK_DETAIL, decodeTasks, newTaskId, parseTasks, taskDetail, taskIdOf, taskTitle, writeTasks } from '../../shared/tasks.ts'
 import type { Task } from '../../shared/tasks.ts'
 import type { BoardRequest } from '../../shared/settings.ts'
+
+/** Require a lossless read before any change, including background updates. */
+export function tasksForChange(text: string | undefined): Task[] {
+  const tasks = decodeTasks(text)
+  if (!tasks) throw new Error('Cannot safely update tasks.json. Check its version, fields and duplicate IDs. The original file was left intact.')
+  return tasks
+}
+
+/** Expiry is measured from completion or dismissal. Never rewrite an unchanged board. */
+export function pruneCompletedTasks(text: string | undefined, days: number, now: number): string | undefined {
+  if (text === undefined || !Number.isInteger(days) || days <= 0 || !Number.isFinite(now)) return
+  const tasks = tasksForChange(text)
+  const cutoff = now - days * 86_400_000
+  const kept = tasks.filter(task => task.status !== 'done' || task.at > cutoff)
+  return kept.length === tasks.length ? undefined : writeTasks(kept)
+}
 
 /** What the assistant asks of the board. */
 export interface TaskEdit {
@@ -96,7 +112,7 @@ function find(tasks: readonly Task[], match: string | undefined): Task | string 
  * @returns the outcome.
  */
 export function editTasks(text: string | undefined, edit: TaskEdit, now: number, random?: () => number, stateOf: (worker: string) => WorkState | undefined = () => undefined): TaskResult {
-  const tasks = parseTasks(text)
+  const tasks = tasksForChange(text)
   const detail = edit.detail === undefined ? undefined : taskDetail(edit.detail)
   const cut = edit.detail !== undefined && [...edit.detail.trim()].length > MAX_TASK_DETAIL
   const worker = edit.worker?.trim()
@@ -152,7 +168,7 @@ export function editTasks(text: string | undefined, edit: TaskEdit, now: number,
  * @returns the new text, or undefined when there is nothing to do.
  */
 export function boardAction(text: string | undefined, action: BoardAction, id: string, now = Date.now()): string | undefined {
-  const tasks = parseTasks(text)
+  const tasks = tasksForChange(text)
   const task = tasks.find(entry => entry.id === id)
   if (task === undefined) return undefined
   if (action === 'ignore') {

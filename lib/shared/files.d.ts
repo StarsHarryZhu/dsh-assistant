@@ -19,7 +19,8 @@ export declare const TEMP_FOLDER = "temp";
 /** What the assistant knows about its user, the time zone and birthday among it. */
 export declare const PROFILE_FILE = "profile.md";
 /** The task board: the work handed to workers, kept by the assistant conversation. */
-export declare const TASKS_FILE = "tasks.md";
+export declare const TASKS_FILE = "tasks.json";
+export declare const OLD_TASKS_FILE = "tasks.md";
 /** The chat inbox, `IM/<app>/`, where what the user sends from a chat app lands. */
 export declare const INBOX_FOLDER = "IM";
 /**

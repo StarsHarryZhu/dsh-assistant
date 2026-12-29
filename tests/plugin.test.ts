@@ -1,6 +1,7 @@
 import { reminderNote } from '../src/host/reminder-reply.ts'
 import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { exportWorkspace } from '../src/host/workspace-zip.ts'
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -186,7 +187,7 @@ describe('the worker models', () => {
       expect(started[0]?.request).not.toHaveProperty('model')
       expect(started[0]?.request).not.toHaveProperty('reasoningEffort')
       expect(started[0]?.request.prompt).toContain('- deepseek-account/deepseek-flash')
-      const tasks = parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))
+      const tasks = parseTasks(readFileSync(ownPath(folder, 'tasks.json'), 'utf8'))
       expect(tasks).toMatchObject([{ title: '更新模型信息：deepseek-flash', worker: 'research-1', status: 'working' }])
       // Its report goes to no one; any other worker's still reaches the assistant.
       registry.presets.set('s-mom', 'dsh-assisstant')
@@ -201,7 +202,7 @@ describe('the worker models', () => {
       agent.followup(settled('research-1'))
       agent.followup(settled('w-real'))
       expect(delivered).toEqual([settled('w-real')])
-      expect(parseTasks(readFileSync(ownPath(folder, 'tasks.md'), 'utf8'))[0]?.status).toBe('done')
+      expect(parseTasks(readFileSync(ownPath(folder, 'tasks.json'), 'utf8'))[0]?.status).toBe('done')
       expect(ctx.warnings).toEqual([])
     } finally {
       vi.useRealTimers()
@@ -213,7 +214,7 @@ describe('the worker models', () => {
     try {
       const folder = mkdtempSync(join(tmpdir(), 'dsa-research-'))
       const old = writeTasks([{ id: 'old1', title: '旧任务', status: 'working', detail: '', at: Date.now() }])
-      writeFileSync(ownPath(folder, 'tasks.md'), old)
+      writeFileSync(ownPath(folder, 'tasks.json'), old)
       const model = 'deepseek-flash-research-eio'
       const listed: { id: string }[] = []
       const { ctx } = setup({ people: [{ id: 'mom', name: '阿福', cwd: folder, sessionId: 's-mom', settings: { workerModels: [{ provider: 'deepseek-account', model }] } }] }, {
@@ -233,7 +234,7 @@ describe('the worker models', () => {
         ctx.emit('llm/models-updated', 'deepseek-account')
         await vi.advanceTimersByTimeAsync(1)
         expect(ctx.warnings.some(warning => warning.includes('could not file worker research-1'))).toBe(true)
-        expect(readFileSync(ownPath(folder, 'tasks.md'), 'utf8')).toBe(old)
+        expect(readFileSync(ownPath(folder, 'tasks.json'), 'utf8')).toBe(old)
       } finally {
         read.mockRestore()
       }
@@ -1144,5 +1145,129 @@ describe('release review safeguards', () => {
     const reminder = parseSchedule(readFileSync(path, 'utf8'))[0]?.reminders[0]
     expect(reminder?.minutesBefore).toBe(20)
     expect(reminder?.sentAt).toBeUndefined()
+  })
+})
+
+describe('assistant workspace actions', () => {
+  const folder = () => mkdtempSync(join(tmpdir(), 'dsa-removal-'))
+  const request = { personId: 'remove', sessionId: 'remove-session', nonce: 'remove000001' }
+  const assistant = () => ({ id: request.personId, sessionId: request.sessionId, name: '阿福', cwd: folder() })
+
+  it('cleans only confirmed records, preserving the existing notice and the other assistant across a restart', async () => {
+    const person = assistant()
+    const other = { id: 'keep', sessionId: 'keep-session', name: '小星', cwd: folder() }
+    const people = [other, person]
+    const { update, service, store, robotCalls, ctx, registry } = setup({ people })
+    const { cwd } = person
+    const note = join(cwd, 'assistant-readme.md')
+    writeFileSync(note, '用户已有的说明')
+    const discarded = ['IM/WeChat/user.txt', 'IM/extra/a', 'schedule.json', 'profile.md', 'tasks.json', 'tasks.md', 'tasks.md.migrated', 'ddl.md.migrated']
+    const kept = ['persona.md', 'memo.md', 'lists/购物.md', 'logs/流水.md', 'projects/demo.md', 'temp/日程.png', 'custom', 'projects/tasks.md']
+    for (const file of [...discarded, ...kept]) writeFileSync(ownPath(cwd, file), file)
+    writeFileSync(join(cwd, 'tasks.md'), 'workspace')
+    writeFileSync(ownPath(other.cwd, 'profile.md'), 'other')
+    symlinkSync(join(other.cwd, '.assistant'), join(cwd, '.assistant/IM/linked'))
+    const tools = new FakeTools()
+    const policy = new FakeContext({
+      dshAssisstant: service, agents: ctx.get('agents'), tools,
+      systemPrompt: { section: () => () => {}, context: () => () => {} },
+    })
+    mounted.push(policy)
+    applyPolicy(policy as never, { role: 'assistant' })
+    await update({ removalRequest: request })
+    await vi.waitFor(() => expect(store.removalResult).toEqual({ nonce: request.nonce }))
+    expect(service.people().map(p => p.id)).toEqual([other.id])
+    expect(robotCalls.filter(c => c.startsWith('unbind:'))).toEqual(['unbind:remove'])
+    expect(readFileSync(note, 'utf8')).toMatch(/^用户已有的说明[\s\S]*\.assistant\//u)
+    expect(readFileSync(join(cwd, 'tasks.md'), 'utf8')).toBe('workspace')
+    for (const name of kept) expect(readFileSync(join(cwd, '.assistant', name), 'utf8')).toBe(name)
+    expect(readFileSync(join(other.cwd, '.assistant/profile.md'), 'utf8')).toBe('other')
+    const agent = fakeAgent(fakeSession(person.sessionId, { cwd }))
+    const tool = tools.scoped.find(t => t.name === 'task_set') as unknown as { execute(a: unknown, e: unknown): Promise<{ ok: boolean }> }
+    expect((await tool.execute({ action: 'add', title: 'late' }, { agent })).ok).toBe(false)
+    registry.presets.set('late-worker', 'dsh-assisstant-worker')
+    ctx.emit('session/event', fakeSession('late-worker', { parentSession: person.sessionId }), { type: 'turn/start' })
+    const restarted = setup({ ...store })
+    await restarted.update({ balanceThreshold: 11 })
+    for (const name of [...discarded, 'IM']) expect(existsSync(join(cwd, '.assistant', name))).toBe(false)
+    expect(existsSync(join(cwd, 'assistant'))).toBe(false)
+  })
+
+  it('keeps one notice when a new assistant in the same workspace is later removed', async () => {
+    const person = assistant()
+    const { store, update } = setup({ people: [person] })
+    await update({ removalRequest: request })
+    await vi.waitFor(() => expect(store.removalResult).toEqual({ nonce: request.nonce }))
+    const note = join(person.cwd, 'assistant-readme.md')
+    const first = readFileSync(note, 'utf8')
+    const again = { ...person, id: 'second', sessionId: 'another-session' }
+    await update({ people: [again] })
+    writeFileSync(ownPath(person.cwd, 'profile.md'), 'new profile')
+    await update({ removalRequest: { personId: again.id, sessionId: again.sessionId, nonce: 'remove000002' } })
+    await vi.waitFor(() => expect(store.removalResult).toEqual({ nonce: 'remove000002' }))
+    expect(readFileSync(note, 'utf8')).toBe(first)
+    expect(existsSync(join(person.cwd, '.assistant/profile.md'))).toBe(false)
+  })
+
+  it('leaves both workspaces and bindings intact when the target has a shared folder', async () => {
+    const person = assistant()
+    const other = { ...person, id: 'other', sessionId: 'another-session' }
+    const { store, update, robotCalls } = setup({ people: [person, other] })
+    const file = ownPath(person.cwd, 'profile.md')
+    writeFileSync(file, 'preserve')
+    await update({ removalRequest: request })
+    await vi.waitFor(() => expect(store.removalResult).toMatchObject({ error: expect.stringContaining('重叠') }))
+    expect(store.people).toHaveLength(2)
+    expect(robotCalls.filter(c => c.startsWith('unbind:'))).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe('preserve')
+  })
+
+  it('never replays a persisted removal or treats a list change as permission to clear a folder', async () => {
+    const person = assistant()
+    const { update, settle } = setup({ people: [person], removalRequest: request })
+    const file = ownPath(person.cwd, 'profile.md')
+    writeFileSync(file, 'unchanged')
+    await update({ people: [] })
+    await settle()
+    expect(readFileSync(file, 'utf8')).toBe('unchanged')
+    expect(existsSync(join(person.cwd, 'assistant-readme.md'))).toBe(false)
+  })
+
+  it('rejects stale requests and links before clearing files, then allows retry', async () => {
+    const person = assistant()
+    const { store, update } = setup({ people: [person] })
+    const file = ownPath(person.cwd, 'profile.md')
+    writeFileSync(file, 'private')
+    await update({ removalRequest: { ...request, sessionId: 'stale' } })
+    await vi.waitFor(() => expect(store.removalResult).toMatchObject({ error: expect.any(String) }))
+    const external = join(folder(), 'external')
+    writeFileSync(external, 'safe')
+    const note = join(person.cwd, 'assistant-readme.md')
+    symlinkSync(external, note)
+    await update({ removalRequest: { ...request, nonce: 'remove000002' } })
+    await vi.waitFor(() => expect(store.removalResult).toMatchObject({ nonce: 'remove000002', error: expect.any(String) }))
+    expect(readFileSync(file, 'utf8')).toBe('private')
+    expect(readFileSync(external, 'utf8')).toBe('safe')
+    expect(store.people).toHaveLength(1)
+    unlinkSync(note)
+    await update({ removalRequest: { ...request, nonce: 'remove000003' } })
+    await vi.waitFor(() => expect(store.removalResult).toEqual({ nonce: 'remove000003' }))
+    expect(existsSync(file)).toBe(false)
+    expect(readFileSync(note, 'utf8')).toContain('.assistant/')
+  })
+
+  it('upgrades a real ZIP containing a legacy task board before the new conversation opens', async () => {
+    const source = folder()
+    const target = folder()
+    const old = '# 任务\n\n## 工作中\n- [#aaaa] 做事 · 员工 worker · 更新 2026-12-12T03:00Z\n'
+    writeFileSync(ownPath(source, 'tasks.md'), old)
+    const file = await exportWorkspace(source, folder(), { name: '小星' })
+    const { store, update } = setup()
+    await update({ archiveRequest: { action: 'import', nonce: 'import000001', folder: target, file } })
+    await vi.waitFor(() => expect(store.archiveResult).toMatchObject({ personId: expect.any(String) }))
+    expect(readFileSync(join(target, '.assistant/tasks.md.migrated'), 'utf8')).toBe(old)
+    expect(JSON.parse(readFileSync(join(target, '.assistant/tasks.json'), 'utf8'))).toMatchObject({
+      version: 1, items: [{ id: 'aaaa', worker: 'worker', title: '做事', status: 'working' }],
+    })
   })
 })

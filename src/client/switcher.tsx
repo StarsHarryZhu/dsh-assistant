@@ -51,10 +51,6 @@ export function createSwitcher(deps: SwitcherDeps) {
             <button type="button" role="menuitem" className="dsa-menu-item" onClick={() => { close(); deps.showPage('import') }}>
               {t('archive.import')}
             </button>
-            <button type="button" role="menuitem" className="dsa-menu-item"
-              disabled={current.cwd === undefined} onClick={() => { close(); deps.showPage({ exportId: current.id }) }}>
-              {t('archive.export')}
-            </button>
           </>
         )}
       </Dropdown>

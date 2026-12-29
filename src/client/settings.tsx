@@ -9,7 +9,7 @@ import type { Person, WorkerModel } from '../shared/settings.ts'
 import type { SnapshotStoreLike, WorkspaceListLike } from './hidden-sessions.ts'
 import { PERSONAS } from '../shared/personas.ts'
 import { containsFolder, ASSISTANT_FOLDER } from '../shared/files.ts'
-import { conflictingOwner, assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, removePerson, resetAssistant, useForm } from './assistants.ts'
+import { conflictingOwner, assistantsView, clearTemporaryQuiet, hasOwnSettings, patchAssistant, requestRemoval, resetAssistant, useForm } from './assistants.ts'
 import type { AssistantPatch, AssistantsView } from './assistants.ts'
 import type { CatalogGroup, ConfigFormLike, RemoteModelsLike, Translate, UiWorkspaceLike } from './host.ts'
 import { heartbeatSlots } from '../shared/time.ts'
@@ -81,7 +81,7 @@ export interface AssistantSettingsDeps {
   readonly form: ConfigFormLike
   workspace(): UiWorkspaceLike | undefined
   /** Leave a deleted assistant's conversation for the next assistant or the form. */
-  openPage(): void
+  openPage(request?: { exportId: string }): void
   models(): RemoteModelsLike | undefined
   /** The host's standard workspaces, once the page has them. */
   workspaces?(): SnapshotStoreLike<WorkspaceListLike> | undefined
@@ -125,7 +125,7 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
   const values = auto.values
   const [tab, setTab] = useState<Tab>('basic')
   const selectTab = (next: Tab): void => {
-    setConfirming(false)
+    if (!removing) setConfirming(false)
     setTab(next)
   }
   const [confirming, setConfirming] = useState(false)
@@ -133,15 +133,25 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
   const name = String(values.name)
   const interval = Number(values.heartbeatMinutes)
   const blocked = interval > 0 && heartbeatSlots({ heartbeatMinutes: interval, quietStart: String(values.quietStart), quietEnd: String(values.quietEnd) }).length === 0
+  const [removing, setRemoving] = useState(false)
+  const [failure, setFailure] = useState('')
   const remove = async (): Promise<void> => {
-    if (person.sessionId !== undefined) {
-      try {
-        await deps.workspace()?.archiveSession(person.sessionId)
-      } catch {
-        // A session outside every workspace cannot be archived; it stays ungrouped.
-      }
+    if (!person.sessionId || removing) return
+    setRemoving(true)
+    setFailure('')
+    try {
+      await requestRemoval(deps.form, person.id, person.sessionId)
+    } catch (error) {
+      setFailure(t('delete.failed', { reason: error instanceof Error ? error.message : String(error) }))
+      setRemoving(false)
+      return
     }
-    await removePerson(deps.form, view, person.id)
+    try {
+      await deps.workspace()?.archiveSession(person.sessionId)
+    } catch (error) {
+      // An ungrouped session may no longer belong to a registered workspace.
+      console.warn('Could not archive the removed assistant conversation', error)
+    }
     deps.openPage()
   }
   return (
@@ -212,16 +222,24 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
       <div className="dsa-settings-actions">
         <RestoreRow disabled={!hasOwnSettings(person) || !view.writable} status={auto.status} confirm={t('settings.restore.assistant', { name: person.name })}
           onRestore={() => { auto.restore(() => resetAssistant(deps.form, assistantsView(deps.form.getSnapshot()), person.id)) }} t={t} />
-        {tab === 'basic' && (confirming
-          ? (
-            <div className="dsa-row dsa-confirm">
-              <p>{t('delete.confirm', { name: person.name })}</p>
-              <button type="button" className="dsa-button dsa-danger" onClick={() => { void remove() }}>{t('settings.delete')}</button>
-              <button type="button" className="dsa-button" onClick={() => { setConfirming(false) }}>{t('form.cancel')}</button>
-            </div>
-          )
-          : <div className="dsa-row"><button type="button" className="dsa-button dsa-danger" onClick={() => { setConfirming(true) }}>{t('settings.delete.assistant')}</button></div>)}
+        {tab === 'basic' && (
+          <div className="dsa-row">
+            <button type="button" className="dsa-button" disabled={!person.cwd || removing}
+              onClick={() => { deps.openPage({ exportId: person.id }) }}>{t('archive.export')}</button>
+            <button type="button" className="dsa-button dsa-danger" disabled={!view.writable || removing || confirming}
+              onClick={() => { setFailure(''); setConfirming(true) }}>{t('settings.delete.assistant')}</button>
+          </div>
+        )}
       </div>
+      {tab === 'basic' && (confirming || removing) && (
+        <div className="dsa-row dsa-confirm">
+          <p>{t('delete.confirm', { name: person.name })}</p>
+          <button type="button" className="dsa-button dsa-danger" disabled={!view.writable || removing} onClick={() => { void remove() }}>{t('settings.delete')}</button>
+          <button type="button" className="dsa-button" disabled={removing} onClick={() => { setConfirming(false) }}>{t('form.cancel')}</button>
+          {removing && <span role="status">{t('delete.pending')}</span>}
+          {failure && <p role="alert" className="dsa-error">{failure}</p>}
+        </div>
+      )}
     </div>
   )
 }

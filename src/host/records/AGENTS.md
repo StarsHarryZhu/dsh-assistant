@@ -8,7 +8,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 
 - The tools register in the hidden presets' scope only (`src/policy.ts`), never as global tools, so no other session sees them, and they appear in no fence's allowlist because a preset's own tools need none.
 - Every path stays inside the assistant folder `.assistant/` of the workspace: fixed file names, or a name passed through `namedFile`. A store's root is that folder, never the workspace itself (`workspaceStore`).
-- Format modules are pure, text in and text out; only `store.ts` touches files. A format edits line by line, so hand-written lines survive.
+- Format modules are pure, text in and text out; only `store.ts` touches files. Markdown records preserve hand-written lines. JSON schedule and task edits require a complete, valid read before writing.
 - A tool call reads, edits, and writes without yielding, so calls in this process cannot overwrite each other; writes go through a temporary file.
 - Use `readForChange` and `namesForChange` for edits and cleanup. Only a missing file or folder can start empty. Propagate other read failures so the old data survives.
 - Tool results are `{ ok, message }` in English, since only the model reads them; a refusal is a normal result the model can act on, not a thrown error.
@@ -36,7 +36,7 @@ The record tools and the file formats behind them: quick reads and writes of fix
 - `persona.ts` — `persona.md`: the adjustable lines and their change log.
 - `recall.ts` — looks up all of the above by kind, name, dates, or keywords.
 - `tidy.ts` — deletes what its date says is over, and shows the model the rest to tidy.
-- `tasks.ts` — edits of `tasks.md`: the assistant's add, change, and remove, which leave done, failed, and archived tasks to the user, a task following its worker's state, dismissal, legacy archive support, restore, and delete, and the open and failed tasks as the model reads them.
+- `tasks.ts` — edits of `tasks.json`: the assistant's add, change, and remove, which leave done, failed, and archived tasks to the user, a task following its worker's state, dismissal, legacy archive support, restore, and delete, and the open and failed tasks as the model reads them.
 
 ## 4. Progress
 

@@ -466,7 +466,8 @@ export function apply(ctx: Context, config: Config): void {
     target: (agent) => {
       const session = assistantSessionOf(agent)
       const person = session === undefined ? undefined : service.personForSession(session.id)
-      const root = person?.cwd ?? session?.header.cwd
+      // A late tool call from an archived conversation must not recreate deleted records.
+      const root = person?.cwd
       return session === undefined || root === undefined
         ? undefined
         : {

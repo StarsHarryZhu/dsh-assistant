@@ -12,7 +12,7 @@
 import { addDays, local } from '../../shared/time.ts'
 import { CALENDAR_FILE, TASKS_FILE } from '../../shared/files.ts'
 import { ASSISTANT_DEFAULTS } from '../../shared/settings.ts'
-import { pruneCompletedTasks } from '../../shared/tasks.ts'
+import { pruneCompletedTasks } from './tasks.ts'
 import { parseSchedule } from '../../shared/schedule-store.ts'
 import { itemLine, pruneSchedule } from './calendar.ts'
 import { LISTS_FOLDER, pruneList, readList } from './lists.ts'

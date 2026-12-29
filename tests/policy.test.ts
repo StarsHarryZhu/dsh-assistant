@@ -224,7 +224,10 @@ describe('the assistant policy', () => {
     const { contexts } = mount('assistant', { cwd })
     const board = (): string => contexts.find(context => context.name === 'dsh-assisstant:tasks')?.text({ agent }) ?? 'missing'
     expect(board()).toContain('No task on the board is open.')
-    writeFileSync(own(cwd, 'tasks.md'), '# 任务\n\n## 工作中\n\n- [#a1b2] 查机票 · 小帮手 w1 · 更新 2026-11-02T10:00Z\n  比较三家航司\n\n## 已完成\n\n- [#c3d4] 订酒店 · 完成 2026-11-01T10:00Z\n')
+    writeFileSync(own(cwd, 'tasks.json'), JSON.stringify({ version: 1, items: [
+      { id: 'a1b2', title: '查机票', status: 'working', worker: 'w1', at: 1, detail: '比较三家航司' },
+      { id: 'c3d4', title: '订酒店', status: 'done', at: 0, detail: '' },
+    ] }))
     expect(board()).toContain('#a1b2 working "查机票" (worker w1)')
     expect(board()).not.toContain('订酒店')
     expect(board()).toContain('1 done task stays on the board.')

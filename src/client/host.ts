@@ -49,10 +49,6 @@ export interface RemoteResultLike<T> {
 export interface CatalogModel {
   readonly id: string
   readonly name?: string
-  readonly reasoning?: {
-    readonly efforts: readonly { readonly id: string; readonly name: string }[]
-    readonly defaultEffort?: string
-  }
 }
 
 /** One provider group of the catalog. */
@@ -60,25 +56,6 @@ export interface CatalogGroup {
   readonly id: string
   readonly name?: string
   readonly models: readonly CatalogModel[]
-}
-
-/** One conversation's model, effort included. */
-export interface ModelSelectionLike {
-  readonly provider: string
-  readonly model: string
-  readonly reasoningEffort?: string
-}
-
-/** One conversation's model choice, shared with its composer (`ModelDirectory` of `@deepseek-ai/dsh-client-ui-model-selection`). */
-export interface ModelDirectoryLike {
-  readonly store: Observable<{ readonly current: ModelSelectionLike | null; readonly groups: readonly CatalogGroup[] }>
-  load(): Promise<unknown>
-  select(selection: ModelSelectionLike): Promise<{ readonly ok: boolean }>
-}
-
-/** `ctx.modelDirectories`. */
-export interface ModelDirectoriesLike {
-  directoryFor(sessionId: string): ModelDirectoryLike
 }
 
 /** One page of a workspace file (`WorkspaceFileText`). */

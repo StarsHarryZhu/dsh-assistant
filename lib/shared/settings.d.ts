@@ -192,7 +192,7 @@ export declare const BOARD_ACTIONS: readonly ["ignore", "archive", "unarchive", 
 export interface BoardRequest {
     readonly personId: string;
     readonly action: (typeof BOARD_ACTIONS)[number];
-    /** The task's id in `tasks.md`. */
+    /** The task's id in `tasks.json`. */
     readonly taskId: string;
     readonly nonce: string;
 }
@@ -290,3 +290,10 @@ export declare function readWechatStates(value: unknown): Record<string, WechatS
  * @returns a single path segment, never empty and never "." or "..".
  */
 export declare function folderName(name: string): string;
+/** A deletion is tied to the confirmed conversation. The page never supplies a filesystem path. */
+export interface RemovalRequest {
+    readonly personId: string;
+    readonly sessionId: string;
+    readonly nonce: string;
+}
+export declare function readRemovalRequest(value: unknown): RemovalRequest | undefined;

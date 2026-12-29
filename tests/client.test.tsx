@@ -5,6 +5,7 @@
  * assistant page renders with real React over fake host services.
  */
 
+import { writeTasks, parseTasks } from '../src/shared/tasks.ts'
 import { writeSchedule } from '../src/shared/schedule-store.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -227,8 +228,8 @@ describe('the browser half', () => {
     expect(screen.queryByLabelText('助理的名字')).toBeNull()
   })
 
-  it('opens an export request for the assistant in the header', async () => {
-    const { form, mutations } = fakeForm({ people: [mom] })
+  it('exports the current assistant from settings, just left of delete, never from the title menu', async () => {
+    const { form, mutations } = fakeForm({ people: [{ id: 'other', name: '小星', cwd: '/other', sessionId: 's-other' }, mom] })
     const workspace = fakeWorkspace('/downloads')
     const selectPanel = vi.fn()
     const { find } = loadMom(form, { uiWorkspace: workspace.uiWorkspace, layout: { selectPanel } })
@@ -237,10 +238,15 @@ describe('the browser half', () => {
     const { unmount } = render(<Switcher sessionId={mom.sessionId} />)
     fireEvent.click(screen.getByRole('button', { name: '切换助理' }))
     const actions = screen.getAllByRole('menuitem').map(item => item.textContent?.trim())
-    expect(actions).toEqual(['＋ 新建助理', '导入助理', '导出助理'])
-    fireEvent.click(screen.getByRole('menuitem', { name: '导出助理' }))
-    expect(selectPanel).toHaveBeenCalledWith('dsh-assisstant')
+    expect(actions).toEqual(['＋ 新建助理', '导入助理'])
     unmount()
+    const Settings = find('conversation.view', 'dsh-assisstant-settings')
+    const settings = render(<Settings sessionId={mom.sessionId} />)
+    const button = screen.getByRole('button', { name: '导出助理' })
+    expect(button.nextElementSibling).toBe(screen.getByRole('button', { name: '删除这个助理' }))
+    fireEvent.click(button)
+    expect(selectPanel).toHaveBeenCalledWith('dsh-assisstant')
+    settings.unmount()
     render(<Page />)
     await act(async () => { fireEvent.click(screen.getByText('选择文件夹…')) })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '导出助理' })) })
@@ -571,10 +577,21 @@ describe('the browser half', () => {
     const Tab = find('conversation.view', 'dsh-assisstant-settings')
     render(<Tab sessionId="s-mom" />)
     fireEvent.click(screen.getByText('删除这个助理'))
-    expect(screen.getByText('删除助理「阿福」后，它的对话不再出现在菜单里，工作区里的文件会保留。确定删除吗？')).toBeTruthy()
+    expect(screen.getByText(/清除微信收件箱.*历史备份.*assistant-readme.md/u)).toBeTruthy()
+    fireEvent.click(screen.getByText('取消'))
+    expect(mutations).toHaveLength(0)
+    fireEvent.click(screen.getByText('删除这个助理'))
     await act(async () => { fireEvent.click(screen.getByText('删除')) })
+    const request = () => form.getSnapshot().value.removalRequest as { nonce: string }
+    expect(request()).toEqual({ personId: 'mom', sessionId: 's-mom', nonce: expect.any(String) })
+    expect(workspace.archived).toEqual([])
+    await act(async () => { await form.mutate([{ op: 'set', path: ['removalResult'], value: { nonce: request().nonce, error: '权限不足' } }]) })
+    expect(screen.getByRole('alert').textContent).toContain('权限不足')
+    expect(peopleOf(form)).toEqual([mom])
+    await act(async () => { fireEvent.click(screen.getByText('删除')) })
+    await act(async () => { await form.mutate([{ op: 'set', path: ['people'], value: [] },
+      { op: 'set', path: ['removalResult'], value: { nonce: request().nonce } }]) })
     expect(workspace.archived).toEqual(['s-mom'])
-    expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([])
     expect(selected.at(-1)).toBe('dsh-assisstant')
   })
 
@@ -652,11 +669,11 @@ describe('the browser half', () => {
   })
 
   it('builds absolute local file paths and refuses missing roots and path traversal', () => {
-    expect(workspacePath('/测试 目录/', '.assistant/tasks.md')).toBe('/测试 目录/.assistant/tasks.md')
-    expect(workspacePath('/', '.assistant/tasks.md')).toBe('/.assistant/tasks.md')
-    expect(workspacePath('C:\\Users\\Work', '.assistant/tasks.md')).toBe('C:\\Users\\Work\\.assistant\\tasks.md')
-    expect(workspacePath(undefined, '.assistant/tasks.md')).toBeUndefined()
-    expect(workspacePath('relative', '.assistant/tasks.md')).toBeUndefined()
+    expect(workspacePath('/测试 目录/', '.assistant/tasks.json')).toBe('/测试 目录/.assistant/tasks.json')
+    expect(workspacePath('/', '.assistant/tasks.json')).toBe('/.assistant/tasks.json')
+    expect(workspacePath('C:\\Users\\Work', '.assistant/tasks.json')).toBe('C:\\Users\\Work\\.assistant\\tasks.json')
+    expect(workspacePath(undefined, '.assistant/tasks.json')).toBeUndefined()
+    expect(workspacePath('relative', '.assistant/tasks.json')).toBeUndefined()
     expect(workspacePath('/w', '.assistant/temp/../../elsewhere.png')).toBeUndefined()
   })
 
@@ -748,7 +765,7 @@ describe('the browser half', () => {
     expect((screen.getByDisplayValue('工作区写入') as HTMLSelectElement).disabled).toBe(false)
     expect((screen.getByDisplayValue('关闭（保持原会话）') as HTMLSelectElement).disabled).toBe(true)
     for (const label of ['名称备注', '当前工作区', 'Agent 预设', '私聊准入']) expect(screen.queryByText(label)).toBeNull()
-    expect(screen.getAllByDisplayValue('跟对话输入框的选择一致')).toHaveLength(2)
+    expect(screen.queryByDisplayValue('跟对话输入框的选择一致')).toBeNull()
     expect(screen.getByText('✕ 登录有效：已过期')).toBeTruthy()
 
     await act(async () => { fireEvent.change(screen.getByDisplayValue('排队发送'), { target: { value: 'steer' } }) })
@@ -789,77 +806,16 @@ describe('the browser half', () => {
     expect((mutations.at(-1)?.ops[0] as { value: unknown[] }).value).toEqual([{ ...person, settings: { watchdogStallMinutes: 5, sandboxMode: 'read-only' } }])
   })
 
-  it('shows the model picker once a conversation that was still binding is ready', async () => {
-    const snapshot = { current: { provider: 'p', model: 'a' }, groups: [{ id: 'p', name: 'P', models: [{ id: 'a', name: 'A' }] }] }
-    const directory = {
-      store: { subscribe: () => () => undefined, getSnapshot: () => snapshot },
-      load: async () => undefined,
-      select: async () => ({ ok: true }),
-    }
-    let bound = false
-    const { form } = fakeForm({
-      people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }],
-      wechatState: { mom: { status: 'bound', user: 'wx', updatedAt: 1 } },
-    })
-    const fake = fakeSessions()
-    const directoryFor = () => {
-      if (!bound) throw new Error('resolved no scope')
-      return directory
-    }
-    const { find } = loadClient(form, { sessions: fake.sessions, modelDirectories: { directoryFor } })
-    fake.show('s-mom')
+  it('shows permission in IM without requesting the composer model directory', () => {
+    const directoryFor = vi.fn()
+    const { form } = fakeForm({ people: [mom], wechatState: { mom: { status: 'bound', user: 'wx', updatedAt: 1 } } })
+    const { find } = loadMom(form, { modelDirectories: { directoryFor } })
     const Im = find('conversation.view', 'dsh-assisstant-im')
     render(<Im sessionId="s-mom" />)
-    expect(screen.getAllByDisplayValue('跟对话输入框的选择一致')).toHaveLength(2)
-    bound = true
-    expect(await screen.findByDisplayValue('A')).toBeTruthy()
-    expect(screen.queryByDisplayValue('跟对话输入框的选择一致')).toBeNull()
-  })
-
-  it('picks the model and effort through the directory the composer uses', async () => {
-    const efforts = [{ id: 'low', name: '低' }, { id: 'high', name: '高' }]
-    const groups = [{ id: 'p', name: 'P', models: [
-      { id: 'a', name: 'A', reasoning: { efforts, defaultEffort: 'low' } },
-      { id: 'b/x', name: 'B', reasoning: { efforts: [{ id: 'max', name: '最高' }], defaultEffort: 'max' } },
-      { id: 'c', name: 'C' },
-    ] }]
-    let snapshot: { current: Record<string, string> | null; groups: typeof groups } = { current: { provider: 'p', model: 'a', reasoningEffort: 'low' }, groups }
-    let listener = (): void => undefined
-    let accept = true
-    const selected: unknown[] = []
-    const directory = {
-      store: { subscribe: (next: () => void) => { listener = next; return () => undefined }, getSnapshot: () => snapshot },
-      load: async () => undefined,
-      select: async (selection: Record<string, string>) => {
-        selected.push(selection)
-        if (accept) {
-          snapshot = { ...snapshot, current: selection }
-          listener()
-        }
-        return { ok: accept }
-      },
-    }
-    const { form } = fakeForm({
-      people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }],
-      wechatState: { mom: { status: 'bound', user: 'wx', updatedAt: 1 } },
-    })
-    const fake = fakeSessions()
-    const { find } = loadClient(form, { sessions: fake.sessions, modelDirectories: { directoryFor: () => directory } })
-    fake.show('s-mom')
-    const Im = find('conversation.view', 'dsh-assisstant-im')
-    render(<Im sessionId="s-mom" />)
-    expect(screen.getByDisplayValue('A')).toBeTruthy()
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('低'), { target: { value: 'high' } }) })
-    expect(selected.at(-1)).toEqual({ provider: 'p', model: 'a', reasoningEffort: 'high' })
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('A'), { target: { value: 'p/b/x' } }) })
-    expect(selected.at(-1)).toEqual({ provider: 'p', model: 'b/x', reasoningEffort: 'max' })
-    expect(screen.getByDisplayValue('最高')).toBeTruthy()
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('B'), { target: { value: 'p/c' } }) })
-    expect(selected.at(-1)).toEqual({ provider: 'p', model: 'c' })
-    expect((screen.getByDisplayValue('这个模型没有推理等级') as HTMLSelectElement).disabled).toBe(true)
-    accept = false
-    await act(async () => { fireEvent.change(screen.getByDisplayValue('C'), { target: { value: 'p/a' } }) })
-    expect(screen.getByText('没有改成，请再试一次。')).toBeTruthy()
+    expect(screen.queryByLabelText('模型')).toBeNull()
+    expect(screen.queryByLabelText('推理等级')).toBeNull()
+    expect(screen.getByDisplayValue('工作区写入')).toBeTruthy()
+    expect(directoryFor).not.toHaveBeenCalled()
   })
 
   it('lets a number be emptied and retyped, and corrects it when the field is left', async () => {
@@ -1192,7 +1148,12 @@ describe('the task board', () => {
     { id: 'e5f6', title: '看牙医', kind: '日程', description: 'XX 口腔二楼 203，带医保卡', start: Date.parse('2026-12-10T06:00Z'), reminders: [] },
     { id: 'g7h8', title: '买新眼镜', kind: 'DDL', description: '先去验光', reminders: [] },
   ])
-  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 小帮手 session-w1 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 已完成\n\n- [#c7d8] 订酒店 · 小帮手 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
+  const TASKS = writeTasks([
+    { id: 'a1b2', title: '查一月去东京的机票', worker: 'session-w1', status: 'working', at: Date.parse('2026-12-07T03:05Z'), detail: '比较三家航司的直飞价格。' },
+    { id: 'k3f9', title: '整理十二月账单', status: 'todo', at: Date.parse('2026-12-07T03:00Z'), detail: '' },
+    { id: 'c7d8', title: '订酒店', worker: 'session-w0', status: 'done', at: Date.parse('2026-12-06T09:00Z'), detail: '' },
+    { id: 'z9y8', title: '旧的事', status: 'archived', at: Date.parse('2026-11-20T09:00Z'), detail: '' },
+  ])
 
   afterEach(() => {
     vi.useRealTimers()
@@ -1245,9 +1206,9 @@ describe('the task board', () => {
   })
 
   it('shows this month\'s calendar in the user\'s zone, from the conversation\'s workspace', async () => {
-    const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.md': TASKS })
+    const { files } = await openBoard({ 'schedule.json': SCHEDULE, 'profile.md': PROFILE, 'tasks.json': TASKS })
     expect(await screen.findByText('2026年12月')).toBeTruthy()
-    expect(files.reads).toEqual(['s-mom:/w/.assistant/schedule.json', 's-mom:/w/.assistant/tasks.md', 's-mom:/w/.assistant/profile.md'])
+    expect(files.reads).toEqual(['s-mom:/w/.assistant/schedule.json', 's-mom:/w/.assistant/tasks.json', 's-mom:/w/.assistant/profile.md'])
     expect(screen.getByText('14:00 看牙医')).toBeTruthy()
     expect(screen.getAllByText('19:00 钢琴课').length).toBeGreaterThan(0)
     expect(screen.getByText('12月7日 周一')).toBeTruthy()
@@ -1356,8 +1317,22 @@ describe('the task board', () => {
     expect(screen.getByText('2026年12月')).toBeTruthy()
   })
 
+  it('explains a pending migration or an invalid task file instead of displaying an empty board', async () => {
+    const { files } = await openBoard({ 'tasks.md': '待修复' })
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: '任务' })) })
+    expect(screen.getByRole('alert').textContent).toContain('tasks.md')
+    delete files.files['/w/.assistant/tasks.md']
+    files.files['/w/.assistant/tasks.json'] = '{'
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.getByRole('alert').textContent).toContain('tasks.json')
+    files.files['/w/.assistant/tasks.json'] = TASKS
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('查一月去东京的机票')).toBeTruthy()
+  })
+
   it('lists the tasks by status, retains legacy restore and delete actions without an archive button', async () => {
-    const { mutations } = await openBoard({ 'tasks.md': TASKS, 'profile.md': PROFILE })
+    const { mutations } = await openBoard({ 'tasks.json': TASKS, 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     expect(screen.getByText('查一月去东京的机票')).toBeTruthy()
     expect(screen.getByText('比较三家航司的直飞价格。')).toBeTruthy()
@@ -1385,7 +1360,7 @@ describe('the task board', () => {
     const release = vi.fn()
     const hold = vi.fn(() => release)
     const items = observable(new Map())
-    await openBoard({ 'tasks.md': TASKS }, { sessionPanelActivities: { items, hold, register: () => () => undefined } })
+    await openBoard({ 'tasks.json': TASKS }, { sessionPanelActivities: { items, hold, register: () => () => undefined } })
     chooseTab('任务')
     await screen.findByText('订酒店')
     expect(hold).toHaveBeenCalledWith('s-mom')
@@ -1403,12 +1378,12 @@ describe('the task board', () => {
   })
 
   it('offers 忽视 only on a failed task and refreshes it into Done with the original error', async () => {
-    const error = '## 报错\n\n- [#err1] 获取能力 · 员工 session-w2 · 报错 2026-12-07T03:00Z\n  错误：HTTP 403\n'
-    const { mutations, files } = await openBoard({ 'tasks.md': TASKS + error, 'profile.md': PROFILE })
+    const error = { id: 'err1', title: '获取能力', worker: 'session-w2', at: Date.parse('2026-12-07T03:00Z'), detail: '错误：HTTP 403' }
+    const { mutations, files } = await openBoard({ 'tasks.json': writeTasks([...parseTasks(TASKS), { ...error, status: 'error' }]), 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     const button = screen.getByRole('button', { name: '忽视' })
     expect(button.closest('.dsa-task-error')?.textContent).toContain('获取能力')
-    files.files['/w/.assistant/tasks.md'] = TASKS + error.replace('## 报错', '## 已完成').replace(' · 报错 ', ' · 忽视 ')
+    files.files['/w/.assistant/tasks.json'] = writeTasks([...parseTasks(TASKS), { ...error, status: 'done', ignored: true }])
     fireEvent.click(button)
     expect(mutations.at(-1)?.ops[0]).toMatchObject({ path: ['boardRequest'], value: { personId: 'mom', action: 'ignore', taskId: 'err1' } })
     expect((await screen.findByText('已忽视')).closest('.dsa-task-done')?.textContent).toContain('错误：HTTP 403')
@@ -1419,7 +1394,7 @@ describe('the task board', () => {
     const { files } = await openBoard({ 'profile.md': PROFILE })
     fireEvent.click(await screen.findByRole('tab', { name: '任务' }))
     expect(screen.getByText('还没有任务。助理把事情交给员工时，会记在这里。')).toBeTruthy()
-    files.files['/w/.assistant/tasks.md'] = TASKS
+    files.files['/w/.assistant/tasks.json'] = TASKS
     await act(async () => { vi.advanceTimersByTime(5000) })
     expect(await screen.findByText('查一月去东京的机票')).toBeTruthy()
   })
@@ -1441,7 +1416,14 @@ describe('the task board', () => {
 })
 
 describe('the tasks in the host\'s Session panel', () => {
-  const TASKS = '# 任务\n\n## 工作中\n\n- [#a1b2] 查一月去东京的机票 · 员工 session-worker-0001 · 更新 2026-12-07T03:05Z\n  比较三家航司的直飞价格。\n- [#b2c3] 比较保险 · 员工 session-w4 · 更新 2026-12-07T03:01Z\n\n## 未开始\n\n- [#k3f9] 整理十二月账单 · 更新 2026-12-07T03:00Z\n\n## 报错\n\n- [#e1e2] 下载发票 · 员工 session-w2 · 报错 2026-12-07T02:00Z\n  Error: 403\n\n## 已完成\n\n- [#c7d8] 订酒店 · 员工 session-w0 · 完成 2026-12-06T09:00Z\n\n## 已归档\n\n- [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z\n'
+  const TASKS = writeTasks([
+    { id: 'a1b2', title: '查一月去东京的机票', worker: 'session-worker-0001', status: 'working', at: Date.parse('2026-12-07T03:05Z'), detail: '比较三家航司的直飞价格。' },
+    { id: 'b2c3', title: '比较保险', worker: 'session-w4', status: 'working', at: Date.parse('2026-12-07T03:01Z'), detail: '' },
+    { id: 'e1e2', title: '下载发票', worker: 'session-w2', status: 'error', at: Date.parse('2026-12-07T02:00Z'), detail: 'Error: 403' },
+    { id: 'k3f9', title: '整理十二月账单', status: 'todo', at: Date.parse('2026-12-07T03:00Z'), detail: '' },
+    { id: 'c7d8', title: '订酒店', worker: 'session-w0', status: 'done', at: Date.parse('2026-12-06T09:00Z'), detail: '' },
+    { id: 'z9y8', title: '旧的事', status: 'archived', at: Date.parse('2026-11-20T09:00Z'), detail: '' },
+  ])
 
   type Observed = { getSnapshot(): readonly PanelActivityItem[]; subscribe(listener: () => void): () => void }
   type Activity = { id: string; order: number; showOnIsland: boolean; title: () => string; observe: (sessionId: string) => Observed }
@@ -1495,12 +1477,12 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('shares a single task poll across the mounted board and all sidebar sections', async () => {
-    const { registered, files, find } = panel({ 'tasks.md': TASKS })
+    const { registered, files, find } = panel({ 'tasks.json': TASKS })
     const { stop } = observeAll(registered, 's-mom')
     const Board = find('conversation.view', 'dsh-assisstant-board')
     const ui = render(<Board sessionId="s-mom" />)
     await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
-    expect(files.reads.filter(name => name.endsWith('tasks.md'))).toHaveLength(3)
+    expect(files.reads.filter(name => name.endsWith('tasks.json'))).toHaveLength(3)
     ui.unmount()
     stop()
     const reads = files.reads.length
@@ -1509,10 +1491,10 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('puts each task in its status\'s section, archived ones in none, from one reading of the file', async () => {
-    const { registered, files } = panel({ 'tasks.md': TASKS })
+    const { registered, files } = panel({ 'tasks.json': TASKS })
     const { observed } = observeAll(registered, 's-mom')
     await vi.waitFor(() => { expect(observed.working?.getSnapshot()).toHaveLength(2) })
-    expect(files.reads).toEqual(['s-mom:/w/.assistant/tasks.md'])
+    expect(files.reads).toEqual(['s-mom:/w/.assistant/tasks.json'])
     const ids = (status: string) => observed[status]?.getSnapshot().map(item => item.id)
     expect([ids('working'), ids('todo'), ids('error'), ids('done')]).toEqual([['a1b2', 'b2c3'], ['k3f9'], ['e1e2'], ['c7d8']])
     expect(observed.working?.getSnapshot()[0]).toEqual({
@@ -1528,7 +1510,7 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('opens the worker through its native action, matching the full id within this assistant only', async () => {
-    const { registered, items, subscribe, stopLinks } = panel({ 'tasks.md': TASKS.replace('比较保险', '查一月去东京的机票') })
+    const { registered, items, subscribe, stopLinks } = panel({ 'tasks.json': TASKS.replace('比较保险', '查一月去东京的机票') })
     const open = vi.fn()
     const worker = (id: string): WorkerRow => ({ id, action: { kind: 'goto', onClick: () => open(id) } })
     items.set(new Map([
@@ -1552,7 +1534,7 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('follows late and removed worker links, ignoring timing changes, expand actions and its own notifications', async () => {
-    const { registered, items, files } = panel({ 'tasks.md': TASKS })
+    const { registered, items, files } = panel({ 'tasks.json': TASKS })
     const { observed, stop } = observeAll(registered, 's-mom')
     await vi.waitFor(() => { expect(observed.working.getSnapshot()).toHaveLength(2) })
     const changed = vi.fn()
@@ -1579,21 +1561,21 @@ describe('the tasks in the host\'s Session panel', () => {
   })
 
   it('does not attach a worker listener if the panel closed before the file arrived', async () => {
-    const { registered, subscribe } = panel({ 'tasks.md': TASKS })
+    const { registered, subscribe } = panel({ 'tasks.json': TASKS })
     observeAll(registered, 's-mom').stop()
     await vi.advanceTimersByTimeAsync(0)
     expect(subscribe).not.toHaveBeenCalled()
   })
 
   it('follows the file while the panel holds the session, and stops reading when it lets go', async () => {
-    const { registered, files } = panel({ 'tasks.md': TASKS })
+    const { registered, files } = panel({ 'tasks.json': TASKS })
     const { observed, stop } = observeAll(registered, 's-mom')
     await vi.waitFor(() => { expect(observed.working?.getSnapshot()).toHaveLength(2) })
     const before = observed.working?.getSnapshot()
     await vi.advanceTimersByTimeAsync(5000)
     expect(observed.working?.getSnapshot()).toBe(before)
     expect(files.reads).toHaveLength(2)
-    files.files['/w/.assistant/tasks.md'] = '# 任务\n\n## 工作中\n\n- [#n1n2] 新的活 · 更新 2026-12-07T04:00Z\n'
+    files.files['/w/.assistant/tasks.json'] = writeTasks([{ id: 'n1n2', title: '新的活', status: 'working', at: Date.parse('2026-12-07T04:00Z'), detail: '' }])
     await vi.advanceTimersByTimeAsync(5000)
     expect(observed.working?.getSnapshot().map(item => item.id)).toEqual(['n1n2'])
     expect(observed.done?.getSnapshot()).toEqual([])

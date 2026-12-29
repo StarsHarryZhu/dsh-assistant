@@ -12,7 +12,7 @@
  *   both apart from installed ones;
  * - titles each assistant conversation with its assistant's name;
  * - polls the RMB balance of the DeepSeek account;
- * - carries out the task board's requests (ignore, restore, delete) on `tasks.md`;
+ * - carries out the task board's requests (ignore, restore, delete) on `tasks.json`;
  * - runs the page's WeChat requests against its im-robot and stores each binding
  *   state for the page to draw;
  * - runs each assistant's heartbeat, and removes the automation tasks earlier
@@ -28,13 +28,14 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context, EventOptions, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
+import { preferences, storedSettings, COMPACT_RATIO_RANGE, DEFAULTS, DEFAULT_WORKER_MODELS, PLUGIN_ID, PRESET_ID, WORKER_PRESET_ID, assistantSettings, readBoardRequest, readPeople, readRemovalRequest, readWorkerModels, readWechatRequest, readWechatStates } from './shared/settings.ts'
 import type { Person, WechatState, WorkerModel } from './shared/settings.ts'
 import { DEFAULT_PEAK_HOURS, parsePeakHours, peakSpanAt } from './shared/peak.ts'
 import { queryBalance } from './host/balance.ts'
 import { readArchiveRequest } from './shared/archive.ts'
 import type { ArchiveResult } from './shared/archive.ts'
 import { exportWorkspace, importWorkspace } from './host/workspace-zip.ts'
+import { clearAssistantRecords, removalWorkspace } from './host/removal.ts'
 import { BoardRequests } from './host/board.ts'
 import type { BalanceState } from './host/balance.ts'
 import { pruneOldFiles, wechatFolder } from './host/inbox.ts'
@@ -102,6 +103,8 @@ export interface Config {
   folderConflicts: Volatile<Record<string, string>>
   wechatRequest: Volatile<unknown>
   wechatState: Volatile<Record<string, unknown>>
+  removalRequest: Volatile<unknown>
+  removalResult: Volatile<unknown>
   boardRequest: Volatile<unknown>
   archiveRequest: Volatile<unknown>
   archiveResult: Volatile<unknown>
@@ -132,6 +135,8 @@ export const Config: z<Config> = z.object({
   people: z.array(z.any()).default([]).description('The assistant list (managed by the assistant page)').volatile(),
   wechatRequest: z.any().description('The assistant page\'s latest WeChat request').volatile(),
   wechatState: z.dict(z.any()).default({}).description('WeChat binding states (written by the host)').volatile(),
+  removalRequest: z.any().description('Confirmed assistant removal').volatile(),
+  removalResult: z.any().description('Result of removing the assistant').volatile(),
   boardRequest: z.any().description('The task board\'s latest request').volatile(),
   archiveRequest: z.any().description('The assistant page\'s latest ZIP request').volatile(),
   archiveResult: z.any().description('The host\'s latest ZIP result').volatile(),
@@ -199,7 +204,9 @@ export function apply(ctx: Context, config: Config): void {
   const writer = new SettingsWriter(() => host.get('settings'), PLUGIN_ID, warn, run => outsideTransactions(host.get('hmr'))(run))
 
   let people = storedPeople()
-  const personForSession = (sessionId?: string): Person | undefined => sessionId === undefined ? undefined : people.find(person => person.sessionId === sessionId)
+  let removing: string | undefined
+  const activePeople = () => removing === undefined ? people : people.filter(person => person.id !== removing)
+  const personForSession = (sessionId?: string): Person | undefined => sessionId === undefined ? undefined : activePeople().find(person => person.sessionId === sessionId)
   const settings = (sessionId?: string) => assistantSettings(personForSession(sessionId))
   const selections = () => people.map(person => {
     const { workerModels, offPeakWork } = assistantSettings(person)
@@ -259,7 +266,7 @@ export function apply(ctx: Context, config: Config): void {
 
   const service: AssistantService = {
     settings,
-    people: () => people,
+    people: activePeople,
     personForSession,
     balance: sessionId => balances.get(personForSession(sessionId)?.id ?? '') ?? balance,
     refreshBalance: sessionId => refreshBalance(sessionId === undefined ? people : people.filter(person => person.sessionId === sessionId)),
@@ -407,10 +414,11 @@ export function apply(ctx: Context, config: Config): void {
 
   // ---- workspace ZIP import and export ----
   let archiveNonce = readArchiveRequest(live(config?.archiveRequest))?.nonce
-  let archiveQueue = Promise.resolve()
+  // Serialize ZIP transfers with deletion so neither sees a half-cleaned workspace.
+  let workspaceQueue = Promise.resolve()
   const handleArchive = (): Promise<void> => {
     const request = readArchiveRequest(live(config?.archiveRequest))
-    if (request === undefined || request.nonce === archiveNonce) return archiveQueue
+    if (request === undefined || request.nonce === archiveNonce) return workspaceQueue
     const { nonce, folder } = request
     archiveNonce = nonce
     const run = async (): Promise<void> => {
@@ -448,8 +456,8 @@ export function apply(ctx: Context, config: Config): void {
       }
       await writer.write(() => ({ archiveResult: result }))
     }
-    archiveQueue = archiveQueue.then(run, run)
-    return archiveQueue
+    workspaceQueue = workspaceQueue.then(run, run)
+    return workspaceQueue
   }
 
   // ---- WeChat ----
@@ -465,7 +473,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   const link = new WechatLink({
     robot: () => robot,
-    people: () => people,
+    people: activePeople,
     writeState,
     readState: personId => wechatStates()[personId],
     warn,
@@ -490,7 +498,7 @@ export function apply(ctx: Context, config: Config): void {
   /** Give each bound account its assistant's options; an account not logged in has none to change. */
   const pushRobotOptions = (): void => {
     const states = wechatStates()
-    for (const person of people) {
+    for (const person of activePeople()) {
       if (states[person.id]?.status !== 'bound') continue
       background('WeChat options', () => robot?.setBindingOptions(person.id, robotOptions(person)))
     }
@@ -531,8 +539,45 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
 
+  // A stored request is never replayed at startup. Ordinary configuration removals do not touch disk.
+  let removalNonce = readRemovalRequest(live(config?.removalRequest))?.nonce
+  const handleRemoval = (): Promise<void> => {
+    const request = readRemovalRequest(live(config?.removalRequest))
+    if (!request || request.nonce === removalNonce) return workspaceQueue
+    const { personId, nonce } = request
+    removalNonce = nonce
+    const run = async (): Promise<void> => {
+      try {
+        const cwd = removalWorkspace(storedPeople(), request)
+        removing = personId
+        await link.forget(personId, true)
+        // SettingsWriter retries nested transactions. Never run the destructive step twice.
+        let cleared = false
+        await writer.write(() => {
+          const current = storedPeople()
+          if (!cleared) {
+            clearAssistantRecords(current, request, cwd)
+            cleared = true
+          } else if (removalWorkspace(current, request) !== cwd) {
+            throw new Error('工作区已变更，请重新打开设置。')
+          }
+          return { people: current.filter(person => person.id !== personId), removalResult: { nonce } }
+        })
+        if (storedPeople().some(person => person.id === personId)) throw new Error('无法保存助理列表。')
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        warn('Assistant removal failed: ' + reason)
+        await writer.write(() => ({ removalResult: { nonce, error: reason } }))
+      } finally {
+        removing = undefined
+      }
+    }
+    workspaceQueue = workspaceQueue.then(run, run)
+    return workspaceQueue
+  }
+
   // ---- the task board's requests ----
-  const board = new BoardRequests({ people: () => people, warn })
+  const board = new BoardRequests({ people: activePeople, warn })
   board.seen(readBoardRequest(live(config?.boardRequest)))
 
   // A QR code or a scan in progress cannot survive a restart.
@@ -648,7 +693,7 @@ export function apply(ctx: Context, config: Config): void {
   }) as never)
   const heartbeat = new Heartbeat({
     now: Date.now,
-    people: () => people,
+    people: activePeople,
     zoneFor: person => zoneOfFolder(person.cwd),
     read: readOptionalText,
     running: runningNow,
@@ -739,14 +784,19 @@ export function apply(ctx: Context, config: Config): void {
       return windows === undefined || peakSpanAt(windows, at) === undefined
     },
     start: async (preferred, run, models) => {
-      const person = people.find(entry => entry.id === preferred)
+      const person = activePeople().find(entry => entry.id === preferred)
       if (person?.sessionId === undefined || person.cwd === undefined || !subagents.running) return undefined
+      const stillActive = (): boolean => {
+        const current = personForSession(person.sessionId)
+        return current?.id === person.id && current.cwd === person.cwd
+      }
       const resolved = await host.get('sessionController')?.resolveAgent(person.sessionId)
-      if (resolved === undefined || !('agent' in resolved)) return undefined
+      if (resolved === undefined || !('agent' in resolved) || !stillActive()) return undefined
       const worker = await subagents.startWorker(resolved.agent, run)
       // A research worker may have entered the catalog during a delegation.
       // Its report is consumed here, so it cannot be a parallel sibling.
       replies.removeWorker(resolved.agent.session, worker)
+      if (!stillActive()) return worker
       // The worker runs now: nothing after this may lose it.
       try {
         const store = workspaceStore(person.cwd)
@@ -814,7 +864,7 @@ export function apply(ctx: Context, config: Config): void {
   host.on('loader/volatile-update', guarded(warn, 'settings update', () => {
     const next = storedPeople()
     for (const person of removedPeople(people, next)) {
-      background('WeChat unbinding', () => link.forget(person.id))
+      if (person.id !== removing) background('WeChat unbinding', () => link.forget(person.id))
       heartbeat.forget(person.id)
       balances.delete(person.id)
       if (person.sessionId !== undefined) {
@@ -840,6 +890,7 @@ export function apply(ctx: Context, config: Config): void {
     background('WeChat request', () => link.handle(readWechatRequest(live(config?.wechatRequest))))
     background('task board request', () => { board.handle(readBoardRequest(live(config?.boardRequest))) })
     background('workspace ZIP request', handleArchive)
+    background('assistant removal', handleRemoval)
     pushRobotOptions()
   }) as never)
   ctx.inject(['sessionController', 'settings'], () => { background('assistant list', reconcile) })

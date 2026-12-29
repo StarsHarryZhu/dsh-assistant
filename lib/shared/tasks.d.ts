@@ -1,16 +1,7 @@
 /**
- * The task board's file, `tasks.md`: the work the assistant hands to workers,
- * and read by the task board. The assistant adds its tasks and names the worker
- * of each; whether a task is working, done, or failed the host follows from
- * that worker (the user's choice, 2026-12-11). The user reads it, so the format words are
- * Chinese and titles and details are in the user's own words.
- *
- * Line format, one section per status:
- * `- [#a1b2] 标题 · 员工 session-… · 更新 2026-12-07T10:05Z`, a done task
- * ending `· 完成 <UTC>` instead, a failed one `· 报错 <UTC>`, and a failure
- * the user dismissed `· 忽视 <UTC>`. Archiving keeps the marker. Details are lines
- * indented by two spaces. The id is the host's, four lowercase letters and
- * digits; the board refers to a task by it.
+ * Versioned task board shared by the host and the conversation views.
+ * The assistant supplies the wording and worker. The host follows that
+ * worker's lifecycle and stores timestamps as UTC epoch milliseconds.
  * @module dsh-assisstant/shared/tasks
  */
 /** Where a task stands. Only the user archives, and only what is done or failed. */
@@ -35,29 +26,14 @@ export interface Task {
 }
 /** The longest detail a task keeps, in characters. */
 export declare const MAX_TASK_DETAIL = 600;
-/** Each status's section heading, in file order. */
-export declare const TASK_SECTIONS: readonly (readonly [TaskStatus, string])[];
-/** @returns the text on one line, with the field separator taken out. */
+/** Keep the user's wording on one line. */
 export declare function taskTitle(text: string): string;
 /** @returns the detail's lines, trimmed, blank ones dropped, cut to the limit. */
 export declare function taskDetail(text: string): string;
-/**
- * Parse `tasks.md`.
- * @param text - the file, or undefined when there is none.
- * @returns every well-formed task, in file order; other lines are skipped.
- */
+/** A missing file starts empty. An invalid or newer file must never be overwritten. */
+export declare function decodeTasks(text: string | undefined): Task[] | undefined;
+/** Display-only callers can still render the conversation when the file is damaged. */
 export declare function parseTasks(text: string | undefined): Task[];
-/**
- * Remove only expired entries and their indented detail lines from Done.
- * Keep other sections and unrecognized text verbatim during unattended cleanup.
- * @returns the edited text, or undefined when no write is needed.
- */
-export declare function pruneCompletedTasks(text: string | undefined, days: number, now: number): string | undefined;
-/**
- * Write `tasks.md`: every section, newest first within each.
- * @param tasks - the tasks.
- * @returns the file.
- */
 export declare function writeTasks(tasks: readonly Task[]): string;
 /**
  * @param taken - the ids in use.

@@ -9,6 +9,7 @@ import { writeSchedule } from '../shared/schedule-store.ts'
 import { FolderLayout, ensureAssistantFolder, legacyDdl, moveIntoAssistantFolder } from './assistant-folder.ts'
 import { readOptionalText } from './files.ts'
 import { itemsFromDdl, scheduleForChange } from './records/calendar.ts'
+import { migrateTasks } from './task-migration.ts'
 import { workspaceStore } from './records/store.ts'
 
 /** Retry safely even if the schedule was committed just before an interruption. */
@@ -51,12 +52,17 @@ export class WorkspaceMigration {
     const { cwd, id } = person
     if (cwd === undefined) return
     ensureAssistantFolder(cwd)
-    if (!this.layout.pending(id) || !lstatSync(join(cwd, ASSISTANT_FOLDER), { throwIfNoEntry: false })?.isDirectory()) return
-    if (person.sessionId !== undefined) {
+    if (!lstatSync(join(cwd, ASSISTANT_FOLDER), { throwIfNoEntry: false })?.isDirectory()) return
+    if (this.layout.pending(id) && person.sessionId !== undefined) {
       const { kept } = moveIntoAssistantFolder(cwd)
       if (kept.length) this.warn(`Left conflicting workspace files in place for ${person.name}: ${kept.join(', ')}`)
       migrateSchedule(cwd, () => this.beforeImport(person))
     }
     this.layout.mark(id)
+    try {
+      migrateTasks(cwd)
+    } catch (error) {
+      this.warn('Could not migrate the task board of ' + person.name + ': ' + String(error))
+    }
   }
 }

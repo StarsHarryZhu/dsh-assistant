@@ -6,7 +6,7 @@
  * `sessionPanelActivities` service. A section with no task is not drawn, and
  * any session but an assistant conversation reports none.
  *
- * The sections share one reading of `tasks.md`, done as the task board does it,
+ * The sections share one reading of `tasks.json`, done as the task board does it,
  * through the host's workspace file service, again every few seconds while the
  * panel holds the session. Archived tasks stay out. Each status takes the
  * panel's nearest one for its icon: working runs, not started waits, failed
@@ -42,7 +42,7 @@ export const TASK_GROUPS: readonly { readonly status: GroupStatus; readonly id: 
 const NONE: readonly PanelActivityItem[] = []
 
 /**
- * The panel's rows for one status of `tasks.md`.
+ * The panel's rows for one status of `tasks.json`.
  * @param text - the file, or undefined when there is none.
  * @param status - the section's status.
  * @param links - the host's navigation actions by full worker session id.
@@ -75,7 +75,7 @@ export interface TaskActivityDeps {
   readonly files: BoardFiles
 }
 
-/** One session's `tasks.md` as last read, shared by the sections. */
+/** One session's `tasks.json` as last read, shared by the sections. */
 interface Reader {
   /** Whether a reading has finished; until then the sections show nothing. */
   loaded: boolean

@@ -213,7 +213,7 @@ export const BOARD_ACTIONS = ['ignore', 'archive', 'unarchive', 'delete'] as con
 export interface BoardRequest {
   readonly personId: string
   readonly action: (typeof BOARD_ACTIONS)[number]
-  /** The task's id in `tasks.md`. */
+  /** The task's id in `tasks.json`. */
   readonly taskId: string
   readonly nonce: string
 }
@@ -538,4 +538,20 @@ export function readWechatStates(value: unknown): Record<string, WechatState> {
 export function folderName(name: string): string {
   const cleaned = name.replace(/[/\\:*?"<>|\u0000-\u001F]/gu, '-').trim()
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'untitled' : cleaned
+}
+
+/** A deletion is tied to the confirmed conversation. The page never supplies a filesystem path. */
+export interface RemovalRequest {
+  readonly personId: string
+  readonly sessionId: string
+  readonly nonce: string
+}
+
+export function readRemovalRequest(value: unknown): RemovalRequest | undefined {
+  if (!value || typeof value !== 'object') return
+  const record = value as Record<string, unknown>
+  const personId = text(record.personId)
+  const sessionId = text(record.sessionId)
+  const nonce = text(record.nonce)
+  if (personId && sessionId && nonce && /^[a-z0-9]{12}$/iu.test(nonce)) return { personId, sessionId, nonce }
 }

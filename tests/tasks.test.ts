@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { legacyTasks } from '../src/host/task-migration.ts'
 import { BoardRequests } from '../src/host/board.ts'
 import { boardAction, editTasks, followWorker, openTasksText } from '../src/host/records/tasks.ts'
 import type { WorkState } from '../src/host/records/tasks.ts'
@@ -20,7 +21,7 @@ import { own } from './helpers.ts'
 
 const NOW = Date.parse('2026-12-07T15:00:00Z')
 
-const FILE = `# 任务
+const LEGACY = `# 任务
 
 > 助理维护：交给员工的工作。已完成的任务按助理设置保留，也可以在「任务看板」里删除。
 
@@ -46,13 +47,15 @@ const FILE = `# 任务
 - [#z9y8] 旧的事 · 完成 2026-11-20T09:00Z
 `
 
+const FILE = writeTasks(legacyTasks(LEGACY))
+
 /** @returns a number source that walks through the given values. */
 function sequence(...values: number[]): () => number {
   let index = 0
   return () => values[index++ % values.length] as number
 }
 
-describe('tasks.md', () => {
+describe('tasks.json', () => {
   it('reads every section, with workers and details', () => {
     const tasks = parseTasks(FILE)
     expect(tasks.map(task => [task.id, task.status])).toEqual([['a1b2', 'working'], ['k3f9', 'todo'], ['c7d8', 'done'], ['z9y8', 'archived']])
@@ -65,16 +68,23 @@ describe('tasks.md', () => {
     expect(writeTasks(parseTasks(FILE))).toBe(FILE)
   })
 
-  it('reads the 小帮手 that earlier versions wrote for 员工, and writes 员工', () => {
-    const old = FILE.replaceAll(' · 员工 ', ' · 小帮手 ').replace('交给员工的工作', '交给小帮手的工作')
-    expect(parseTasks(old)).toEqual(parseTasks(FILE))
-    expect(writeTasks(parseTasks(old))).toBe(FILE)
+  it('imports earlier worker names and preserves the full precision of new timestamps', () => {
+    const old = LEGACY.replaceAll(' · 员工 ', ' · 小帮手 ').replace('交给员工的工作', '交给小帮手的工作')
+    expect(legacyTasks(old)).toEqual(parseTasks(FILE))
+    expect(JSON.parse(FILE)).toEqual({ version: 1, items: parseTasks(FILE) })
+    const current = { ...parseTasks(FILE)[0]!, at: NOW + 999, title: '查 · 机票' }
+    expect(parseTasks(writeTasks([current]))).toEqual([current])
   })
 
-  it('skips what is not a task, a task outside a section, and a repeated id', () => {
-    const text = '- [#aaaa] 不在任何一节 · 更新 2026-12-07T10:00Z\n## 工作中\n- [#bbbb] 好的 · 更新 2026-12-07T10:00Z\n- [#bbbb] 重复的 · 更新 2026-12-07T10:00Z\n  不属于任何任务\n- 随手写的一行\n- [#cccc] 时间不对 · 更新 明天\n## 别的\n- [#dddd] 别的节 · 更新 2026-12-07T10:00Z\n'
-    expect(parseTasks(text).map(task => task.title)).toEqual(['好的'])
-    expect(parseTasks(text)[0]?.detail).toBe('')
+  it('refuses to overwrite malformed data, newer versions, unknown fields or duplicate ids', () => {
+    const task = parseTasks(FILE)[0]!
+    for (const text of ['{', '', LEGACY, JSON.stringify({ version: 2, items: [] }),
+      ...[[task, task], [{ ...task, status: 'stale' }], [{ ...task, newField: 1 }], [{ ...task, at: null }]]
+        .map(items => JSON.stringify({ version: 1, items }))]) {
+      expect(parseTasks(text)).toEqual([])
+      expect(() => editTasks(text, { action: 'add', title: 'new' }, NOW)).toThrow(/tasks.json/u)
+      expect(() => boardAction(text, 'delete', task.id)).toThrow(/tasks.json/u)
+    }
     expect(parseTasks(undefined)).toEqual([])
   })
 
@@ -84,8 +94,8 @@ describe('tasks.md', () => {
     expect(text.indexOf('new1')).toBeLessThan(text.indexOf('old1'))
   })
 
-  it('keeps titles on one line without the field separator, and details within their limit', () => {
-    expect(taskTitle('  查 · 机票\n下周 ')).toBe('查 - 机票 下周')
+  it('keeps titles on one line including punctuation, and details within their limit', () => {
+    expect(taskTitle('  查 · 机票\n下周 ')).toBe('查 · 机票 下周')
     expect(taskDetail('  第一行 \n\n  第二行\n')).toBe('第一行\n第二行')
     const long = taskDetail('字'.repeat(MAX_TASK_DETAIL + 50))
     expect([...long]).toHaveLength(MAX_TASK_DETAIL)
@@ -126,7 +136,7 @@ describe('the assistant\'s edits', () => {
     expect(late.ok && late.task.status).toBe('done')
     const failed = editTasks(FILE, { action: 'change', match: 'k3f9', worker: 'session-bad', detail: '整理账单' }, NOW, undefined, stateOf)
     expect(failed.ok && failed.task).toMatchObject({ status: 'error', detail: '整理账单\n错误：员工出错了，没有做完。' })
-    expect(failed.ok && failed.text).toContain('## 报错\n\n- [#k3f9] 整理十二月账单 · 员工 session-bad · 报错 2026-12-07T15:00Z')
+    expect(failed.ok && parseTasks(failed.text).find(task => task.id === 'k3f9')).toEqual(failed.ok && failed.task)
     const back = editTasks(failed.ok ? failed.text : '', { action: 'change', match: 'k3f9', status: 'todo' }, NOW)
     expect(back.ok && back.task.status).toBe('todo')
   })
@@ -194,7 +204,6 @@ describe('the user\'s requests from the board', () => {
   it('archives a failed task and restores it among the failed', () => {
     const withError = writeTasks(parseTasks(FILE).map(task => (task.id === 'c7d8' ? { ...task, status: 'error' as const } : task)))
     const archived = boardAction(withError, 'archive', 'c7d8')
-    expect(archived).toContain('- [#c7d8] 订酒店 · 员工 session-w0 · 报错 2026-12-06T09:00Z')
     expect(parseTasks(archived).find(task => task.id === 'c7d8')).toMatchObject({ status: 'archived', failed: true })
     expect(parseTasks(boardAction(archived, 'unarchive', 'c7d8')).find(task => task.id === 'c7d8')?.status).toBe('error')
   })
@@ -218,11 +227,11 @@ describe('the user\'s requests from the board', () => {
 
   it('are carried out once each, never one that was there at start', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'dsa-board-'))
-    writeFileSync(own(cwd, 'tasks.md'), FILE)
+    writeFileSync(own(cwd, 'tasks.json'), FILE)
     const people: Person[] = [{ id: 'p1', name: '阿福', cwd }]
     const warnings: string[] = []
     const board = new BoardRequests({ people: () => people, warn: (message) => { warnings.push(message) } })
-    const statusOf = (id: string) => parseTasks(readFileSync(own(cwd, 'tasks.md'), 'utf8')).find(task => task.id === id)?.status
+    const statusOf = (id: string) => parseTasks(readFileSync(own(cwd, 'tasks.json'), 'utf8')).find(task => task.id === id)?.status
     board.seen({ personId: 'p1', action: 'delete', taskId: 'c7d8', nonce: 'old' })
     board.handle({ personId: 'p1', action: 'delete', taskId: 'c7d8', nonce: 'old' })
     expect(statusOf('c7d8')).toBe('done')
@@ -257,14 +266,13 @@ describe('task_set', () => {
     expect(setup('worker').tool).toBeUndefined()
   })
 
-  it('writes tasks.md in the workspace and says what is open', async () => {
+  it('writes tasks.json in the workspace and says what is open', async () => {
     const { root, tool } = setup()
     const added = await (tool as Tool).execute({ action: 'add', title: '查机票', worker: 'session-w1', detail: '比较三家' }, {})
     expect(added.ok).toBe(true)
     expect(added.message).toMatch(/^Added: #[a-z0-9]{4} working "查机票" \(worker session-w1\)\. Open on the board:/u)
-    const file = readFileSync(join(root, 'tasks.md'), 'utf8')
-    expect(file).toContain('## 工作中\n\n- [#')
-    expect(file).toContain('查机票 · 员工 session-w1 · 更新 2026-12-07T15:00Z\n  比较三家')
+    const file = readFileSync(join(root, 'tasks.json'), 'utf8')
+    expect(JSON.parse(file).items[0]).toMatchObject({ title: '查机票', status: 'working', worker: 'session-w1', at: NOW, detail: '比较三家' })
     // A worker the host has already seen finish leaves its task done at once.
     const late = await (tool as Tool).execute({ action: 'add', title: '订酒店', worker: 'session-done' }, {})
     expect(late.message).toMatch(/^Added: #[a-z0-9]{4} done "订酒店"/u)

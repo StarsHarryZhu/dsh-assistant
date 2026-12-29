@@ -29,7 +29,6 @@ import type {
   ConfigFormsLike,
   LayoutLike,
   LocaleLike,
-  ModelDirectoriesLike,
   PanelActivitiesLike,
   RemoteModelsLike,
   SessionsLike,
@@ -145,16 +144,8 @@ export function apply(ctx: ClientContextLike): void {
       return () => { for (const dispose of disposers) dispose() }
     })
   })
-  let directories: ModelDirectoriesLike | undefined
   /** The host's standard workspaces, for the settings tab's takeover list. */
   let workspaceList: SnapshotStoreLike<WorkspaceListLike> | undefined
-  guard('model directories', () => {
-    ctx.inject?.(['modelDirectories'], (scope) => {
-      const service = scope.get?.('modelDirectories') as ModelDirectoriesLike | undefined
-      directories = service
-      scope.effect?.(() => () => { if (directories === service) directories = undefined }, `${PLUGIN_ID}: model directories`)
-    })
-  })
   guard('model catalog', () => {
     ctx.inject?.(['remote', 'remote:models'], (scope) => {
       const service = (scope.get?.('remote') as { models?: RemoteModelsLike } | undefined)?.models
@@ -188,14 +179,15 @@ export function apply(ctx: ClientContextLike): void {
         SettingsNotice,
       ))
       const workspace = (): UiWorkspaceLike | undefined => ctx.get?.('uiWorkspace') as UiWorkspaceLike | undefined
-      const openPage = (): void => {
+      let pageRequest: PageRequest | undefined
+      const openPage = (request?: PageRequest): void => {
+        pageRequest = request
         try {
           (ctx.get?.('layout') as LayoutLike | undefined)?.selectPanel(PANEL_ID)
         } catch {
           // The page is not registered (yet); nothing to show.
         }
       }
-      let pageRequest: PageRequest | undefined
       const MainPage = createMainPage({
         form,
         workspace,
@@ -238,7 +230,7 @@ export function apply(ctx: ClientContextLike): void {
       })
 
       const BoardView = createBoardView({ form, files: boardFiles, activities: () => hub })
-      const ImView = createImView({ form, directories: () => directories })
+      const ImView = createImView({ form })
       const SettingsView = createAssistantSettings({
         form,
         workspace,
@@ -246,7 +238,7 @@ export function apply(ctx: ClientContextLike): void {
         models: () => models,
         workspaces: () => workspaceList,
       })
-      const Switcher = createSwitcher({ form, workspace, showPage: (request) => { pageRequest = request; openPage() } })
+      const Switcher = createSwitcher({ form, workspace, showPage: openPage })
       const registerViews = (): (() => void) => {
         const disposeViews = scopedSlots.inject('conversation.view', () => {
           const board = scopedSlots.register({

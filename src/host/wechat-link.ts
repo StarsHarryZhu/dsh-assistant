@@ -231,11 +231,12 @@ export class WechatLink {
   }
 
   /** Forget a removed person entirely: binding, credentials, and stored state. */
-  async forget(personId: string): Promise<void> {
+  async forget(personId: string, strict = false): Promise<void> {
     this.stopLogin(personId)
     try {
       await this.deps.robot()?.unbind(personId)
     } catch (error) {
+      if (strict) throw error
       this.deps.warn(`WeChat unbinding for ${personId} failed: ${String(error)}`)
     }
     await this.deps.writeState(personId, null)

@@ -8,11 +8,11 @@
  * @module dsh-assisstant/host/records/store
  */
 
-import { readdirSync, rmSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { readOptionalText, readText, writeText } from '../files.ts'
 import { folderName } from '../../shared/settings.ts'
-import { ASSISTANT_FOLDER } from '../../shared/files.ts'
+import { ASSISTANT_FOLDER, OLD_TASKS_FILE, TASKS_FILE } from '../../shared/files.ts'
 
 /** Longest name of a list, log, or project. */
 export const MAX_NAME_CHARS = 60
@@ -38,6 +38,13 @@ export class RecordStore {
 
   /** Use for read-modify-write operations, where only a missing file can start empty. */
   readForChange(path: string): string | undefined {
+    if (path === TASKS_FILE) {
+      if (lstatSync(join(this.root, OLD_TASKS_FILE), { throwIfNoEntry: false })) {
+        throw new Error('Unresolved tasks.md migration. Check the original task file and migration warnings before editing.')
+      }
+      const entry = lstatSync(join(this.root, path), { throwIfNoEntry: false })
+      if (entry && !entry.isFile()) throw new Error('Expected a regular tasks.json file.')
+    }
     return readOptionalText(join(this.root, path))
   }
 

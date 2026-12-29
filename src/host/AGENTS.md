@@ -59,11 +59,13 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `own-wechat.ts` — runs the assistant's own im-robot while its row is on and takes over its assistants' accounts from an installed one's folder.
 - `wechat-link.ts` — runs the page's WeChat requests against the own im-robot (bind, unbind, cancel, reconnect, diagnose, options) and mirrors its status reports, and its absence, into the stored state.
 - `reminder-delivery.ts` — records acceptance separately for the app and WeChat and rechecks the current reminder before marking it sent.
+- `removal.ts` — validates the assistant and workspace, clears only the designated records and leaves a notice in the workspace root.
+- `task-migration.ts` — verifies each legacy Markdown task, merges distinct ids into `tasks.json` and keeps a verified backup until assistant deletion.
 - `migration.ts` — one-time workspace upgrades with legacy format checks, conflict preservation and retry after failure.
 - `reminder-reply.ts` — the reminder note, and the model request it starts answered with the reminder's text on the host's `llm/stream` waterfall.
 - `model-research.ts` — the worker models looked up by a worker the host starts itself when a ticked model has no note, an old one, or a changed description; its report is kept from the assistant.
 - `task-status.ts` — the task board following each task's worker: its turns and the host's settlement notice, read from the messages handed to the assistant.
-- `board.ts` — carries out the task board's requests (ignore, restore, delete) on `tasks.md`, each once.
+- `board.ts` — carries out the task board's requests (ignore, restore, delete) on `tasks.json`, each once.
 - `off-peak.ts` — the assistant's context on DeepSeek's peak hours, in the user's time.
 - `title.ts` — keeps each assistant conversation titled with its assistant's name.
 - `week-image.ts` — the coming week of the schedule as a square SVG, turned into a PNG by macOS's Quick Look.

@@ -5,7 +5,7 @@
  * @module dsh-assisstant/host/files
  */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, sep } from 'node:path'
 
 /** @returns a file's text, or undefined when it cannot be read (absent, a folder, no permission). */
@@ -58,4 +58,17 @@ export function writeJson(path: string, value: unknown): void {
 /** @returns whether a path is the folder or inside it, by their spelling. */
 export function within(folder: string, path: string): boolean {
   return path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`)
+}
+
+/** Preserve existing user text and never append through a symbolic or hard link. */
+export function appendNotice(path: string, notice: string): void {
+  const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
+  try {
+    const entry = fstatSync(fd)
+    if (!entry.isFile() || entry.nlink !== 1) throw new Error('Expected a plain file at ' + path)
+    const existing = readFileSync(fd, 'utf8')
+    if (!existing.includes(notice.trimEnd())) writeFileSync(fd, (existing ? '\n\n' : '') + notice)
+  } finally {
+    closeSync(fd)
+  }
 }

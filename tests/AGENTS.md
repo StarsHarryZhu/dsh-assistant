@@ -39,7 +39,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `records.test.ts` — the record tools over real files, and what is over: deleted by date, or shown to the model.
 - `task-status.test.ts` — reading the host's settlement notice, moving a worker's tasks as it works and ends, keeping its state for a task named later, and passing every message on unless asked to keep it back.
 - `model-research.test.ts` — when the host looks the worker models up (missing, changed, old notes; off-peak; grouped by eligible owner, one at a time, retries, a lost worker and a 90-day inactivity timer) and the research worker's task.
-- `tasks.test.ts` — `tasks.md`, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
+- `tasks.test.ts` — `tasks.json`, validation and legacy task conversion, the conversation's `task_set` and its limits, the board's requests, and the start note's working tasks.
 - `takeover.test.ts` — which standard workspaces an assistant takes over in each mode, what it reads about them, their settings, and registering and releasing them as writable folders.
 - `schedule.test.ts` — the task board's calendar: weeks, local days, spans, repeats, what is over, and the window's edges.
 - `writer.test.ts` — the settings writer and its way out of open settings transactions.

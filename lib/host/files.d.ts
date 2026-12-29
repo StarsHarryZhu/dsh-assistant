@@ -20,3 +20,5 @@ export declare function writeText(path: string, text: string): void;
 export declare function writeJson(path: string, value: unknown): void;
 /** @returns whether a path is the folder or inside it, by their spelling. */
 export declare function within(folder: string, path: string): boolean;
+/** Preserve existing user text and never append through a symbolic or hard link. */
+export declare function appendNotice(path: string, notice: string): void;

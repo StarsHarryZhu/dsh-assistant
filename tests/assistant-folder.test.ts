@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ASSISTANT_SUBFOLDERS, FolderLayout, assistantFolder, ensureAssistantFolder, moveIntoAssistantFolder } from '../src/host/assistant-folder.ts'
 import { migrateSchedule, WorkspaceMigration } from '../src/host/migration.ts'
+import { workspaceStore } from '../src/host/records/store.ts'
 import { inAssistantFolder } from '../src/shared/files.ts'
 
 const workspace = (): string => mkdtempSync(join(tmpdir(), 'dsa-folder-'))
@@ -154,5 +155,60 @@ describe('safe workspace upgrades', () => {
     expect(new FolderLayout(file).pending('p')).toBe(false)
     expect(JSON.parse(readFileSync(join(cwd, '.assistant/schedule.json'), 'utf8')).items).toHaveLength(1)
     expect(readFileSync(join(cwd, '.assistant/ddl.md.migrated'), 'utf8')).toBe(legacy)
+  })
+})
+
+describe('tasks.json workspace upgrade', () => {
+  const working = '# 任务\n\n> 助理维护：交给员工的工作。\n\n## 工作中\n- [#aaaa] 在做 · 小帮手 w1 · 更新 2026-12-12T00:00Z\n  两行\n  详情\n'
+  const legacy = working + '## 已完成\n- [#bbbb] 略过 · 员工 w2 · 忽视 2026-12-11T00:00Z\n  错误：HTTP 403\n'
+    + '## 已归档\n- [#cccc] 归档 · 员工 w3 · 报错 2026-12-10T00:00Z\n'
+
+  it('migrates after the layout flag, including old labels, dismissed failures and archived errors, once', () => {
+    const cwd = workspace()
+    const file = join(workspace(), 'layout.json')
+    const person = { id: 'mom', name: '阿福', sessionId: 's', cwd }
+    new FolderLayout(file).mark(person.id)
+    const upgrade = () => new WorkspaceMigration(file, message => { throw new Error(message) }, () => {}).prepare(person)
+    put(cwd, '.assistant/tasks.md', legacy)
+    upgrade()
+    expect(existsSync(join(cwd, '.assistant/tasks.md'))).toBe(false)
+    expect(readFileSync(join(cwd, '.assistant/tasks.md.migrated'), 'utf8')).toBe(legacy)
+    const json = join(cwd, '.assistant/tasks.json')
+    const first = readFileSync(json, 'utf8')
+    expect(JSON.parse(first)).toMatchObject({ version: 1, items: [
+      { id: 'aaaa', status: 'working', worker: 'w1', detail: '两行\n详情' },
+      { id: 'bbbb', status: 'done', ignored: true, worker: 'w2', detail: '错误：HTTP 403', at: Date.parse('2026-12-11T00:00Z') },
+      { id: 'cccc', status: 'archived', failed: true, worker: 'w3' },
+    ] })
+    upgrade()
+    expect(readFileSync(json, 'utf8')).toBe(first)
+  })
+
+  it('moves a recognized root board and does not duplicate tasks after an interrupted migration', () => {
+    const cwd = workspace()
+    put(cwd, 'tasks.md', working)
+    put(cwd, '.assistant/tasks.json', JSON.stringify({ version: 1, items: [
+      { id: 'aaaa', title: '在做', worker: 'w1', status: 'working', at: Date.parse('2026-12-12T00:00Z'), detail: '两行\n详情' },
+      { id: 'zzzz', title: '保留', status: 'todo', at: 0, detail: '' },
+    ] }))
+    new WorkspaceMigration(join(workspace(), 'layout.json'), message => { throw new Error(message) }, () => {})
+      .prepare({ id: 'mom', name: '阿福', sessionId: 's', cwd })
+    expect(readFileSync(join(cwd, '.assistant/tasks.md.migrated'), 'utf8')).toBe(working)
+    expect(JSON.parse(readFileSync(join(cwd, '.assistant/tasks.json'), 'utf8')).items).toHaveLength(2)
+  })
+
+  it.each(['unknown text', working + working, working.replace('12-12T', '02-30T'), working.replace('更新', '报错'), working])('leaves ambiguous records and any existing JSON untouched (%#)', source => {
+    const cwd = workspace()
+    const original = JSON.stringify({ version: 1, items: [{ id: 'aaaa', title: '其他任务', status: 'todo', at: 0, detail: '' }] })
+    put(cwd, '.assistant/tasks.md', source)
+    put(cwd, '.assistant/tasks.json', original)
+    const warnings: string[] = []
+    new WorkspaceMigration(join(workspace(), 'layout.json'), message => warnings.push(message), () => {})
+      .prepare({ id: 'import', name: '阿福', cwd })
+    expect(warnings[0]).toMatch(/tasks.md/u)
+    expect(() => workspaceStore(cwd).readForChange('tasks.json')).toThrow('tasks.md')
+    expect(readFileSync(join(cwd, '.assistant/tasks.md'), 'utf8')).toEqual(source)
+    expect(readFileSync(join(cwd, '.assistant/tasks.json'), 'utf8')).toEqual(original)
+    expect(existsSync(join(cwd, '.assistant/tasks.md.migrated'))).toBe(false)
   })
 })

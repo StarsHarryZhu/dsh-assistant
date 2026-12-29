@@ -84,7 +84,7 @@ export declare class WechatLink {
     /** Remove a person's binding. */
     unbind(personId: string): Promise<void>;
     /** Forget a removed person entirely: binding, credentials, and stored state. */
-    forget(personId: string): Promise<void>;
+    forget(personId: string, strict?: boolean): Promise<void>;
     /** Abort every running login. */
     dispose(): void;
 }

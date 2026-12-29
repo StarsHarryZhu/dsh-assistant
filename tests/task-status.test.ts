@@ -52,11 +52,11 @@ describe('the tracker', () => {
   const task = (id: string, worker: string | undefined, status: Task['status'] = 'working'): Task => ({ id, title: id, status, ...(worker === undefined ? {} : { worker }), detail: '查价格', at: 0 })
   const setup = (tasks: Task[]) => {
     const folder = mkdtempSync(join(tmpdir(), 'dsa-task-status-'))
-    writeFileSync(own(folder, 'tasks.md'), writeTasks(tasks))
+    writeFileSync(own(folder, 'tasks.json'), writeTasks(tasks))
     let now = 1_200_000
     const warnings: string[] = []
     const tracker = new TaskTracker({ now: () => now, warn: (message) => { warnings.push(message) }, folderOf: id => (id === 'r1' ? folder : undefined) })
-    const read = () => Object.fromEntries(parseTasks(readFileSync(own(folder, 'tasks.md'), 'utf8')).map(entry => [entry.id, entry]))
+    const read = () => Object.fromEntries(parseTasks(readFileSync(own(folder, 'tasks.json'), 'utf8')).map(entry => [entry.id, entry]))
     return { tracker, read, warnings, advance: (ms: number) => { now += ms } }
   }
 

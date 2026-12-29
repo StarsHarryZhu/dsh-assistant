@@ -20,9 +20,9 @@
  * @module dsh-assisstant/host/task-status
  */
 
-import { parseTasks, writeTasks } from '../shared/tasks.ts'
+import { writeTasks } from '../shared/tasks.ts'
 import { TASKS_FILE } from '../shared/files.ts'
-import { followWorker } from './records/tasks.ts'
+import { followWorker, tasksForChange } from './records/tasks.ts'
 import type { WorkState } from './records/tasks.ts'
 import { workspaceStore } from './records/store.ts'
 import type { AgentLike } from './types.ts'
@@ -133,7 +133,7 @@ export class TaskTracker {
       const store = workspaceStore(folder)
       const text = store.readForChange(TASKS_FILE)
       if (text === undefined) return
-      const tasks = parseTasks(text)
+      const tasks = tasksForChange(text)
       let changed = false
       const next = tasks.map((task) => {
         if (task.worker !== worker || task.status === 'archived' || task.ignored) return task

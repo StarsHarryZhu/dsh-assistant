@@ -7,7 +7,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 ## 2. Constraints
 
 - No runtime dependency and no environment-specific API: the module compiles into both the host emit and the browser bundle. Time goes through `Intl` only, with one cached formatter per zone.
-- Readers never throw on malformed input.
+- Readers never throw on malformed input. A missing task file starts empty. Invalid JSON, duplicate ids and unknown fields prevent edits.
 - Peak hours are Beijing time, Monday to Friday, and computed at UTC+8 (Beijing keeps no daylight saving time); Chinese public holidays are not tracked.
 
 ## 3. Contents
@@ -22,7 +22,7 @@ The identities, defaults, and data shapes both halves of the plugin read from th
 - `time.ts` — time in the user's zone: the primitives (an instant's local date and time, a local time's instant, date arithmetic, the `HH:MM` shape), the zone the profile records, the calendar context, the clock line, the week window, and the task board's calendar window. Its formatters, the zones it has checked, and the readings it has made are kept per zone, since every model step and every board refresh asks for the same few again.
 - `ddl.ts` — the schedule's item shape and repeats (rule, each time's start and end, first and last date), the week view, today's items, and an item's line in a zone; also parses the Markdown `ddl.md` of earlier versions, for moving it.
 - `schedule-store.ts` — `schedule.json`: items (a short title, a description, their times) with their reminders, read tolerantly and written in order.
-- `tasks.ts` — `tasks.md`, the task board: its sections, the dismissal marker for a failure moved to Done by the user, line format, reading and writing, and task ids.
+- `tasks.ts` — `tasks.json`, the task board: versioned JSON, field validation, task ids and the dismissal marker.
 - `week-layout.ts` — one week of the schedule on a time grid in the user's zone, for the board's week view and the schedule picture.
 - `schedule.ts` — the task board's calendar: the schedule placed on the days of a month, Monday first, within the calendar's window, and the undated items.
 

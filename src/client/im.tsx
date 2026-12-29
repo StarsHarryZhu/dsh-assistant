@@ -1,32 +1,26 @@
 /**
  * The IM tab of an assistant conversation: the assistant's WeChat connection.
- * Unbound, it runs the QR binding; bound, it shows the account, the
- * conversation's model and effort (the same choice as its composer's), the
- * assistant's permission, send mode and commands, the fixed settings disabled,
+ * Unbound, it runs the QR binding. Bound, it shows the account, permissions,
+ * send mode and commands, the fixed settings disabled,
  * the latest problem or diagnosis, and diagnose, reconnect, and remove. WeChat
  * actions are requests through the settings form, carried out by the host
  * against im-robot.
  * @module dsh-assisstant/client/im
  */
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { SANDBOX_MODES, MIN_WECHAT_REPLY_CHARS, MAX_WECHAT_MEDIA_DAYS, ASSISTANT_DEFAULTS, assistantSettings } from '../shared/settings.ts'
 import type { Person, SandboxMode, WechatState } from '../shared/settings.ts'
 import { assistantsView, patchAssistant, requestWechat, setSandboxMode, useForm } from './assistants.ts'
 import type { AssistantsView } from './assistants.ts'
-import type { ConfigFormLike, ModelDirectoriesLike, ModelDirectoryLike, ModelSelectionLike, Translate } from './host.ts'
+import type { ConfigFormLike, Translate } from './host.ts'
 import { fallbackT } from './locales.ts'
 import { FieldInput, RestoreRow, useAutoSave, type Field } from './form-controls.tsx'
 import { QrCode } from './qr.tsx'
 
-/** How often to ask again for a conversation's model directory. */
-const DIRECTORY_RETRY_MS = 300
-
 /** What the tab reads. */
 export interface ImDeps {
   readonly form: ConfigFormLike
-  /** The live `ctx.modelDirectories`, for the conversation's model. */
-  directories(): ModelDirectoriesLike | undefined
 }
 
 /** Build the `conversation.view` component of the IM tab. */
@@ -127,81 +121,6 @@ function Setting(props: { label: string; value: string; options?: readonly { val
   )
 }
 
-/**
- * The conversation's model directory. Right after switching assistants the
- * conversation may not be bound yet and `directoryFor` throws, so keep asking.
- */
-function useDirectory(deps: ImDeps, sessionId: string | undefined): ModelDirectoryLike | undefined {
-  const [directory, setDirectory] = useState<ModelDirectoryLike | undefined>()
-  useEffect(() => {
-    if (sessionId === undefined) return
-    const attempt = (): boolean => {
-      try {
-        const found = deps.directories()?.directoryFor(sessionId)
-        if (found !== undefined) setDirectory(found)
-        return found !== undefined
-      } catch {
-        return false
-      }
-    }
-    if (attempt()) return
-    const timer = setInterval(() => { if (attempt()) clearInterval(timer) }, DIRECTORY_RETRY_MS)
-    return () => { clearInterval(timer) }
-  }, [sessionId])
-  return directory
-}
-
-/**
- * The conversation's model and effort, through the directory its composer uses,
- * so a choice here shows there and the other way round.
- */
-function ModelSettings(props: { directory: ModelDirectoryLike; t: Translate }): ReactNode {
-  const { directory, t } = props
-  const { current, groups } = useSyncExternalStore(listener => directory.store.subscribe(listener), () => directory.store.getSnapshot())
-  const [failed, setFailed] = useState(false)
-  useEffect(() => { directory.load().catch(() => undefined) }, [directory])
-  const select = (selection: ModelSelectionLike): void => {
-    setFailed(false)
-    directory.select(selection).then((result) => { setFailed(!result.ok) }, () => { setFailed(true) })
-  }
-  const route = current === null ? '' : `${current.provider}/${current.model}`
-  const chosen = groups.find(group => group.id === current?.provider)?.models.find(model => model.id === current?.model)
-  const reasoning = chosen?.reasoning
-  const chooseModel = (value: string): void => {
-    const [provider = '', ...rest] = value.split('/')
-    const model = rest.join('/')
-    const effort = groups.find(group => group.id === provider)?.models.find(entry => entry.id === model)?.reasoning?.defaultEffort
-    select({ provider, model, ...(effort === undefined ? {} : { reasoningEffort: effort }) })
-  }
-  return (
-    <>
-      <label className="dsa-field">
-        <span>{t('im.model')}</span>
-        <select className="dsa-text" value={route} disabled={groups.length === 0} onChange={(event) => { chooseModel(event.target.value) }}>
-          {current === null && <option value="">{t('im.model.none')}</option>}
-          {current !== null && chosen === undefined && <option value={route}>{current.model}</option>}
-          {groups.map(group => (
-            <optgroup key={group.id} label={group.name ?? group.id}>
-              {group.models.map(model => <option key={model.id} value={`${group.id}/${model.id}`}>{model.name ?? model.id}</option>)}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      {reasoning === undefined || current === null
-        ? <Setting label={t('im.effort')} value={t('im.effort.none')} />
-        : (
-          <Setting label={t('im.effort')} value={current.reasoningEffort ?? reasoning.defaultEffort ?? ''}
-            options={[
-              ...(reasoning.defaultEffort === undefined ? [{ value: '', label: t('im.effort.default') }] : []),
-              ...reasoning.efforts.map(effort => ({ value: effort.id, label: effort.name })),
-            ]}
-            onChange={(value) => { select({ provider: current.provider, model: current.model, ...(value === '' ? {} : { reasoningEffort: value }) }) }} />
-        )}
-      {failed && <p className="dsa-error">{t('im.failed')}</p>}
-    </>
-  )
-}
-
 /** What the assistant's workers may change; full access asks first. Also on the assistant's settings tab. */
 export function PermissionSetting(props: { view: AssistantsView; person: Person; form: ConfigFormLike; t: Translate }): ReactNode {
   const { view, person, form, t } = props
@@ -264,18 +183,9 @@ function WechatPreferences(props: { view: AssistantsView; person: Person; form: 
 
 function Conversation(props: { view: AssistantsView; person: Person; deps: ImDeps; t: Translate }): ReactNode {
   const { view, person, deps, t } = props
-  const directory = useDirectory(deps, person.sessionId)
   return (
     <section className="dsa-group">
       <h3>{t('im.conversation')}</h3>
-      {directory === undefined
-        ? (
-          <>
-            <Setting label={t('im.model')} value={t('im.followComposer')} />
-            <Setting label={t('im.effort')} value={t('im.followComposer')} />
-          </>
-        )
-        : <ModelSettings directory={directory} t={t} />}
       <PermissionSetting view={view} person={person} form={deps.form} t={t} />
     </section>
   )

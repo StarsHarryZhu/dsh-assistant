@@ -164,9 +164,36 @@ export function clearTemporaryQuiet(form: ConfigFormLike, view: AssistantsView, 
   return form.mutate([{ op: 'set', path: ['people'], value: plain(people) }], view.revision)
 }
 
-/** Remove an assistant from the list; the host unbinds its WeChat. */
+/** Only a pending or conflicting entry can be removed without a workspace cleanup. */
 export function removePerson(form: ConfigFormLike, view: AssistantsView, id: string): Promise<boolean> {
   return form.mutate([{ op: 'set', path: ['people'], value: plain(view.people.filter(person => person.id !== id)) }], view.revision)
+}
+
+/**
+ * Keep listening even if the settings view unmounts when the host removes this assistant.
+ * An unsuccessful request must leave the user in the current conversation.
+ */
+export async function requestRemoval(form: ConfigFormLike, personId: string, sessionId: string): Promise<void> {
+  const nonce = newId()
+  const saved = await form.mutate([{ op: 'set', path: ['removalRequest'], value: { personId, sessionId, nonce } }], form.getSnapshot().revision)
+  if (!saved) throw new Error('无法提交删除请求。')
+  return new Promise<void>((resolve, reject) => {
+    function check(): void {
+      const value = form.getSnapshot().value
+      const result = value?.removalResult as { nonce?: unknown; error?: unknown } | undefined
+      if (result?.nonce !== nonce) return
+      stop()
+      clearTimeout(timer)
+      if (typeof result.error === 'string') reject(new Error(result.error))
+      else resolve()
+    }
+    const stop = form.subscribe(() => queueMicrotask(check))
+    const timer = setTimeout(() => {
+      stop()
+      reject(new Error('尚未收到删除结果，请检查助理列表。'))
+    }, 60_000)
+    check()
+  })
 }
 
 /** Ask the host to act on one assistant's WeChat: bind, unbind, stop binding, reconnect, diagnose, or change options. */

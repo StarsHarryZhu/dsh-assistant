@@ -4,7 +4,7 @@
  * - Schedule: a month calendar of `schedule.json`, from the first of last month for
  *   twelve months, in the user's zone (the profile's, else this computer's), with
  *   the chosen day's items below it and the undated ones after them.
- * - Tasks: `tasks.md`, the work handed to workers, by status; a finished task can
+ * - Tasks: `tasks.json`, the work handed to workers, by status; a finished task can
  *   open its worker's conversation. Older archives can still be restored.
  *
  * The files are read through the host's workspace file service, again every few
@@ -16,12 +16,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { parseSchedule } from '../shared/schedule-store.ts'
 import type { DdlEntry } from '../shared/ddl.ts'
-import { CALENDAR_FILE, PROFILE_FILE, TASKS_FILE } from '../shared/files.ts'
+import { CALENDAR_FILE, OLD_TASKS_FILE, PROFILE_FILE, TASKS_FILE } from '../shared/files.ts'
 import { addMonths, monthGrid, undatedItems } from '../shared/schedule.ts'
 import type { DayItem, MonthDay } from '../shared/schedule.ts'
 import { PLUGIN_ID } from '../shared/settings.ts'
 import type { BoardRequest, Person } from '../shared/settings.ts'
-import { parseTasks } from '../shared/tasks.ts'
+import { decodeTasks } from '../shared/tasks.ts'
 import type { Task, TaskStatus } from '../shared/tasks.ts'
 import { addDays, calendarWindow, local, processZone, readProfileZone, weekdayOf } from '../shared/time.ts'
 import { weekLayout, weekStart } from '../shared/week-layout.ts'
@@ -139,7 +139,7 @@ function Board(props: { person: Person; sessionId: string; deps: BoardDeps; t: T
       {files.reason !== undefined && <p className="dsa-error">{t('board.unavailable', { reason: files.reason ?? '' })}</p>}
       {files.status === 'ready' && (part === 'schedule'
         ? <Schedule text={files.schedule} zone={zoneOf(files)} t={t} />
-        : <Tasks sessionId={sessionId} activities={deps.activities()} text={files.tasks} zone={zoneOf(files)} act={act} t={t} />)}
+        : <Tasks files={deps.files} sessionId={sessionId} activities={deps.activities()} text={files.tasks} zone={zoneOf(files)} act={act} t={t} />)}
     </div>
   )
 }
@@ -309,7 +309,7 @@ function when(ms: number, zone: string): string {
 
 type TaskAction = (task: Task, action: BoardRequest['action']) => void
 
-function Tasks(props: { sessionId: string; activities: PanelActivitiesLike | undefined; text: string | undefined; zone: string; act: TaskAction; t: Translate }): ReactNode {
+function Tasks(props: { files: BoardFiles; sessionId: string; activities: PanelActivitiesLike | undefined; text: string | undefined; zone: string; act: TaskAction; t: Translate }): ReactNode {
   const { zone, act, t } = props
   const [links, setLinks] = useState<WorkerLinks>(new Map())
   const { activities, sessionId } = props
@@ -319,9 +319,16 @@ function Tasks(props: { sessionId: string; activities: PanelActivitiesLike | und
     const stop = watchWorkerLinks(activities.items, sessionId, setLinks)
     return () => { stop(); release?.() }
   }, [activities, sessionId])
-  const tasks = parseTasks(props.text).sort((a, b) => b.at - a.at)
-  const archived = tasks.filter(task => task.status === 'archived')
   const [open, setOpen] = useState(false)
+  // The host only leaves the old file here when migration has not finished.
+  const [legacy, setLegacy] = useState<FileSnapshot>()
+  useEffect(() => props.files.watch(sessionId, OLD_TASKS_FILE, setLegacy), [props.files, sessionId])
+  const tasks = decodeTasks(props.text)
+  if (!tasks) return <p role="alert" className="dsa-error">{t('board.tasks.invalid')}</p>
+  if (legacy?.error) return <p role="alert" className="dsa-error">{t('board.unavailable', { reason: legacy.error })}</p>
+  if (legacy?.text !== undefined) return <p role="alert" className="dsa-error">{t('board.tasks.migration')}</p>
+  tasks.sort((a, b) => b.at - a.at)
+  const archived = tasks.filter(task => task.status === 'archived')
   if (tasks.length === 0) return <p className="dsa-note">{t('board.tasks.empty')}</p>
   return (
     <div className="dsa-tasks">
