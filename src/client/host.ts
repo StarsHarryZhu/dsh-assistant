@@ -90,10 +90,10 @@ export interface WorkspaceFilesLike {
   /** The location contains an absolute path. The range counts lines from 1. */
   read(sessionId: string, location: WorkspaceLocation, range: { readonly offset?: number; readonly limit?: number }, signal?: AbortSignal): Promise<RemoteResultLike<WorkspaceFileTextLike>>
   /** A whole file's bytes, for the schedule picture. */
-  readBytes?(sessionId: string, location: WorkspaceLocation, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: ArrayLike<number> }>>
+  readBytes?(sessionId: string, location: WorkspaceLocation, options: Record<string, never>, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly data: Blob }>>
 }
 
-/** The model catalog shared with the host's composer in 0.4.0. */
+/** The model catalog shared with the host's composer. */
 export interface ModelCatalog {
   readonly default?: import('../shared/settings.ts').ChatModel
   readonly groups: readonly CatalogGroup[]

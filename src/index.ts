@@ -4,7 +4,6 @@
  * Owns every setting and the assistant list, and provides the `dshAssisstant`
  * service the preset's plugins read. It also:
  *
- * - hides the `dsh-assisstant` preset from every preset list;
  * - creates each new user's conversation (a session on the hidden
  *   preset in their folder) and writes it back into the assistant list;
  * - runs the assistant's own copies of complete-subagent and im-robot for as long
@@ -43,7 +42,6 @@ import type { BalanceState } from './host/balance.ts'
 import { pruneOldFiles, wechatFolder } from './host/inbox.ts'
 import { processZone, readProfileZone } from './shared/time.ts'
 import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
-import { hidePreset } from './host/hide-preset.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
 import { quietSpanAt } from './host/quiet.ts'
 import { ASSISTANT_FOLDER, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from './shared/files.ts'
@@ -325,12 +323,6 @@ export function apply(ctx: Context, config: Config): void {
     }),
   }
   ctx.provide('dshAssisstant', service)
-
-  ctx.inject(['agentPresets'], (scope) => {
-    const restore = hidePreset((scope as unknown as { agentPresets: AgentPresetsLike }).agentPresets, [PRESET_ID, WORKER_PRESET_ID])
-    if (restore === undefined) warn('the preset registry has no list() to wrap, so the user preset stays visible in the preset pickers')
-    else scope.effect(() => restore)
-  })
 
   const presetOfSession = (session: SessionLike): string | undefined => {
     const preset = host.get('agentPresets')?.presetForSession(session)

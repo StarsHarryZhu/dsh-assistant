@@ -40,7 +40,8 @@ describe('the bundle patch', () => {
   it('gives the assistant no writes, no shell, no web, no skills, and no official subagent tool', () => {
     const assistant = row('preset-dsh-assisstant')
     expect(assistant).toContain('id: dsh-assisstant\n')
-    for (const absent of ['dsh-tool-bash', 'dsh-tool-web', 'dsh-skill-filesystem', 'dsh-tool-skill', 'dsh-tool-subagent\'', 'dsh-tool-ask-user', 'dsh-persona']) {
+    expect(assistant).toMatch(/\n {6}config:\n(?: {8}\S[^\n]*\n)* {8}availability: hidden\n(?: {8}\S[^\n]*\n)* {8}plugins:\n/u)
+    for (const absent of ['dsh-tool-bash', 'dsh-tool-web', 'dsh-skill-filesystem', 'dsh-tool-skill', 'dsh-tool-subagent\'', 'dsh-tool-ask-user', 'dsh-persona', 'tool-cua', 'dsh-tool-cua', 'cua_run_code']) {
       expect(assistant).not.toContain(absent)
     }
     expect(assistant).toMatch(/dsh-tool-fs'\n {12}config:\n {14}write: false\n {14}edit: false/u)
@@ -53,9 +54,13 @@ describe('the bundle patch', () => {
   it('gives the worker the working tools with a 5-second shell, skills, and the subagent controls for a lead', () => {
     const worker = row('preset-dsh-assisstant-worker')
     expect(worker).toContain('id: dsh-assisstant-worker\n')
+    expect(worker).toMatch(/\n {6}config:\n(?: {8}\S[^\n]*\n)* {8}availability: hidden\n(?: {8}\S[^\n]*\n)* {8}plugins:\n/u)
     expect(worker).toMatch(/dsh-bash-sandbox'\n {16}config:\n {18}timeoutMs: 5000/u)
     expect(worker).toContain('waitTimeoutMs: 5000')
     expect(worker).toContain('dsh-tool-web')
+    expect(worker).toMatch(/\n {10}- id: tool-cua\n {12}name: '@deepseek-ai\/dsh-tool-cua'\n {12}config:\n {14}exposedTool: cua_run_code\n(?= {10}(?:- id: |#)|$)/u)
+    expect(worker.match(/- id: tool-cua\b/gu)).toHaveLength(1)
+    expect(worker.match(/dsh-tool-cua/gu)).toHaveLength(1)
     expect(worker).toContain('role: worker')
     expect(worker).toContain("name: '@deepseek-ai/dsh-skill-filesystem'")
     expect(worker).toContain("name: '@deepseek-ai/dsh-tool-skill'")
@@ -73,11 +78,16 @@ describe('the manifest', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
     expect(manifest.version).toBe('1.0.3')
     expect(manifest.license).toBe('MIT')
-    // Start at RC1 and stop before the first 0.4.1 prerelease.
-    expect(manifest.engines.dsh).toBe('>=0.4.0-rc.1 <0.4.1-0')
+    expect(manifest.engines.node).toBe('^24.22.3 || >=26.13.1')
+    // Start at alpha.1 and stop before 0.4.2 stable.
+    expect(manifest.engines.dsh).toBe('>=0.4.1-alpha.1 <0.4.2')
     expect(manifest.peerDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
     expect(manifest.devDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
-    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.0 (>=0.4.0-rc.1 <0.4.1-0)')
+    expect(manifest.peerDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.1')
+    expect(manifest.devDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.1')
+    expect(manifest.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.1')
+    expect(manifest.devDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.1')
+    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.1 (>=0.4.1-alpha.1 <0.4.2)')
     for (const readme of ['README.md', 'README-zh.md']) {
       expect(readFileSync(join(ROOT, readme), 'utf8')).toContain(manifest.engines.dsh)
     }

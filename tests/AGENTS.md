@@ -15,7 +15,7 @@ The vitest specs. Host modules and entry plugins run against fake host services 
 - `helpers.ts` — fake context, tool registry (with Desktop 0.4.0 restrictions and dispatch guards), sessions, agents, `dshAssisstant` service, and `own()`, the path of a workspace's file in its `.assistant/` folder.
 - `shared.test.ts` — settings readers, each assistant's own settings, worker models, and assistant list planning.
 - `balance.test.ts` — balance queries and the reminder.
-- `fence.test.ts` — preset hiding and the tool fence's block list, by name and prefix.
+- `fence.test.ts` — the tool fence's block list, by name and prefix.
 - `calendar.test.ts` — the calendar and the clock line.
 - `ddl.test.ts` — the `ddl.md` parser and the week view.
 - `reminder-reply.test.ts` — which model requests a due reminder answers, and the stream it answers with.

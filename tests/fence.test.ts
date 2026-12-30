@@ -1,39 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { hidePreset } from '../src/host/hide-preset.ts'
 import { blockMatcher, createToolFence } from '../src/host/tool-fence.ts'
 import { FakeTools } from './helpers.ts'
-
-describe('hiding the presets', () => {
-  class Registry {
-    async list() { return [{ id: 'standard' }, { id: 'dsh-assisstant' }, { id: 'dsh-assisstant-worker' }] }
-    async resolve(id: string) { return { id } }
-  }
-
-  it('drops the hidden ids from list() through the prototype and restores it', async () => {
-    const registry = new Registry()
-    const restore = hidePreset(registry, ['dsh-assisstant', 'dsh-assisstant-worker'])
-    expect((await registry.list()).map(row => row.id)).toEqual(['standard'])
-    expect((await new Registry().list()).map(row => row.id)).toEqual(['standard'])
-    expect(await registry.resolve('dsh-assisstant')).toEqual({ id: 'dsh-assisstant' })
-    restore?.()
-    expect((await registry.list()).map(row => row.id)).toHaveLength(3)
-  })
-
-  it('leaves a newer wrap in place on restore', async () => {
-    const registry = new Registry()
-    const restore = hidePreset(registry, ['dsh-assisstant'])
-    const proto = Object.getPrototypeOf(registry) as Registry
-    const ours = proto.list
-    proto.list = async function () { return (await ours.call(this)).slice(0, 1) }
-    restore?.()
-    expect((await registry.list()).map(row => row.id)).toEqual(['standard'])
-    proto.list = Registry.prototype.list
-  })
-
-  it('reports a registry without list()', () => {
-    expect(hidePreset(Object.create(null) as never, ['x'])).toBeUndefined()
-  })
-})
 
 describe('the tool fence', () => {
   it('denies the blocked global tools by name, before any plugin offers them, and by prefix, and follows registry changes', () => {

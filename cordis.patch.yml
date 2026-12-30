@@ -2,10 +2,10 @@
 #
 # Five rows:
 # 1. The settings row, top level because the settings page edits only
-#    top-level rows. It holds every setting and the assistant list, hides both
-#    presets from the preset lists, polls the balance, links WeChat bindings,
-#    runs each assistant's heartbeat (reminders, the daily brief, wake-ups, quiet
-#    hours) in place of the host's automation tasks, and runs the watchdog.
+#    top-level rows. It holds every setting and the assistant list, polls the
+#    balance, links WeChat bindings, runs each assistant's heartbeat
+#    (reminders, the daily brief, wake-ups, quiet hours) in place of the host's
+#    automation tasks, and runs the watchdog.
 # 2. and 3. The two sub-plugins, complete-subagent (delegation) and im-robot
 #    (WeChat), so the Plugins page lists them and can switch each off. Their
 #    modules are this package's own entries over the copies in `vendor/`, never
@@ -24,6 +24,8 @@
 #    waiting) for a worker with nested workers. The nested workers run on this preset too.
 # Neither preset mounts the host's time context, which knows only the browser's
 # and the device's zones: the policy gives the time in the user's own zone.
+# Both presets set `availability: hidden` so the host filters them from
+# selectable rosters while keeping their definitions available by id.
 - insert:
     - id: dsh-assisstant
       name: '@starsharryzhu/dsh-assistant'
@@ -38,6 +40,7 @@
         name: 助理
         description: 助理和用户的对话（隐藏，不供手动选择）。
         order: 90
+        availability: hidden
         plugins:
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
@@ -82,6 +85,7 @@
         name: 助理员工
         description: 助理派出的员工（隐藏，不供手动选择）。
         order: 91
+        availability: hidden
         plugins:
           - id: shell
             name: cordis:group
@@ -159,6 +163,10 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-cua
+            name: '@deepseek-ai/dsh-tool-cua'
+            config:
+              exposedTool: cua_run_code
           - id: dsh-assisstant-worker-policy
             name: '@starsharryzhu/dsh-assistant/policy'
             config:

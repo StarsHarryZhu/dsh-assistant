@@ -38,14 +38,9 @@ export interface AgentsLike {
     get(id: string): AgentLike | undefined;
     list(): Iterable<AgentLike>;
 }
-/** One row of `AgentPresetRegistry.list()`. */
-export interface PresetRowLike {
-    readonly id: string;
-}
 /** `ctx.agentPresets` (`AgentPresetRegistry` of `@deepseek-ai/dsh-agent-preset-registry`). */
 export interface AgentPresetsLike {
     presetForSession(session: SessionLike): string | null;
-    list(): Promise<readonly PresetRowLike[]>;
 }
 /** One user content part of `SessionPromptRequest`. */
 export interface PromptTextPart {

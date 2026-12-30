@@ -668,13 +668,18 @@ describe('the browser half', () => {
     expect(workspacePath('/w', '.assistant/temp/../../elsewhere.png')).toBeUndefined()
   })
 
-  it.each(['/w/', undefined])('reads and opens a schedule picture by its absolute local path (row cwd %s)', async (cwd) => {
+  it.each([
+    { cwd: '/w/', kind: 'PNG Blob', type: 'image/png' },
+    { cwd: undefined, kind: 'PNG Blob', type: 'image/png' },
+    { cwd: '/w/', kind: 'untyped Blob', type: undefined },
+    { cwd: undefined, kind: 'untyped Blob', type: undefined },
+  ])('reads and opens a schedule picture by its absolute local path (row cwd $cwd, $kind)', async ({ cwd, type }) => {
     const reads: [string, WorkspaceLocation][] = []
     const workspaceFiles = {
       read: async () => ({ ok: false }),
       readBytes: async (sessionId: string, location: WorkspaceLocation) => {
         reads.push([sessionId, location])
-        return { ok: true, value: { data: new Uint8Array([137, 80, 78, 71]) } }
+        return { ok: true, value: { data: new Blob([new Uint8Array([137, 80, 78, 71])], type === undefined ? {} : { type }) } }
       },
     }
     const made: string[] = []
@@ -697,6 +702,11 @@ describe('the browser half', () => {
       return found as HTMLImageElement
     })
     expect(image.getAttribute('src')).toBe('blob:1')
+    expect(create).toHaveBeenCalledTimes(1)
+    const blob = create.mock.calls[0]?.[0]
+    expect(blob).toBeInstanceOf(Blob)
+    expect((blob as Blob).size).toBe(4)
+    expect((blob as Blob).type).toBe('image/png')
     expect(reads).toEqual([['s-mom', { path: '/w/.assistant/temp/日程-2026-12-12.png' }]])
     fireEvent.click(image)
     expect(opened).toEqual(['/w/.assistant/temp/日程-2026-12-12.png'])

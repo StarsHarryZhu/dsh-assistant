@@ -7,7 +7,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 ## 2. Constraints
 
 - No module reads cordis context directly; the entries wire services in.
-- Verify host calls against Desktop 0.4.0 itself. Test fakes alone cannot establish that the packaged host provides a method.
+- Verify host calls against the target Desktop 0.4.1 app itself. Test fakes alone cannot establish that the packaged host provides a method.
 - Nothing this package hangs on a host event, timer, or microtask may let an error escape (`guarded` in `service.ts`): many fire for every session of the host, and one escaping once made every conversation unusable.
 - The fast path never calls a model: anything that can be decided by parsing files is decided here. A heartbeat with nothing due reaches the model only because the user chose that (`heartbeatIdleWake`, on by default).
 - Remember delayed reminders from the time the channels accepted them. Keep each accepted channel through retries and restarts, and align retries to clock minutes. A calendar migration saves its pending notice before writing any new items. Daily cleanup tracks tasks, calendar, lists, WeChat files and temporary files separately, retrying failures after five minutes and then hourly.
@@ -52,7 +52,6 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `workspace.ts` — the workspace context: the assistant's name and form of address, profile, persona with its cooldown, project list.
 - `chat-fallback.ts` — opt-in, assistant-only retry on an API or unclassified error before streaming, scoped to one turn.
 - `balance.ts` — the RMB balance for each provider and the reminder text.
-- `hide-preset.ts` — hides preset ids from the registry's `list()`.
 - `tool-fence.ts` — denies the tools the block list of the moment names (exact names at once, even before they exist, and prefixes ending in `*` over the registry's `names()`), following registry changes.
 - `records` — the record tools and the file formats behind them.
 - `people.ts` — which assistants need a conversation, merges of the host's write-back, a new assistant's greeting, and its introduction on WeChat.

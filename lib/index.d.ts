@@ -4,7 +4,6 @@
  * Owns every setting and the assistant list, and provides the `dshAssisstant`
  * service the preset's plugins read. It also:
  *
- * - hides the `dsh-assisstant` preset from every preset list;
  * - creates each new user's conversation (a session on the hidden
  *   preset in their folder) and writes it back into the assistant list;
  * - runs the assistant's own copies of complete-subagent and im-robot for as long

@@ -8,7 +8,7 @@ The assistant is the conversation: it plans, delegates, and approves. Workers do
 
 ## Requirements
 
-**DeepSeek Harness Desktop 0.4.0 (`>=0.4.0-rc.1 <0.4.1-0`).** Requires RC1 or a later 0.4.0 release candidate, or stable 0.4.0. Earlier prereleases and all 0.4.1 builds are excluded.
+**DeepSeek Harness Desktop 0.4.1 (`>=0.4.1-alpha.1 <0.4.2`).** Desktop 0.4.0 users need the previous compatible release.
 
 ## Install
 
@@ -131,7 +131,7 @@ Next: single-window self-management for the assistant — its own context, model
 - Choosing a model in an assistant's conversation also makes it the default for new conversations, as in any conversation.
 - Workers cannot modify anything outside their workspace and the standard workspaces the assistant took over.
 - Switching takeover off stops new work in those folders; a worker already running there keeps its folder until it ends.
-- Compatibility checks used the packaged 0.4.0-rc.1 runtime on macOS in isolation with a mock model. The stable 0.4.0 app, live models and other operating systems have yet to be tested.
+- Compatibility checks ran against the published 0.4.1-alpha.1 npm packages. The Desktop 0.4.1 GUI, live models, later releases, and other operating systems have yet to be verified.
 
 ## Development
 

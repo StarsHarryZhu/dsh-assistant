@@ -31,7 +31,7 @@ vi.mock('../src/host/own-wechat.ts', async original => ({
   startWechat: (scope: unknown, options: never) => own.startWechat(scope, options),
 }))
 
-/** The preset registry: `list()`, which the plugin wraps, and each session's preset. */
+/** The preset registry: `list()`, left untouched (hidden presets stay for display and explicit selection), and each session's preset. */
 class Registry {
   readonly presets = new Map<string, string>()
   async list() { return [{ id: 'standard' }, { id: 'dsh-assisstant' }, { id: 'dsh-assisstant-worker' }] }
@@ -259,10 +259,13 @@ describe('a schedule from ddl.md', () => {
 })
 
 describe('the settings row', () => {
-  it('provides the service with defaults and hides both presets', async () => {
+  it('provides the service with defaults and leaves the preset registry list intact', async () => {
+    const originalList = Registry.prototype.list
     const { service, registry } = setup()
     expect(service.settings().compactRatio).toBe(0.5)
-    expect((await registry.list()).map(row => row.id)).toEqual(['standard'])
+    expect(Registry.prototype.list).toBe(originalList)
+    expect(registry.list).toBe(originalList)
+    expect((await registry.list()).map(row => row.id)).toEqual(['standard', 'dsh-assisstant', 'dsh-assisstant-worker'])
   })
 
   it('shares simultaneous balance queries but keeps separate check intervals and manual updates', async () => {

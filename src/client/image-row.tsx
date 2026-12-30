@@ -61,7 +61,9 @@ export function createImageRow(deps: ImageRowDeps) {
       let made: string | undefined
       files.readBytes(sessionId, { path }, {}, abort.signal).then((result) => {
         if (!result.ok || result.value === undefined || abort.signal.aborted) return
-        made = URL.createObjectURL(new Blob([new Uint8Array(result.value.data)], { type: 'image/png' }))
+        const { data } = result.value
+        const blob = data.type === 'image/png' ? data : data.slice(0, data.size, 'image/png')
+        made = URL.createObjectURL(blob)
         setUrl(made)
       }).catch(() => {
         // The picture was cleared away or cannot be read: the title stays.
