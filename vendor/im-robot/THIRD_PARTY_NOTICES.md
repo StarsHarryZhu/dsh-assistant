@@ -1,6 +1,7 @@
 # Third-party notices
 
-im-robot is MIT licensed. Parts of it are adapted from the two MIT-licensed
+Original contributions to im-robot are licensed under MITNC-1.0.
+Parts of im-robot are adapted from the two MIT-licensed
 packages below. Each adapted source file names its origin, the license, and
 what changed in its header comment.
 

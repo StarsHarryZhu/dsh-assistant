@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const VENDOR = join(import.meta.dirname, '..', 'vendor')
-const COPIES = { 'complete-subagent': '1.0.1', 'im-robot': '1.0.2' }
+const COPIES = { 'complete-subagent': '1.0.2', 'im-robot': '1.0.3' }
 
 /** Every file below a folder, relative to it. */
 function files(folder: string): string[] {
@@ -15,7 +15,7 @@ function files(folder: string): string[] {
 describe('the vendored sub-plugins', () => {
   it('are the versions this release was tested with, each with its license', () => {
     expect(JSON.parse(readFileSync(join(VENDOR, 'versions.json'), 'utf8'))).toEqual(COPIES)
-    for (const name of Object.keys(COPIES)) expect(readFileSync(join(VENDOR, name, 'LICENSE'), 'utf8')).toContain('MIT License')
+    for (const name of Object.keys(COPIES)) expect(readFileSync(join(VENDOR, name, 'LICENSE'), 'utf8')).toContain('SPDX-License-Identifier: LicenseRef-MITNC-1.0')
     expect(existsSync(join(VENDOR, 'im-robot', 'THIRD_PARTY_NOTICES.md'))).toBe(true)
   })
 

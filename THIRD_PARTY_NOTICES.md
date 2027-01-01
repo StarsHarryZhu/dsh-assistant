@@ -1,6 +1,6 @@
 # Third-party notices
 
-dsh-assisstant is MIT licensed. It bundles the following third-party
+dsh-assistant is licensed under MITNC-1.0. It bundles the following third-party
 code, each under its own license. The WeChat component in `vendor/im-robot` carries
 its own notices in `vendor/im-robot/THIRD_PARTY_NOTICES.md`.
 

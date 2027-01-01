@@ -101,8 +101,8 @@ The schedule used to be the Markdown file `ddl.md`. At the first start after the
 
 The assistant carries its own copies of two plugins that also exist on their own:
 
-- `@starsharryzhu/complete-subagent` 1.0.1 provides delegation tools, worker model selection and write-access requests.
-- `@starsharryzhu/im-robot` 1.0.2 — the WeChat bridge.
+- `@starsharryzhu/complete-subagent` 1.0.2 provides delegation tools, worker model selection and write-access requests.
+- `@starsharryzhu/im-robot` 1.0.3 — the WeChat bridge.
 
 Both are listed among the assistant's components on the Plugins page, where each can be switched off: without Complete Subagent the assistant cannot delegate, and without IM Robot it cannot use WeChat.
 
@@ -120,7 +120,6 @@ Next: single-window self-management for the assistant — its own context, model
 - WeChat lets the assistant write first only for about a day after your last WeChat message (more precisely, third-party reports say so; Tencent documents no rule). Shortly before that — and before quiet hours if it would close in them or soon after — the assistant asks you on WeChat to reply once. If the day has passed anyway, what could not be sent waits and goes out as soon as you write on WeChat again (up to a day old), and the IM tab says so.
 - Heartbeats stop while the app is closed or the computer sleeps; what is still ahead is given on waking.
 - Each start of the app and each day's tidying cost one model call per assistant, more when there is something to do.
-- Antigravity models from dsh-agy-link get neither the assistant's instructions nor its tools unless that plugin's `mcpBridge` and `forwardSystemPrompt` are on (both are off by default), so they cannot delegate, keep records, or plan heartbeats; their own file and shell tools are not limited by the assistant's permission.
 - The app keeps its own copy of every image and file shown in a conversation, even after `.assistant/IM/WeChat/` has removed the original.
 - Deleting `.assistant/` deletes what the assistant had recorded; only the empty folders come back.
 - Only tools are isolated; global prompt contexts injected by other plugins are not filtered.
@@ -148,4 +147,4 @@ npm test
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Starfield.
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party code retains its original licenses. Copyright (c) 2026 Starfield.

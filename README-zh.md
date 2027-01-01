@@ -101,8 +101,8 @@ dsh plugin --profile desktop add @starsharryzhu/dsh-assistant
 
 助理自己带着两个插件的副本，这两个插件也有独立的版本：
 
-- `@starsharryzhu/complete-subagent` 1.0.1 提供 `delegate` 等派活工具、员工模型选择和写权限申请。
-- `@starsharryzhu/im-robot` 1.0.2：微信接入。
+- `@starsharryzhu/complete-subagent` 1.0.2 提供 `delegate` 等派活工具、员工模型选择和写权限申请。
+- `@starsharryzhu/im-robot` 1.0.3：微信接入。
 
 在插件页打开助理，「包含的组件」里能看到这两个，也能单独关掉：关掉「完全子代理」，助理就不能派活；关掉「IM 机器人」，就不能收发微信。
 
@@ -120,7 +120,6 @@ dsh plugin --profile desktop add @starsharryzhu/dsh-assistant
 - 你在微信里最后发一条消息之后，大约一天内助理才能先给你发消息（第三方的说法，腾讯没有写明规则）。快到一天时，助理会在微信里请你回一句；如果到期时间落在勿扰时段里或勿扰刚结束不久，这句提醒会提前到勿扰开始之前。真的过了一天，没发出去的消息会留着，你在微信里一说话就补发（一天以内的），IM 标签里也会写明。
 - 应用关闭或电脑睡眠时心跳会停，醒来后补上还没过去的事。
 - 每次启动应用、每天整理记录，每个助理各用一次模型调用，有事要做时会更多。
-- dsh-agy-link 提供的 Antigravity 模型，要在那个插件里打开 `mcpBridge` 和 `forwardSystemPrompt`（默认都关着）才能收到助理的说明和工具；没打开时不能派活、记录、安排心跳。它自带的文件和命令行工具不受助理权限限制。
 - 对话里显示的图片和文件，应用自己会另存一份并一直保留，`.assistant/IM/WeChat/` 里的原件删掉后也还在。
 - 删掉 `.assistant/` 就删掉了助理记下的内容，重新出现的只是空文件夹。
 - 只隔离工具，其他插件注入的全局提示词上下文没有过滤。
@@ -148,4 +147,4 @@ npm test
 
 ## 许可证
 
-MIT，全文见 [LICENSE](LICENSE)。Copyright (c) 2026 Starfield。
+本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第三方代码保留原有许可。Copyright (c) 2026 Starfield。
