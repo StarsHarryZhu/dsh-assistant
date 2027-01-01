@@ -121,6 +121,7 @@ export class ChatFallback {
 
   private async *watch(request: ChatRequest, session: string, owner: string, stream: AsyncIterable<ChatChunk>): AsyncIterable<ChatChunk> {
     let started = false
+    let fallback: { backup: ChatModel, failure: Failure, chunk: ChatChunk } | undefined
     for await (const chunk of stream) {
       const failure = chunk.type === 'finish' && chunk.reason?.kind === 'error' ? chunk.reason.failure : undefined
       if (!started && failure && shouldFallback(failure) && !request.signal?.aborted) {
@@ -133,11 +134,8 @@ export class ChatFallback {
             this.deps.warn('Cannot read the DSH primary model: ' + String(error))
           }
           if (backup && !sameRoute(request, backup)) {
-            const primary = { provider: request.provider, model: request.model }
-            if (request.signal) this.turns.set(request.signal, { session, primary, backup })
-            this.deps.warn('Chat fallback from ' + request.provider + '/' + request.model + ' to ' + backup.provider + '/' + backup.model + ': ' + (failure.message ?? failure.code))
-            yield* this.resend(request, backup, failure)
-            return
+            fallback = { backup, failure, chunk }
+            break
           }
         }
       }
@@ -145,6 +143,16 @@ export class ChatFallback {
       started = true
       yield chunk
     }
+    if (!fallback) return
+    if (request.signal?.aborted) {
+      yield fallback.chunk
+      return
+    }
+    const { backup, failure } = fallback
+    const primary = { provider: request.provider, model: request.model }
+    if (request.signal) this.turns.set(request.signal, { session, primary, backup })
+    this.deps.warn('Chat fallback from ' + request.provider + '/' + request.model + ' to ' + backup.provider + '/' + backup.model + ': ' + (failure.message ?? failure.code))
+    yield* this.resend(request, backup, failure)
   }
 
   private async *resend(request: ChatRequest, backup: ChatModel, original?: Failure): AsyncIterable<ChatChunk> {

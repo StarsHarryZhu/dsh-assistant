@@ -1310,6 +1310,42 @@ describe('fallback on model API and unclassified errors', () => {
     return { run, sent, first, primary, update, finish }
   }
 
+  it('releases the primary stream before calling backup on same-provider ACCOUNT_QUOTA', async () => {
+    const events: string[] = []
+    const sent: unknown[] = []
+    const backup = { provider: base.provider, model: 'backup', reasoningEffort: 'low' }
+    let released = false
+    const llm = {
+      listProviders: () => [],
+      listModels: async () => [],
+      stream: (request: unknown): AsyncIterable<unknown> => {
+        events.push('stream')
+        expect(released).toBe(true)
+        sent.push(request)
+        if (sent.length > 8) throw new Error('recursion')
+        return hook(request, async function* () { yield* [text, ok] })
+      },
+    }
+    const { ctx } = setup(options({ fallbackEnabled: true }), { services: { llm, agentDefaultModel: { currentSelection: () => backup } } })
+    const hook = ctx.listeners.get('llm/stream')?.[0] as (options: unknown, next: () => AsyncIterable<unknown>) => AsyncIterable<unknown>
+    const stream = async function* () {
+      try {
+        yield failure('ACCOUNT_QUOTA', 'Account quota exceeded', 402)
+      } finally {
+        await Promise.resolve()
+        released = true
+        events.push('cleanup')
+      }
+    }
+    const results: unknown[] = []
+    const request = Object.freeze({ ...base, signal: new AbortController().signal })
+    for await (const chunk of hook(request, stream)) results.push(chunk)
+    expect(events).toEqual(['cleanup', 'stream'])
+    expect(results).toEqual([text, ok])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ provider: base.provider, model: backup.model })
+  })
+
   it('continues this turn once on the live DSH default, with the same messages and tools, then resets', async () => {
     const { run, sent, first, primary } = mock({ fallbackEnabled: true })
     const signal = new AbortController().signal
