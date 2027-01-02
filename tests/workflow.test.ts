@@ -343,3 +343,20 @@ describe('the assistant\'s off-peak rules', () => {
     expect(assistant).toContain('**Never bring up prices** or peak hours on your own; answer when asked.')
   })
 })
+
+describe('0.4.1-alpha.2 assistant and worker guidance', () => {
+  it('teaches the assistant to call schedule_image directly, respect read-only mode, and delegate image search and desktop apps', () => {
+    expect(assistant).toContain('call `schedule_image` yourself (never delegate it to a worker)')
+    expect(assistant).toContain('**Respect the live permission context.**')
+    expect(assistant).toContain('text-to-image search, or identifying/searching an image the user sent')
+    expect(assistant).toContain('operating native desktop apps on this computer')
+  })
+
+  it('teaches workers about web image search, safe cua_run_code usage, and avoiding ask_user_question / host schedule_* tools', () => {
+    expect(worker).toContain('**Web and image search**')
+    expect(worker).toContain('**Desktop control (`cua_run_code`)**')
+    expect(worker).toContain('load the `computer-use` skill first')
+    expect(worker).toContain('never call `ask_user_question`')
+    expect(worker).toContain('host `schedule_*` automation tasks')
+  })
+})
