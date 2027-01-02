@@ -91,4 +91,14 @@ describe('assistant conversations in a workspace', () => {
     hideWorkspaceMembers(model, { hidden: () => false, version: () => 'v' })
     expect(model.getSnapshot()).toBe(value)
   })
+
+  it('preserves 0.4.1-alpha.2 workspace snapshot fields such as deletingSessionIds and capabilities', () => {
+    const value = { items: [{ sessionIds: ['mine', 'other'] }], deletingSessionIds: ['gone'], capabilities: { sessionDelete: true } } as WorkspaceListLike & { deletingSessionIds: string[]; capabilities: { sessionDelete: boolean } }
+    const model = new Model(value)
+    hideWorkspaceMembers(model, { hidden: id => id === 'mine', version: () => 'v' })
+    const filtered = model.getSnapshot() as typeof value
+    expect(filtered.items[0]?.sessionIds).toEqual(['other'])
+    expect(filtered.deletingSessionIds).toEqual(['gone'])
+    expect(filtered.capabilities).toEqual({ sessionDelete: true })
+  })
 })

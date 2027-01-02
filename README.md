@@ -8,7 +8,7 @@ The assistant is the conversation: it plans, delegates, and approves. Workers do
 
 ## Requirements
 
-**DeepSeek Harness Desktop 0.4.1 (`>=0.4.1-alpha.1 <0.4.2`).** Desktop 0.4.0 users need the previous compatible release.
+**DeepSeek Harness Desktop 0.4.1 (`>=0.4.1-alpha.2 <0.4.2`).** Desktop 0.4.0 and 0.4.1-alpha.1 users need the previous compatible release.
 
 ## Install
 
@@ -43,7 +43,7 @@ Two hidden agent presets, one visible conversation:
 - Things that repeat (medicine every day, a piano lesson every week, rent every month, a birthday every year) are one item each, with the hours of each time (every Tuesday 14:00–15:30; an end earlier than the start is on the next day) and, when it does not go on for good, the day it starts and the day it stops (this term only, until the end of December). After its last day it is reminded of no more and goes like any other past item.
 - Every message you send gets an answer: when the assistant would end your turn without a word, the app sends it back to reply.
 - A **Task board** tab, between Trajectory and IM: the schedule as a month or a week (dates across, your time down), from the first of last month for twelve months, and the tasks the assistant handed to workers — working, not started, failed, or done — each with what it is about. The assistant adds the tasks and names each one's worker (`.assistant/tasks.json`); where each stands follows that worker, and a failed one says why. Click Ignore on a failed task to move it to Done and keep the error and worker link. Click a task card with a linked worker to open the conversation. Daily cleanup removes only the board entry 90 days after completion or dismissal by default. Set the retention period to 0 to keep completed tasks indefinitely. Older archives can still be restored or deleted. The same tasks show in the host's session panel (the button at the top right of the conversation), one group per status (working, not started, failed, done) that folds on its title; a status with no task shows no group, and hovering a task shows its detail and worker. Click a task with a linked worker conversation to open it. Use the breadcrumb at the top to return to the assistant. Assistant conversations hide the Subagents section and the subagent count in the context card. Ordinary sessions keep both.
-- Ask for your coming week as a picture and the assistant draws it (macOS only) and sends it to WeChat if you like; pictures stay in `.assistant/temp/` for seven days.
+- Ask for your coming week as a picture and the assistant draws it (cross-platform pure-Node PNG rendering: macOS, Windows, and Linux) and sends it to WeChat if you like; pictures stay in `.assistant/temp/` for seven days.
 - Regular heartbeats follow a fixed schedule from 00:00 every day in the assistant’s time zone, hourly by default. Midnight is skipped if the previous day’s last slot was less than 10% of an interval earlier. The same rule skips a heartbeat too close after a restart wake. Subsequent times stay fixed. Quiet hours suppress regular heartbeats. The assistant can still set separate wake-ups. It also **plans its own work over the coming heartbeats** by leaving itself a note for the n-th one from now, so something long goes on step by step without you asking. Whether a heartbeat with nothing due calls the model is a setting.
 - **Unfinished work after a restart**: each time the app starts, every assistant is woken once and told which of its workers were cut off when the app closed. It decides which of them are still wanted and has them go on from where they stopped, with everything they had already done.
 - Quiet hours, daily and temporary. Reminders inside them move to the evening before or the next morning; other WeChat messages wait for their end. The assistant changes them only when you ask.
@@ -130,7 +130,7 @@ Next: single-window self-management for the assistant — its own context, model
 - Choosing a model in an assistant's conversation also makes it the default for new conversations, as in any conversation.
 - Workers cannot modify anything outside their workspace and the standard workspaces the assistant took over.
 - Switching takeover off stops new work in those folders; a worker already running there keeps its folder until it ends.
-- Compatibility checks ran against the published 0.4.1-alpha.1 npm packages. The Desktop 0.4.1 GUI, live models, later releases, and other operating systems have yet to be verified.
+- Compatibility checks ran against the published 0.4.1-alpha.2 npm packages (`@deepseek-ai/cordis` 4.3.1-alpha.3, `@deepseek-ai/schemastery` 3.21.1-alpha.3, `@deepseek-ai/dsh-tools` 0.4.1-alpha.2). The Desktop 0.4.1-alpha.2 GUI, live models, later releases, and Windows/Linux runtimes have yet to be end-to-end verified.
 
 ## Development
 

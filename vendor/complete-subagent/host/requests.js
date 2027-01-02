@@ -68,6 +68,17 @@ export class RequestBroker {
         this.entries.delete(id);
     }
     /**
+     * Deny and close any open request whose child or parent session was permanently deleted.
+     * @param sessionId - deleted session id.
+     */
+    cancelForSession(sessionId) {
+        for (const [id, entry] of [...this.entries]) {
+            if (entry.request.child !== sessionId && entry.request.parent !== sessionId)
+                continue;
+            this.settle(id, { decision: 'deny', granted: [], message: 'The session was deleted before the request could be answered.' });
+        }
+    }
+    /**
      * Wait for the answer. A timeout closes the request as denied; cancellation
      * closes it and rejects with the signal's reason.
      * @param id - request id.

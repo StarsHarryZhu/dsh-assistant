@@ -68,7 +68,8 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `board.ts` — carries out the task board's requests (ignore, restore, delete) on `tasks.json`, each once.
 - `off-peak.ts` — the assistant's context on DeepSeek's peak hours, in the user's time.
 - `title.ts` — keeps each assistant conversation titled with its assistant's name.
-- `week-image.ts` — the coming week of the schedule as a square SVG, turned into a PNG by macOS's Quick Look.
+- `png-raster.ts` — cross-platform pure-Node 2D RGBA rasterizer, TrueType (`.ttf`/`.ttc`) glyph renderer, and PNG encoder built on Node built-ins only.
+- `week-image.ts` — the coming week of the schedule as a square SVG, rasterized directly to a 1200-pixel PNG through `png-raster.ts` on macOS, Windows, and Linux.
 - `watchdog.ts` — stops stalled turns and reports quiet workers, by each assistant's own limit, a nested worker to the worker that started it; a worker is tracked only while its turn runs.
 - `nested-workers.ts` — workers with workers of their own: the wait tool's name and the note that sends a worker back to wait.
 - `failure.ts` — the conversation's own failed turns, kept until one goes well, and the context that tells the model the error.

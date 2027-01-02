@@ -107,6 +107,19 @@ export class ModelOutages {
         this.waiting.delete(child);
         this.refusals.delete(child);
     }
+    /**
+     * Drop every failure, refusal, and route record for a permanently deleted session (child or parent).
+     * @param sessionId - deleted session id.
+     */
+    forgetSession(sessionId) {
+        this.waiting.delete(sessionId);
+        this.refusals.delete(sessionId);
+        this.current.delete(sessionId);
+        for (const [child, outage] of this.waiting) {
+            if (outage.parent === sessionId)
+                this.waiting.delete(child);
+        }
+    }
 }
 /** @returns a failure as the context repeats it: its code, its HTTP status, and its own words. */
 function wordsOf(failure) {

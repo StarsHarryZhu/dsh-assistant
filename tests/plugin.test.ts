@@ -1273,6 +1273,21 @@ describe('assistant workspace actions', () => {
       version: 1, items: [{ id: 'aaaa', worker: 'worker', title: '做事', status: 'working' }],
     })
   })
+
+  it('replaces an externally deleted assistant session without removing workspace records', async () => {
+    const person = assistant()
+    const note = ownPath(person.cwd, 'profile.md')
+    writeFileSync(note, 'keep-me')
+    const { ctx, store } = setup({ people: [person] })
+    ctx.emit('workspace/session-deleted', { sessionIds: [person.sessionId] })
+    await vi.waitFor(() => {
+      const next = (store.people as { id: string; sessionId?: string }[])[0]
+      expect(next?.id).toBe(person.id)
+      expect(next?.sessionId).toBeDefined()
+      expect(next?.sessionId).not.toBe(person.sessionId)
+    })
+    expect(readFileSync(note, 'utf8')).toBe('keep-me')
+  })
 })
 
 describe('fallback on model API and unclassified errors', () => {

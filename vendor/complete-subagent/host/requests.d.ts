@@ -71,6 +71,11 @@ export declare class RequestBroker {
      */
     close(id: string): void;
     /**
+     * Deny and close any open request whose child or parent session was permanently deleted.
+     * @param sessionId - deleted session id.
+     */
+    cancelForSession(sessionId: string): void;
+    /**
      * Wait for the answer. A timeout closes the request as denied; cancellation
      * closes it and rejects with the signal's reason.
      * @param id - request id.

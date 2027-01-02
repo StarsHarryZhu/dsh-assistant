@@ -42,9 +42,18 @@ export class FakeContext {
     return () => { list.splice(list.indexOf(listener), 1) }
   }
 
+  private collectEffect(effect: unknown): void {
+    if (typeof effect === 'function') {
+      this.disposers.push(effect as () => void)
+      return
+    }
+    if (effect === undefined || effect === null) return
+    if (typeof effect === 'object' && 'then' in effect && typeof (effect as PromiseLike<unknown>).then === 'function') return
+    throw new TypeError('Invalid effect')
+  }
+
   effect(execute: () => (() => void) | void): void {
-    const dispose = execute()
-    if (typeof dispose === 'function') this.disposers.push(dispose)
+    this.collectEffect(execute())
   }
 
   provide(name: string, value: unknown): void {
@@ -52,7 +61,7 @@ export class FakeContext {
   }
 
   inject(deps: string[], callback: (scope: FakeContext) => void): void {
-    if (deps.every(dep => this.get(dep) !== undefined)) callback(this)
+    if (deps.every(dep => this.get(dep) !== undefined)) this.collectEffect(callback(this))
   }
 
   /** Call every listener of an event and return their results. */

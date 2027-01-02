@@ -76,18 +76,18 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('1.0.4')
+    expect(manifest.version).toBe('1.0.5')
     expect(manifest.license).toBe('SEE LICENSE IN LICENSE')
     expect(manifest.engines.node).toBe('^24.22.3 || >=26.13.1')
-    // Start at alpha.1 and stop before 0.4.2 stable.
-    expect(manifest.engines.dsh).toBe('>=0.4.1-alpha.1 <0.4.2')
+    // Start at alpha.2 and stop before 0.4.2 stable.
+    expect(manifest.engines.dsh).toBe('>=0.4.1-alpha.2 <0.4.2')
     expect(manifest.peerDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
     expect(manifest.devDependencies['@deepseek-ai/dsh-tools']).toBe(manifest.engines.dsh)
-    expect(manifest.peerDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.1')
-    expect(manifest.devDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.1')
-    expect(manifest.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.1')
-    expect(manifest.devDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.1')
-    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.1 (>=0.4.1-alpha.1 <0.4.2)')
+    expect(manifest.peerDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.3')
+    expect(manifest.devDependencies['@deepseek-ai/cordis']).toBe('~4.3.1-alpha.3')
+    expect(manifest.peerDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.3')
+    expect(manifest.devDependencies['@deepseek-ai/schemastery']).toBe('~3.21.1-alpha.3')
+    expect(manifest.description).toContain('Requires DeepSeek Harness Desktop 0.4.1 (>=0.4.1-alpha.2 <0.4.2)')
     for (const readme of ['README.md', 'README-zh.md']) {
       expect(readFileSync(join(ROOT, readme), 'utf8')).toContain(manifest.engines.dsh)
     }

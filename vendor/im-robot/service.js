@@ -232,6 +232,25 @@ export class ImRobot {
         this.emitStatus(bindingId);
         this.startReceiving(runtime);
     }
+    /** Stop receiving and clear `sessionId` / outbox for bindings whose session was permanently deleted; keep login credentials. */
+    detachSessions(sessionIds) {
+        const gone = new Set(sessionIds);
+        const detached = [];
+        for (const id of gone)
+            this.turns.forget(id);
+        for (const [bindingId, runtime] of this.bindings) {
+            const current = runtime.stored.sessionId;
+            if (current === undefined || !gone.has(current))
+                continue;
+            this.stopRuntime(runtime);
+            const { sessionId: _removed, ...rest } = runtime.stored;
+            runtime.stored = { ...rest, lastInputFromChat: false, outbox: [] };
+            this.options.store.write(runtime.stored);
+            this.emitStatus(bindingId);
+            detached.push(bindingId);
+        }
+        return detached;
+    }
     async unbind(bindingId) {
         assertBindingId(bindingId);
         this.logins.get(bindingId)?.abort();

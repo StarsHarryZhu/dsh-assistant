@@ -147,6 +147,12 @@ export interface ImRobotService {
     reconnect(bindingId: string): Promise<BindingStatus>;
     /** Check the binding without changing it; only a fully passing check clears `lastError`. */
     diagnose(bindingId: string): Promise<Diagnosis>;
+    /**
+     * Detach bindings pointing at permanently deleted sessions: stop polling and
+     * clear `sessionId` and pending outboxes while keeping login credentials intact.
+     * @returns binding ids that were detached.
+     */
+    detachSessions?(sessionIds: readonly string[]): string[];
 }
 declare module '@deepseek-ai/cordis' {
     interface Context {

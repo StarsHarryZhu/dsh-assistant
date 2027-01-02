@@ -233,6 +233,22 @@ function start(ctx, config, own) {
             outages.record({ child: session.id, parent: binding.parent, model, failure: reason.error, at: Date.now() });
         });
     });
+    // Remove stored bindings, pending requests, outages, and routes for permanently deleted sessions.
+    host.on('workspace/session-deleted', (payload) => {
+        guarded('cleaning up deleted sessions', undefined, () => {
+            const ids = payload?.sessionIds;
+            if (!Array.isArray(ids))
+                return;
+            for (const id of ids) {
+                if (typeof id !== 'string')
+                    continue;
+                store.delete(id);
+                outages.forgetSession(id);
+                pendingRoutes.delete(id);
+                broker.cancelForSession(id);
+            }
+        });
+    });
     const tools = Object.keys(DELEGATE_TOOLS);
     // Included registries cannot re-enter ctx.tools while resolving an agent's tools.
     const canDelegate = (agent) => serves(agent.session)

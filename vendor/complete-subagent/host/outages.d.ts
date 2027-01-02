@@ -85,6 +85,11 @@ export declare class ModelOutages {
      * @param child - child session id.
      */
     finished(child: string): void;
+    /**
+     * Drop every failure, refusal, and route record for a permanently deleted session (child or parent).
+     * @param sessionId - deleted session id.
+     */
+    forgetSession(sessionId: string): void;
 }
 /**
  * The parent's runtime context for its children stopped by an error.

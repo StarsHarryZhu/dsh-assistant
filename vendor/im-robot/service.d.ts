@@ -120,6 +120,8 @@ export declare class ImRobot implements ImRobotService {
     bind(bindingId: string, target: {
         sessionId: string;
     }): Promise<void>;
+    /** Stop receiving and clear `sessionId` / outbox for bindings whose session was permanently deleted; keep login credentials. */
+    detachSessions(sessionIds: readonly string[]): string[];
     unbind(bindingId: string): Promise<void>;
     status(bindingId: string): BindingStatus;
     setBindingOptions(bindingId: string, options: BindingOptions): BindingStatus;

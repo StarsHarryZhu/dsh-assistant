@@ -199,7 +199,7 @@ export interface WorkspaceRegistryLike {
 export type { BindingStatus as ImBindingStatus, LoginState as ImLoginState } from '../../vendor/im-robot/types.js'
 
 /** The calls this package makes to its own im-robot. */
-export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose'>
+export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose' | 'detachSessions'>
 
 /** A stored automation task (`ScheduleRecord` of `@deepseek-ai/dsh-schedule`). */
 export interface ReminderRecordLike {

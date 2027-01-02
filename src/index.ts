@@ -399,6 +399,17 @@ export function apply(ctx: Context, config: Config): void {
           const merged = mergePeople(storedPeople(), new Map([[person.id, { sessionId }]]))
           return merged === undefined ? undefined : { people: merged }
         })
+        if (robot !== undefined) {
+          const state = robot.status(person.id)
+          if (state.bound && state.sessionId === undefined) {
+            try {
+              await robot.bind(person.id, { sessionId })
+              robot.setBindingOptions(person.id, robotOptions(person))
+            } catch (error) {
+              warn(`could not rebind WeChat for ${person.name}: ${String(error)}`)
+            }
+          }
+        }
         note(sessionId, greetingText(person, readProfileZone(workspaceStore(person.cwd).read(PROFILE_FILE))))
       } catch (error) {
         warn(`could not create the conversation for ${person.name}: ${String(error)}`)
@@ -528,9 +539,9 @@ export function apply(ctx: Context, config: Config): void {
     for (const person of people) background('WeChat state', () => link.ready(person.id))
   }
   // An installed im-robot that already runs one of the assistant's accounts, from before they were kept apart, lets go of it.
-  ctx.inject(['imRobot'], () => {
+  ctx.inject(['imRobot'], (scope) => {
     background('an installed im-robot', () => {
-      const other = host.get('imRobot')
+      const other = (scope as unknown as HostContext).get('imRobot')
       for (const person of people) if (other?.status(person.id).bound === true) other.setBindingOptions(person.id, { enabled: false })
     })
   })
@@ -866,15 +877,46 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // ---- what earlier versions left among the host's automation tasks ----
-  ctx.inject(['schedule'], () => {
+  ctx.inject(['schedule'], (scope) => {
     background('automation task clean-up', async () => {
-      const schedule = host.get('schedule')
+      const schedule = (scope as unknown as HostContext).get('schedule')
       if (schedule === undefined) return
       for (const person of people) {
         if (person.sessionId !== undefined) await clearAutomationTasks(schedule, person.sessionId)
       }
     })
   })
+
+  // ---- permanent session deletions from outside assistant settings ----
+  host.on('workspace/session-deleted', guarded(warn, 'deleted session', (payload?: { readonly sessionIds?: readonly string[] }) => {
+    const ids = (payload?.sessionIds ?? []).filter((id): id is string => typeof id === 'string' && id !== '')
+    if (ids.length === 0) return
+    const gone = new Set(ids)
+    robot?.detachSessions?.(ids)
+    const affected = activePeople().filter(person => person.sessionId !== undefined && gone.has(person.sessionId))
+    if (affected.length === 0) return
+    for (const person of affected) {
+      const sid = person.sessionId!
+      watchdog.forget(sid)
+      ledger.forget(sid)
+      turnFiles.delete(sid)
+      replies.close(sid)
+    }
+    background('deleted assistant session', async () => {
+      await writer.write(() => {
+        const current = storedPeople()
+        let changed = false
+        const updated = current.map((person) => {
+          if (person.id === removing || person.sessionId === undefined || !gone.has(person.sessionId)) return person
+          changed = true
+          const { sessionId: _removed, ...rest } = person
+          return rest
+        })
+        return changed ? { people: updated } : undefined
+      })
+      await reconcile()
+    })
+  }) as never)
 
   // ---- the balance ----
   ctx.inject(['deepseekAccount'], () => { background('balance', refreshBalance) })

@@ -43,7 +43,7 @@ export const zh: Record<string, string> = {
   'archive.failed': '操作失败。{reason}',
   'archive.saved': '已保存到 {path}',
   'archive.back': '返回',
-  'delete.confirm': '删除助理「{name}」会归档对话、解绑微信，并清除微信收件箱、个人资料、日程、任务及日程和任务的历史备份。其他资料保留在隐藏的 .assistant/ 中，工作区根目录会留下 assistant-readme.md。确定删除吗？',
+  'delete.confirm': '删除助理「{name}」会永久删除对话及其员工会话、解绑微信，并清除微信收件箱、个人资料、日程、任务及日程和任务的历史备份。其他资料保留在隐藏的 .assistant/ 中，工作区根目录会留下 assistant-readme.md。确定删除吗？',
   'delete.pending': '正在删除…',
   'delete.failed': '删除未完成，请重试。{reason}',
   'board.tasks.migration': '旧任务文件 tasks.md 尚未迁移，原文件已保留。请检查格式、重复编号及同名备份，具体原因见插件日志。',

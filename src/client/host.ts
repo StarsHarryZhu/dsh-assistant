@@ -124,7 +124,9 @@ export interface LayoutLike {
 export interface UiWorkspaceLike {
   /** The host's folder chooser; null when the user cancels it. */
   pickDirectory(): Promise<string | null>
-  archiveSession(sessionId: string): Promise<void>
+  archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /** Permanently delete a Session along with its subagents, side conversations, and scheduled tasks (DSH 0.4.1-alpha.2+). */
+  deleteSession?(sessionId: string): Promise<readonly string[]>
   /** Show the session in the host's conversation view and return the main area to it. */
   openSession(sessionId: string): void
 }

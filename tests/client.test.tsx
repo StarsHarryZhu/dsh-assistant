@@ -68,14 +68,17 @@ function fakeSessions() {
 /** Fake `ctx.uiWorkspace`. */
 function fakeWorkspace(...folders: string[]) {
   const opened: string[] = []
-  const archived: string[] = []
+  const archived: { id: string; stopActivity?: boolean }[] = []
+  const deleted: string[] = []
   const picked: string[] = [...folders]
   return {
     opened,
     archived,
+    deleted,
     uiWorkspace: {
       pickDirectory: async (): Promise<string | null> => picked.shift() ?? null,
-      archiveSession: async (id: string) => { archived.push(id) },
+      archiveSession: async (id: string, options?: { readonly stopActivity?: boolean }) => { archived.push({ id, ...options }) },
+      deleteSession: async (id: string): Promise<readonly string[]> => { deleted.push(id); return [id] },
       openSession: (id: string) => { opened.push(id) },
     },
   }
@@ -568,13 +571,14 @@ describe('the browser half', () => {
     const Tab = find('conversation.view', 'dsh-assisstant-settings')
     render(<Tab sessionId="s-mom" />)
     fireEvent.click(screen.getByText('删除这个助理'))
-    expect(screen.getByText(/清除微信收件箱.*历史备份.*assistant-readme.md/u)).toBeTruthy()
+    expect(screen.getByText(/永久删除对话及其员工会话.*清除微信收件箱.*历史备份.*assistant-readme.md/u)).toBeTruthy()
     fireEvent.click(screen.getByText('取消'))
     expect(mutations).toHaveLength(0)
     fireEvent.click(screen.getByText('删除这个助理'))
     await act(async () => { fireEvent.click(screen.getByText('删除')) })
     const request = () => form.getSnapshot().value.removalRequest as { nonce: string }
     expect(request()).toEqual({ personId: 'mom', sessionId: 's-mom', nonce: expect.any(String) })
+    expect(workspace.deleted).toEqual([])
     expect(workspace.archived).toEqual([])
     await act(async () => { await form.mutate([{ op: 'set', path: ['removalResult'], value: { nonce: request().nonce, error: '权限不足' } }]) })
     expect(screen.getByRole('alert').textContent).toContain('权限不足')
@@ -582,8 +586,46 @@ describe('the browser half', () => {
     await act(async () => { fireEvent.click(screen.getByText('删除')) })
     await act(async () => { await form.mutate([{ op: 'set', path: ['people'], value: [] },
       { op: 'set', path: ['removalResult'], value: { nonce: request().nonce } }]) })
-    expect(workspace.archived).toEqual(['s-mom'])
+    expect(workspace.deleted).toEqual(['s-mom'])
+    expect(workspace.archived).toEqual([])
     expect(selected.at(-1)).toBe('dsh-assisstant')
+  })
+
+  it('falls back to archiveSession with stopActivity when deleteSession is unsupported, but skips fallback on session/not-found', async () => {
+    const { form } = fakeForm({ people: [{ id: 'mom', name: '阿福', cwd: '/w', sessionId: 's-mom' }] })
+    const workspace = fakeWorkspace()
+    workspace.uiWorkspace.deleteSession = async () => { throw Object.assign(new Error('unsupported'), { rpcError: { code: 'workspace/session-delete-unsupported' } }) }
+    const selected: (string | null)[] = []
+    const layout = { panelInfo: observable({ activePanelId: null }), selectPanel: (id: string | null) => { selected.push(id) } }
+    const fake = fakeSessions()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { find } = loadClient(form, { layout, uiWorkspace: workspace.uiWorkspace, sessions: fake.sessions })
+      fake.show('s-mom')
+      const Tab = find('conversation.view', 'dsh-assisstant-settings')
+      render(<Tab sessionId="s-mom" />)
+      fireEvent.click(screen.getByText('删除这个助理'))
+      await act(async () => { fireEvent.click(screen.getByText('删除')) })
+      const request = form.getSnapshot().value.removalRequest as { nonce: string }
+      await act(async () => { await form.mutate([{ op: 'set', path: ['people'], value: [] }, { op: 'set', path: ['removalResult'], value: { nonce: request.nonce } }]) })
+      expect(workspace.archived).toEqual([{ id: 's-mom', stopActivity: true }])
+    } finally {
+      warn.mockRestore()
+    }
+
+    const { form: form2 } = fakeForm({ people: [{ id: 'dad', name: '老爸', cwd: '/w2', sessionId: 's-dad' }] })
+    const ws2 = fakeWorkspace()
+    ws2.uiWorkspace.deleteSession = async () => { throw Object.assign(new Error('gone'), { rpcError: { code: 'session/not-found' } }) }
+    const fake2 = fakeSessions()
+    const { find: find2 } = loadClient(form2, { layout, uiWorkspace: ws2.uiWorkspace, sessions: fake2.sessions })
+    fake2.show('s-dad')
+    const Tab2 = find2('conversation.view', 'dsh-assisstant-settings')
+    render(<Tab2 sessionId="s-dad" />)
+    fireEvent.click(screen.getAllByText('删除这个助理').at(-1)!)
+    await act(async () => { fireEvent.click(screen.getAllByText('删除').at(-1)!) })
+    const req2 = form2.getSnapshot().value.removalRequest as { nonce: string }
+    await act(async () => { await form2.mutate([{ op: 'set', path: ['people'], value: [] }, { op: 'set', path: ['removalResult'], value: { nonce: req2.nonce } }]) })
+    expect(ws2.archived).toEqual([])
   })
 
   it('adds the task board, IM, and settings tabs and preserves native pickers while the conversation view shows an assistant conversation', () => {

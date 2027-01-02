@@ -1,7 +1,7 @@
 {
   "name": "@starsharryzhu/dsh-assistant",
-  "version": "1.0.4",
-  "description": "A general-purpose chat agent for DeepSeek Harness built on an assistant + workers architecture: the assistant plans, delegates, manages worker context, model and reasoning effort, workspace, and permission approval, and reports results. Requires DeepSeek Harness Desktop 0.4.1 (>=0.4.1-alpha.1 <0.4.2).",
+  "version": "1.0.5",
+  "description": "A general-purpose chat agent for DeepSeek Harness built on an assistant + workers architecture: the assistant plans, delegates, manages worker context, model and reasoning effort, workspace, and permission approval, and reports results. Requires DeepSeek Harness Desktop 0.4.1 (>=0.4.1-alpha.2 <0.4.2).",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
@@ -67,9 +67,9 @@
     "test": "node build.js && node node_modules/vitest/vitest.mjs run"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.3.1-alpha.1",
-    "@deepseek-ai/dsh-tools": ">=0.4.1-alpha.1 <0.4.2",
-    "@deepseek-ai/schemastery": "~3.21.1-alpha.1",
+    "@deepseek-ai/cordis": "~4.3.1-alpha.3",
+    "@deepseek-ai/dsh-tools": ">=0.4.1-alpha.2 <0.4.2",
+    "@deepseek-ai/schemastery": "~3.21.1-alpha.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.1",
@@ -82,9 +82,9 @@
     "vitest": "^4.1.11"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.3.1-alpha.1",
-    "@deepseek-ai/dsh-tools": ">=0.4.1-alpha.1 <0.4.2",
-    "@deepseek-ai/schemastery": "~3.21.1-alpha.1"
+    "@deepseek-ai/cordis": "~4.3.1-alpha.3",
+    "@deepseek-ai/dsh-tools": ">=0.4.1-alpha.2 <0.4.2",
+    "@deepseek-ai/schemastery": "~3.21.1-alpha.3"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -108,7 +108,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.4.1-alpha.1 <0.4.2"
+    "dsh": ">=0.4.1-alpha.2 <0.4.2"
   },
   "publishConfig": {
     "access": "public",

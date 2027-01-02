@@ -157,11 +157,30 @@ function AssistantPage(props: AssistantPageProps): ReactNode {
       setRemoving(false)
       return
     }
-    try {
-      await deps.workspace()?.archiveSession(person.sessionId)
-    } catch (error) {
-      // An ungrouped session may no longer belong to a registered workspace.
-      console.warn('Could not archive the removed assistant conversation', error)
+    const workspace = deps.workspace()
+    if (workspace !== undefined) {
+      let deleted = false
+      if (typeof workspace.deleteSession === 'function') {
+        try {
+          await workspace.deleteSession(person.sessionId)
+          deleted = true
+        } catch (error) {
+          const code = (error as { rpcError?: { code?: unknown } } | undefined)?.rpcError?.code
+          if (code === 'session/not-found') {
+            deleted = true
+          } else {
+            console.warn('Could not delete the removed assistant conversation, falling back to archive', error)
+          }
+        }
+      }
+      if (!deleted) {
+        try {
+          await workspace.archiveSession(person.sessionId, { stopActivity: true })
+        } catch (error) {
+          // An ungrouped session may no longer belong to a registered workspace.
+          console.warn('Could not archive the removed assistant conversation', error)
+        }
+      }
     }
     deps.openPage()
   }
