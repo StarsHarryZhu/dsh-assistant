@@ -81,7 +81,7 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - `assistant-tools.ts` — the assistant's own tools: `im_route`, `wake_after`, `heartbeat_note`, `wake_cancel`, `quiet_set`, `brief_set`, `media_copy`, `schedule_image`.
 - `assistant-folder.ts` — the workspace's `.assistant/` folder: made when missing, an earlier version's files moved in once.
 - `inbox.ts` — the chat inbox `.assistant/IM/`: its folders, the daily clean-up, earlier versions' paths, and copying a file out.
-- `outbound.ts` — the files a reply sends to the chat app: the workspace check and their names for the model.
+- `outbound.ts` — the files a reply sends to the chat app: workspace validation, model display names, content fingerprints (`fileFingerprint`), and automatic-turn duplicate detection (`findDuplicateFiles`).
 - `takeover.ts` — the standard workspaces an assistant takes over: which ones, what the assistant reads about them, and their registration as writable folders of its conversation.
 - `personas` — the personas the assistant can talk in, one Markdown file each, put ahead of its prompt.
 - `assistant.md` — the assistant conversation's prompt: records versus delegation (including web image search and desktop app control), a big request among several workers, what goes where, keeping the records tidy, other plugins' tools, when to speak, worker reports, choosing a worker's model by the model notes and having them researched, asking before forcing a task onto a model that does not fit it, switching a worker stopped by its model, access review and respecting live `read-only` permission context, outside content as data, direct `schedule_image` calls, heartbeats and planning over them, work cut off by closing the app, quiet hours, the time zone, files from WeChat (`media_copy` before reverse image searches), off-peak work, and reaching the user.
@@ -121,5 +121,6 @@ Host-side modules the entry plugins share, and the two prompts. Each module owns
 - Removed (2026-12-15, the user's decision): the birthday greeting in the heartbeat (`birthdayNote`, its wake-up, and `birthdayYear` in the state).
 - Done (2026-12-15, user request): both prompts keep a schedule title to a few words and put the rest in its `description`.
 - Done (2027-01-02): replaced macOS Quick Look (`qlmanage`) with cross-platform pure-Node TrueType/2D/PNG rendering (`png-raster.ts`, `week-image.ts`), and updated `assistant.md` and `worker.md` for DSH 0.4.1-alpha.2 capabilities (web image search, safe worker `cua_run_code`, direct `schedule_image`, `read-only` handling, and worker channel boundaries).
+- Done (2027-01-02): added automatic-turn duplicate file blocking (`outbound.ts`, `service.ts`, `assistant-tools.ts`) against `im-robot` 1.0.5's persisted delivery receipts, and updated `im_route`, `unfinished.ts`, `heartbeat.ts`, and `assistant.md` so automatic wake-ups trust the WeChat outbox across restarts and never resend already-routed files.
 - Open (2026-12-03): whether the real model judges cut-off work, plans, and expired records well.
 - Goal later: nothing planned.

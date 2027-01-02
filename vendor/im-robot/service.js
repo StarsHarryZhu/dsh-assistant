@@ -46,13 +46,13 @@
  * from live `session/event` turns instead of waiting for `whenIdle()`.
  * @module im-robot/service
  */
-import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { ChatRefusedError, UnsendableFileError } from "./channels/adapter.js";
 import { attachmentParts } from "./attach.js";
 import { splitReply, stripMarkdown } from "./reply.js";
-import { DEFAULT_BINDING_SETTINGS, MIN_REPLY_MAX_CHARS, SEND_MODES, assertBindingId, credentialName, isMediaDir, isReplyMaxChars } from "./store.js";
+import { DEFAULT_BINDING_SETTINGS, MAX_RECENT_DELIVERIES, MIN_REPLY_MAX_CHARS, SEND_MODES, assertBindingId, credentialName, isMediaDir, isReplyMaxChars } from "./store.js";
 import { TurnTracker, requestIdFor } from "./turns.js";
 /** Default longest reply segment, in characters: one short chat message. */
 export const DEFAULT_REPLY_MAX_CHARS = 100;
@@ -60,6 +60,10 @@ export const DEFAULT_REPLY_MAX_CHARS = 100;
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60_000;
 /** An outbox entry that has failed more often than this is dropped. */
 export const OUTBOX_MAX_FAILURES = 3;
+/** Largest file hashed in full for delivery fingerprints; larger files fall back to size + mtime. */
+const MAX_FINGERPRINT_BYTES = 20 * 1024 * 1024;
+/** Longest single-line text excerpt kept in delivery status labels, in Unicode code points. */
+const DELIVERY_LABEL_CHARS = 40;
 /** Longest wait of `reconnect` for the first poll to settle. */
 export const RECONNECT_WAIT_MS = 15_000;
 /** Latest `notBefore` a caller may ask for: an entry waits at most this long. */
@@ -243,7 +247,7 @@ export class ImRobot {
             if (current === undefined || !gone.has(current))
                 continue;
             this.stopRuntime(runtime);
-            const { sessionId: _removed, ...rest } = runtime.stored;
+            const { sessionId: _removed, recentDeliveries: _recent, lastSendFailure: _failed, ...rest } = runtime.stored;
             runtime.stored = { ...rest, lastInputFromChat: false, outbox: [] };
             this.options.store.write(runtime.stored);
             this.emitStatus(bindingId);
@@ -290,6 +294,27 @@ export class ImRobot {
             ...(stored.lastInboundAt === undefined ? {} : { lastInboundAt: stored.lastInboundAt }),
             ...(stored.lastOutboundAt === undefined ? {} : { lastOutboundAt: stored.lastOutboundAt }),
             ...(window === undefined || stored.lastInboundAt === undefined ? {} : { windowClosesAt: stored.lastInboundAt + window }),
+        };
+    }
+    delivery(bindingId) {
+        const runtime = this.bindings.get(bindingId);
+        if (runtime === undefined)
+            return { queued: [], recent: [], awaitingMessage: false };
+        const { stored } = runtime;
+        return {
+            queued: stored.outbox.map(entry => ({
+                kind: entry.file === undefined ? 'text' : 'file',
+                label: entryLabel(entry),
+                ...(entry.file === undefined ? {} : { file: entry.file }),
+                ...(entry.fileHash === undefined ? {} : { fileHash: entry.fileHash }),
+                createdAt: entry.createdAt,
+                ...(entry.notBefore === undefined ? {} : { notBefore: entry.notBefore }),
+                failures: entry.failures,
+            })),
+            recent: (stored.recentDeliveries ?? []).map(item => ({ ...item })),
+            awaitingMessage: runtime.awaitingMessage,
+            ...(runtime.sendError === undefined ? {} : { lastError: runtime.sendError }),
+            ...(stored.lastSendFailure === undefined ? {} : { lastFailure: { ...stored.lastSendFailure } }),
         };
     }
     setBindingOptions(bindingId, options) {
@@ -878,9 +903,19 @@ export class ImRobot {
         const context = this.adapterOf(runtime.stored.channel).replyContext(this.linkOf(runtime));
         const createdAt = Date.now();
         const deferred = notBefore !== undefined && notBefore > createdAt ? { notBefore } : {};
-        const entry = (text, file) => ({
-            id: randomUUID(), text, ...(file === undefined ? {} : { file }), ...(context === undefined ? {} : { context }), createdAt, ...deferred, failures: 0,
-        });
+        const entry = (text, file) => {
+            const fileHash = file === undefined ? undefined : fileFingerprint(file);
+            return {
+                id: randomUUID(),
+                text,
+                ...(file === undefined ? {} : { file }),
+                ...(fileHash === undefined ? {} : { fileHash }),
+                ...(context === undefined ? {} : { context }),
+                createdAt,
+                ...deferred,
+                failures: 0,
+            };
+        };
         const entries = [...segments.map(text => entry(text)), ...files.map(file => entry('', file))];
         runtime.stored = { ...runtime.stored, outbox: [...runtime.stored.outbox, ...entries] };
         this.writeQuietly(runtime);
@@ -907,9 +942,17 @@ export class ImRobot {
             try {
                 while (live()) {
                     const now = Date.now();
-                    const fresh = runtime.stored.outbox.filter(entry => now - (entry.notBefore ?? entry.createdAt) <= OUTBOX_MAX_AGE_MS);
-                    if (fresh.length < runtime.stored.outbox.length) {
-                        this.host.logger.warn(`${label} dropped ${runtime.stored.outbox.length - fresh.length} unsent reply segment(s) older than 24 h`);
+                    const expired = [];
+                    const fresh = [];
+                    for (const item of runtime.stored.outbox) {
+                        if (now - (item.notBefore ?? item.createdAt) <= OUTBOX_MAX_AGE_MS)
+                            fresh.push(item);
+                        else
+                            expired.push(item);
+                    }
+                    if (expired.length > 0) {
+                        this.host.logger.warn(`${label} dropped ${expired.length} unsent reply segment(s) older than 24 h`);
+                        this.recordDeliveries(runtime, expired, 'failed', now, 'expired after 24 hours');
                         this.replaceOutbox(runtime, fresh);
                     }
                     // A held entry waits for its moment without holding back the ones behind it.
@@ -918,6 +961,7 @@ export class ImRobot {
                         this.setSendError(runtime, undefined);
                         return;
                     }
+                    const liveHash = entry.file === undefined ? undefined : (fileFingerprint(entry.file) ?? entry.fileHash);
                     try {
                         if (entry.file === undefined)
                             await adapter.send(link, entry.text, entry.context);
@@ -933,6 +977,7 @@ export class ImRobot {
                         if (error instanceof UnsendableFileError) {
                             // Trying again cannot help this file; the entries behind it go on.
                             this.host.logger.warn(`${label} dropped a file it cannot send (${basename(entry.file ?? '')}): ${error.message}`);
+                            this.recordDeliveries(runtime, [entry], 'failed', Date.now(), error.message.slice(0, 200), liveHash);
                             this.replaceOutbox(runtime, runtime.stored.outbox.filter(item => item.id !== entry.id));
                             continue;
                         }
@@ -952,6 +997,8 @@ export class ImRobot {
                         const failures = entry.failures + 1;
                         if (failures > OUTBOX_MAX_FAILURES) {
                             this.host.logger.warn(`${label} dropped a reply segment after ${failures} failed sends: ${String(error)}`);
+                            const reason = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+                            this.recordDeliveries(runtime, [entry], 'failed', Date.now(), reason, liveHash);
                             this.replaceOutbox(runtime, runtime.stored.outbox.filter(item => item.id !== entry.id));
                             this.setSendError(runtime, PROBLEM.dropped);
                         }
@@ -963,7 +1010,9 @@ export class ImRobot {
                         return;
                     }
                     // It went out, so a binding switched off meanwhile must not send it again later.
-                    runtime.stored = { ...runtime.stored, lastOutboundAt: Date.now() };
+                    const sentAt = Date.now();
+                    this.recordDeliveries(runtime, [entry], 'sent', sentAt, undefined, liveHash);
+                    runtime.stored = { ...runtime.stored, lastOutboundAt: sentAt };
                     this.replaceOutbox(runtime, runtime.stored.outbox.filter(item => item.id !== entry.id));
                 }
             }
@@ -989,6 +1038,25 @@ export class ImRobot {
         const text = error instanceof Error ? error.message : String(error);
         runtime.stored = { ...runtime.stored, lastSendFailure: { at: Date.now(), error: text.slice(0, 300) } };
         this.writeQuietly(runtime);
+    }
+    /** Prepend completed or dropped outbox entries to the binding's bounded delivery history (persisted by the following write). */
+    recordDeliveries(runtime, entries, status, at, error, fileHashOverride) {
+        if (entries.length === 0)
+            return;
+        const added = [...entries].reverse().map((item) => {
+            const hash = fileHashOverride ?? item.fileHash;
+            return {
+                kind: item.file === undefined ? 'text' : 'file',
+                label: entryLabel(item),
+                ...(item.file === undefined ? {} : { file: item.file }),
+                ...(hash === undefined ? {} : { fileHash: hash }),
+                at,
+                status,
+                ...(error === undefined ? {} : { error }),
+            };
+        });
+        const recentDeliveries = [...added, ...(runtime.stored.recentDeliveries ?? [])].slice(0, MAX_RECENT_DELIVERIES);
+        runtime.stored = { ...runtime.stored, recentDeliveries };
     }
     /**
      * Queue outgoing work behind what the binding already has queued. A failure
@@ -1106,5 +1174,28 @@ export class ImRobot {
         catch (error) {
             this.host.logger.warn(`im-robot: an im-robot/status listener failed: ${String(error)}`);
         }
+    }
+}
+/** Short single-line label for an outbox entry: the file name, or a bounded text excerpt. */
+function entryLabel(entry) {
+    if (entry.file !== undefined)
+        return basename(entry.file);
+    const clean = entry.text.replace(/\s+/gu, ' ').trim();
+    const chars = [...clean];
+    return chars.length > DELIVERY_LABEL_CHARS ? `${chars.slice(0, DELIVERY_LABEL_CHARS).join('')}…` : clean;
+}
+/** Content fingerprint for an outbound file, used to detect duplicate automatic resends across restarts. */
+function fileFingerprint(path) {
+    try {
+        const stats = statSync(path);
+        if (!stats.isFile())
+            return undefined;
+        if (stats.size <= MAX_FINGERPRINT_BYTES) {
+            return `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;
+        }
+        return `meta:${stats.size}:${Math.trunc(stats.mtimeMs)}`;
+    }
+    catch {
+        return undefined;
     }
 }

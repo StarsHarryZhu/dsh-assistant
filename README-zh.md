@@ -101,8 +101,8 @@ dsh plugin --profile desktop add @starsharryzhu/dsh-assistant
 
 助理自己带着两个插件的副本，这两个插件也有独立的版本：
 
-- `@starsharryzhu/complete-subagent` 1.0.2 提供 `delegate` 等派活工具、员工模型选择和写权限申请。
-- `@starsharryzhu/im-robot` 1.0.3：微信接入。
+- `@starsharryzhu/complete-subagent` 1.0.3 提供 `delegate` 等派活工具、员工模型选择和写权限申请。
+- `@starsharryzhu/im-robot` 1.0.5：微信接入。
 
 在插件页打开助理，「包含的组件」里能看到这两个，也能单独关掉：关掉「完全子代理」，助理就不能派活；关掉「IM 机器人」，就不能收发微信。
 

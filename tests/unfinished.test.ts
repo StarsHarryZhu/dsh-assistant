@@ -160,6 +160,8 @@ describe('the note after a start', () => {
     const text = startLines({ own: false, workers: [{ id: 'w1', nested: [{ id: 'h1', since: START }] }] }, 'Asia/Shanghai', '[silent]').join('\n')
     expect(text).toContain('w1, was waiting for the workers it started; the workers it started, h1, were cut off too, and it must wake them itself')
     expect(text).toContain('only when the message cannot reach it, `delegate` the task again')
+    expect(text).toContain('kept in the host\'s WeChat outbox and sent automatically across restarts')
+    expect(text).toContain('never resend files or replies just because an earlier turn had no delivery receipt')
     expect(text).not.toMatch(/\p{Script=Han}/u)
     expect(text.trim().endsWith('reply with exactly [silent].')).toBe(true)
   })

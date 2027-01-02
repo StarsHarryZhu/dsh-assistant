@@ -12,7 +12,9 @@ import type { BeatNote, WakeRequest } from './heartbeat.ts';
 import type { WorkState } from './records/tasks.ts';
 import type { PeakWindow } from '../shared/peak.ts';
 import type { StandardWorkspace } from './takeover.ts';
-import type { AgentLike, HostNoteLike, SessionControllerLike, SessionLike, SettingsLike } from './types.ts';
+import type { DuplicateFile } from './outbound.ts';
+import type { AgentLike, HostNoteLike, ImDeliveryStatus, SessionControllerLike, SessionLike, SettingsLike } from './types.ts';
+export type { DuplicateFile } from './outbound.ts';
 export type SharedSettings = ModelPreferences;
 /**
  * Wrap a host event listener so a failure in it stays in this plugin. Many of
@@ -71,6 +73,11 @@ export type RouteOutcome =
 /** No chat app is connected and switched on. */
  | {
     readonly status: 'unavailable';
+}
+/** Automatic (non-user) turn attempted to resend file(s) already sent or still queued. */
+ | {
+    readonly status: 'duplicate-files';
+    readonly duplicates: readonly DuplicateFile[];
 };
 /** The service. */
 export interface AssistantService {
@@ -84,6 +91,8 @@ export interface AssistantService {
     zoneFor(session: SessionLike | undefined): string;
     /** A binding accepts queued replies offline. Only a live connection warrants a second model step. */
     chatConnected(person: Person, requireOnline?: boolean): boolean;
+    /** Outbox and recent delivery state of the assistant's chat app, when connected and available. */
+    chatDelivery(person: Person): ImDeliveryStatus | undefined;
     /**
      * Route the running turn's final reply: to the chat app as well (at the end
      * of quiet hours, unless this turn may reach them inside them), followed by

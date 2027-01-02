@@ -7,14 +7,32 @@
  * @module dsh-assisstant/host/outbound
  */
 
-import { realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import type { ImDeliveryStatus } from './types.ts'
 
 /** Largest file sent: im-robot's limit. */
 export const MAX_OUTBOUND_FILE_BYTES = 100 * 1024 * 1024
 
 /** Most files one reply carries. */
 export const MAX_OUTBOUND_FILES = 9
+
+/** How long an already-sent identical file stays blocked on automatic (non-user) turns. */
+export const DUPLICATE_FILE_WINDOW_MS = 6 * 60 * 60_000
+
+/** Largest file hashed in full for duplicate detection; larger files fall back to size + mtime. */
+const MAX_FINGERPRINT_BYTES = 20 * 1024 * 1024
+
+/** One requested file that was already sent or is still queued in the WeChat outbox. */
+export interface DuplicateFile {
+  /** Real absolute path of the requested file. */
+  readonly path: string
+  /** Current state of the existing delivery. */
+  readonly state: 'sent' | 'queued' | 'held' | 'awaiting-message'
+  /** When it was sent, when a held item is scheduled to go, or when it entered the outbox. */
+  readonly at: number
+}
 
 /** The checked files, as absolute paths, or why none goes. */
 export type OutboundFiles =
@@ -70,4 +88,63 @@ export function outboundFiles(root: string, files: readonly string[], others: re
 export function workspaceName(root: string, path: string): string {
   const realRoot = realOf(root) ?? root
   return path.startsWith(`${realRoot}${sep}`) ? relative(realRoot, path) : path
+}
+
+/** Content fingerprint matching im-robot's format (`sha256:<hex>` up to 20 MB, else `meta:<size>:<mtime>`). */
+export function fileFingerprint(path: string): string | undefined {
+  try {
+    const stats = statSync(path)
+    if (!stats.isFile()) return undefined
+    if (stats.size <= MAX_FINGERPRINT_BYTES) {
+      return `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`
+    }
+    return `meta:${stats.size}:${Math.trunc(stats.mtimeMs)}`
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a queued or recent delivery entry represents the same file as `realPath` / `hash`. */
+function matchesFile(
+  entry: { readonly kind: 'text' | 'file'; readonly file?: string; readonly fileHash?: string },
+  realPath: string,
+  hash: string | undefined,
+): boolean {
+  if (entry.kind !== 'file') return false
+  if (hash !== undefined && entry.fileHash !== undefined) return entry.fileHash === hash
+  return entry.file === realPath
+}
+
+/**
+ * Find requested files that are already queued in WeChat's outbox or were
+ * recently sent with identical content. Used to guard automatic (non-user)
+ * turns against duplicate resends while still allowing retries after failures
+ * and modified files with a new hash.
+ */
+export function findDuplicateFiles(
+  paths: readonly string[],
+  delivery: ImDeliveryStatus | undefined,
+  now = Date.now(),
+): DuplicateFile[] {
+  if (delivery === undefined || paths.length === 0) return []
+  const duplicates: DuplicateFile[] = []
+  for (const path of paths) {
+    const hash = fileFingerprint(path)
+    const queued = delivery.queued.find(entry => entry.kind === 'file' && (entry.file === path || matchesFile(entry, path, hash)))
+    if (queued !== undefined) {
+      if (delivery.awaitingMessage) {
+        duplicates.push({ path, state: 'awaiting-message', at: queued.createdAt })
+      } else if (queued.notBefore !== undefined && queued.notBefore > now) {
+        duplicates.push({ path, state: 'held', at: queued.notBefore })
+      } else {
+        duplicates.push({ path, state: 'queued', at: queued.createdAt })
+      }
+      continue
+    }
+    const latest = delivery.recent.find(entry => matchesFile(entry, path, hash))
+    if (latest !== undefined && latest.status === 'sent' && now - latest.at <= DUPLICATE_FILE_WINDOW_MS) {
+      duplicates.push({ path, state: 'sent', at: latest.at })
+    }
+  }
+  return duplicates
 }

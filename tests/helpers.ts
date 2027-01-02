@@ -167,6 +167,7 @@ export function fakeService(overrides: Partial<SharedSettings> = {}, people: Per
     replies,
     zoneFor: () => 'America/New_York',
     chatConnected: () => false,
+    chatDelivery: () => undefined,
     routeChat: () => ({ status: 'unavailable' }),
     turnFromUser: id => replies.current(id)?.fromUser === true,
     workState: () => undefined,

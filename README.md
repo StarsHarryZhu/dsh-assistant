@@ -101,8 +101,8 @@ The schedule used to be the Markdown file `ddl.md`. At the first start after the
 
 The assistant carries its own copies of two plugins that also exist on their own:
 
-- `@starsharryzhu/complete-subagent` 1.0.2 provides delegation tools, worker model selection and write-access requests.
-- `@starsharryzhu/im-robot` 1.0.3 — the WeChat bridge.
+- `@starsharryzhu/complete-subagent` 1.0.3 provides delegation tools, worker model selection and write-access requests.
+- `@starsharryzhu/im-robot` 1.0.5 — the WeChat bridge.
 
 Both are listed among the assistant's components on the Plugins page, where each can be switched off: without Complete Subagent the assistant cannot delegate, and without IM Robot it cannot use WeChat.
 

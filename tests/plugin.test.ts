@@ -1,7 +1,7 @@
 import { reminderNote } from '../src/host/reminder-reply.ts'
 import { parseSchedule, writeSchedule } from '../src/shared/schedule-store.ts'
 import { exportWorkspace } from '../src/host/workspace-zip.ts'
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ import * as subagentsRow from '../src/complete-subagent.ts'
 import * as wechatRow from '../src/im-robot.ts'
 import { REASONS } from '../src/host/wechat-link.ts'
 import type { AssistantService } from '../src/host/service.ts'
-import type { ImLoginState, HostNoteLike } from '../src/host/types.ts'
+import type { ImDeliveryStatus, ImLoginState, HostNoteLike } from '../src/host/types.ts'
 import type { OwnWechatOptions } from '../src/host/own-wechat.ts'
 import { apply as applyPolicy, channelText } from '../src/policy.ts'
 import { FakeContext, FakeTools, fakeAgent, fakeSession, own as ownPath } from './helpers.ts'
@@ -53,6 +53,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   const scheduleCalls: string[] = []
   const childModels: unknown[] = []
   let loginStates: ImLoginState[] = []
+  let deliveryState: ImDeliveryStatus = { queued: [], recent: [], awaitingMessage: false }
   const titles = new Map<string, { title: string; source: { kind: string } }>()
   const renames: string[] = []
   let ctx: FakeContext
@@ -79,6 +80,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
         },
       reconnect: async () => ({ bound: true }),
       diagnose: async () => ({ ok: true, checks: [] }),
+      delivery: () => deliveryState,
     }
   }
   const services = {
@@ -136,7 +138,7 @@ function setup(initial: Record<string, unknown> = {}, host: { registry?: Registr
   if (host.rows !== false) for (const plugin of [subagentsRow, wechatRow]) row(plugin)
   const settle = () => new Promise(resolve => setTimeout(resolve, 10))
   const update = (patch: Record<string, unknown>) => services.settings.mutate('dsh-assisstant', Object.entries(patch).map(([key, value]) => ({ path: [key], value })))
-  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states } }
+  return { ctx, store, registry, agents, created, prompts, robotCalls, scheduleCalls, childModels, titles, renames, service, settle, update, root, row, starts, setLogin: (states: ImLoginState[]) => { loginStates = states }, setDelivery: (state: ImDeliveryStatus) => { deliveryState = state } }
 }
 
 describe('a due reminder', () => {
@@ -606,6 +608,53 @@ describe('the settings row', () => {
     store.wechatState = {}
     expect(service.chatConnected(person)).toBe(false)
     expect(service.routeChat(person, 's-mom', true)).toEqual({ status: 'unavailable' })
+  })
+
+  it('blocks duplicate file resends on automatic turns while allowing user-initiated resends and modified files', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'dsa-dup-route-'))
+    const img = join(cwd, 'week.png')
+    writeFileSync(img, 'png-v1')
+    const realImg = realpathSync(img)
+    const { createHash } = await import('node:crypto')
+    const hashV1 = `sha256:${createHash('sha256').update('png-v1').digest('hex')}`
+
+    const registry = new Registry()
+    const { ctx, service, robotCalls, settle, setDelivery } = setup({
+      people: [{ id: 'mom', name: '妈妈', cwd, sessionId: 's-mom', settings: { quietStart: '', quietEnd: '' } }],
+      wechatState: { mom: { status: 'bound', updatedAt: 1 } },
+    }, { registry })
+    await settle()
+    registry.presets.set('s-mom', 'dsh-assisstant')
+    const person = service.people()[0]!
+
+    const sentAt = Date.now() - 30_000
+    setDelivery({
+      queued: [],
+      recent: [{ kind: 'file', label: 'week.png', file: realImg, fileHash: hashV1, at: sentAt, status: 'sent' }],
+      awaitingMessage: false,
+    })
+    expect(service.chatDelivery(person)?.recent).toHaveLength(1)
+
+    // Automatic (non-user) turn: blocked without calling robot.route.
+    ctx.emit('session/event', fakeSession('s-mom'), { type: 'turn/start' })
+    const beforeCalls = robotCalls.length
+    expect(service.routeChat(person, 's-mom', true, [realImg])).toEqual({
+      status: 'duplicate-files',
+      duplicates: [{ path: realImg, state: 'sent', at: sentAt }],
+    })
+    expect(robotCalls.length).toBe(beforeCalls)
+
+    // If the file changes on disk (new hash), automatic turn is allowed.
+    writeFileSync(img, 'png-v2')
+    expect(service.routeChat(person, 's-mom', true, [realImg])).toEqual({ status: 'routed' })
+
+    // User-initiated turn: even the identical hash is allowed when the user asks again.
+    writeFileSync(img, 'png-v1')
+    ctx.emit('session/event', fakeSession('s-mom'), { type: 'turn/end' })
+    ctx.emit('session/event', fakeSession('s-mom'), { type: 'turn/start' })
+    ctx.emit('session/event', fakeSession('s-mom'), { type: 'user/message', data: { source: { kind: 'user' } } })
+    expect(service.turnFromUser('s-mom')).toBe(true)
+    expect(service.routeChat(person, 's-mom', true, [realImg])).toEqual({ status: 'routed' })
   })
 
   it('removes what earlier versions left among the host\'s automation tasks', async () => {

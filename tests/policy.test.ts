@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DELEGATION_TOOLS } from '../src/host/own-subagents.ts'
-import { DENIED_TOOLS, NO_DELEGATION, PERSONA_SECTION, SECTION, apply, balanceText, channelText, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
+import { DENIED_TOOLS, NO_DELEGATION, PERSONA_SECTION, SECTION, apply, balanceText, channelText, deliveryContext, heartbeatContext, permissionText, settleSections } from '../src/policy.ts'
 import { DEFAULT_PERSONA, PERSONAS, personaOf } from '../src/shared/personas.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { apply as applyCompactor, due } from '../src/compactor.ts'
@@ -325,6 +325,39 @@ describe('the assistant policy', () => {
     expect(channel()).not.toContain('goes back there by itself')
     claim({ kind: 'user' })
     expect(channel()).toContain('without WeChat markers')
+  })
+
+  it('surfaces WeChat outbox and recent delivery receipts in channelText', () => {
+    const { service } = mount('assistant')
+    service.chatConnected = () => true
+    expect(deliveryContext(undefined, 'Asia/Shanghai')).toBe('')
+    expect(deliveryContext({ queued: [], recent: [], awaitingMessage: false }, 'Asia/Shanghai')).toBe('')
+
+    const sentAt = Date.parse('2027-01-02T11:42:00+08:00')
+    const heldUntil = Date.parse('2027-01-03T08:00:00+08:00')
+    service.chatDelivery = () => ({
+      queued: [
+        { kind: 'file', label: '日程-2027-01-02.png', file: '/w/week.png', createdAt: sentAt, notBefore: heldUntil, failures: 0 },
+      ],
+      recent: [
+        { kind: 'file', label: '日程-2027-01-02.png', file: '/w/week.png', at: sentAt, status: 'sent' },
+        { kind: 'text', label: '这是这周的日程表。', at: sentAt, status: 'sent' },
+        { kind: 'file', label: 'old.pdf', file: '/w/old.pdf', at: sentAt - 60_000, status: 'failed', error: 'file is gone' },
+      ],
+      awaitingMessage: false,
+    })
+    const text = channelText(service, 'r1', 'Asia/Shanghai')
+    expect(text).toContain('WeChat outbox: 1 queued (file 日程-2027-01-02.png (held until 01/03 08:00)).')
+    expect(text).toContain('do not resend them')
+    expect(text).toContain('Recent WeChat deliveries: 01/02 11:42 sent file 日程-2027-01-02.png; 01/02 11:42 sent text "这是这周的日程表。"; 01/02 11:41 FAILED (file is gone) file old.pdf.')
+
+    const waiting = deliveryContext({
+      queued: [{ kind: 'file', label: '日程-2027-01-02.png', createdAt: sentAt, failures: 0 }],
+      recent: [],
+      awaitingMessage: true,
+    }, 'Asia/Shanghai')
+    expect(waiting).toContain('waiting for user reply')
+    expect(waiting).toContain('reopen the reply window; do not resend')
   })
 
   it('falls back to the proposed step inputs before the host refreshes the runtime context', async () => {

@@ -71,6 +71,53 @@ export interface BindingStatus {
     lastOutboundAt?: number;
     windowClosesAt?: number;
 }
+/** One outgoing item still waiting in a binding's outbox. */
+export interface QueuedDelivery {
+    kind: 'text' | 'file';
+    /** File name for a file, or a short single-line excerpt for text. */
+    label: string;
+    /** Absolute path of the file when `kind === 'file'`. */
+    file?: string;
+    /** Content fingerprint (`sha256:...` or `meta:...`) when `kind === 'file'` and readable. */
+    fileHash?: string;
+    /** When the item entered the outbox, epoch milliseconds. */
+    createdAt: number;
+    /** Held until this moment (e.g. quiet hours), epoch milliseconds. */
+    notBefore?: number;
+    /** Failed send attempts so far. */
+    failures: number;
+}
+/** One finished outgoing item (sent or dropped), persisted across restarts. */
+export interface DeliveryRecord {
+    kind: 'text' | 'file';
+    /** File name for a file, or a short single-line excerpt for text. */
+    label: string;
+    /** Absolute path of the file when `kind === 'file'`. */
+    file?: string;
+    /** Content fingerprint (`sha256:...` or `meta:...`) when `kind === 'file'` and readable. */
+    fileHash?: string;
+    /** When delivery finished (sent or dropped), epoch milliseconds. */
+    at: number;
+    status: 'sent' | 'failed';
+    /** Why it was dropped, when `status === 'failed'`. */
+    error?: string;
+}
+/** Outbox and recent delivery state of one binding, for prompt context or inspection. */
+export interface DeliveryStatus {
+    /** Items still waiting to be sent, oldest first. */
+    queued: QueuedDelivery[];
+    /** Recent completed or dropped items, newest first (bounded). */
+    recent: DeliveryRecord[];
+    /** True while the outbox waits for the account's next message (no reply context or reply window closed). */
+    awaitingMessage: boolean;
+    /** Latest unresolved outbox error in plain Chinese, if any. */
+    lastError?: string;
+    /** Latest raw send failure recorded on disk, if any. */
+    lastFailure?: {
+        at: number;
+        error: string;
+    };
+}
 /** One line of a {@link Diagnosis}, in plain Chinese. */
 export interface DiagnosisCheck {
     label: string;
@@ -147,6 +194,8 @@ export interface ImRobotService {
     reconnect(bindingId: string): Promise<BindingStatus>;
     /** Check the binding without changing it; only a fully passing check clears `lastError`. */
     diagnose(bindingId: string): Promise<Diagnosis>;
+    /** Current outbox and recent finished deliveries of one binding, persisted across restarts. */
+    delivery?(bindingId: string): DeliveryStatus;
     /**
      * Detach bindings pointing at permanently deleted sessions: stop polling and
      * clear `sessionId` and pending outboxes while keeping login credentials intact.

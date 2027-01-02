@@ -44,5 +44,6 @@ All source of the package. The entry modules at this level are the plugins the b
 - Done (2026-12-03, user request): each sub-plugin has a row of its own again, over the same copies; the policy tells the conversation when background work is off.
 - Done (2026-12-29): removed permission pinning from `policy.ts` (now reads live `sandboxPolicy`, failing closed to `read-only` if unavailable) and wired `host/chat-fallback.ts` from `index.ts` for per-assistant balance-exhaustion fallback.
 - Done (2027-01-02): handled `workspace/session-deleted` in `index.ts` (detaching WeChat, clearing runtime state, and letting reconcile recreate the conversation) and hardened `ctx.inject` callbacks to read from the callback scope; exempted preset-local `ownTools` (`registerOwn`, including `schedule_image`) from the assistant dispatch guard in `policy.ts`.
+- Done (2027-01-02): wired `chatDelivery` and automatic-turn duplicate file blocking in `index.ts` (`routeChat`), and surfaced WeChat outbox and recent delivery receipts in `channelText` (`policy.ts`, `deliveryContext`).
 - Open: nothing here beyond the root file's list.
 - Goal later: nothing planned.

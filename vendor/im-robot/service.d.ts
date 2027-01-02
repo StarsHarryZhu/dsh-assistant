@@ -49,7 +49,7 @@
 import type { ChannelAdapter } from './channels/adapter.ts';
 import type { BindingStore } from './store.ts';
 import type { TurnRoute } from './turns.ts';
-import type { AgentPresetsLike, AttachmentsLike, BindingOptions, BindingStatus, Channel, CommandsLike, CredentialsLike, Diagnosis, FileUploadsLike, ImRobotOptions, ImRobotService, LoggerLike, LoginState, SessionControllerLike, SessionEventLike } from './types.ts';
+import type { AgentPresetsLike, AttachmentsLike, BindingOptions, BindingStatus, Channel, CommandsLike, CredentialsLike, DeliveryStatus, Diagnosis, FileUploadsLike, ImRobotOptions, ImRobotService, LoggerLike, LoginState, SessionControllerLike, SessionEventLike } from './types.ts';
 /** Default longest reply segment, in characters: one short chat message. */
 export declare const DEFAULT_REPLY_MAX_CHARS = 100;
 /** An outbox entry older than this is dropped instead of sent. */
@@ -124,6 +124,7 @@ export declare class ImRobot implements ImRobotService {
     detachSessions(sessionIds: readonly string[]): string[];
     unbind(bindingId: string): Promise<void>;
     status(bindingId: string): BindingStatus;
+    delivery(bindingId: string): DeliveryStatus;
     setBindingOptions(bindingId: string, options: BindingOptions): BindingStatus;
     send(bindingId: string, text: string, options?: {
         notBefore?: number;
@@ -211,6 +212,8 @@ export declare class ImRobot implements ImRobotService {
     private refusedUntilMessage;
     /** Keep the latest failed send in the state file, so it can be read after a restart. */
     private noteFailure;
+    /** Prepend completed or dropped outbox entries to the binding's bounded delivery history (persisted by the following write). */
+    private recordDeliveries;
     /**
      * Queue outgoing work behind what the binding already has queued. A failure
      * that escapes is logged: it must neither block later messages nor reach

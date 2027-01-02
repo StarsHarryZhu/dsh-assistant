@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const VENDOR = join(import.meta.dirname, '..', 'vendor')
-const COPIES = { 'complete-subagent': '1.0.3', 'im-robot': '1.0.4' }
+const COPIES = { 'complete-subagent': '1.0.3', 'im-robot': '1.0.5' }
 
 /** Every file below a folder, relative to it. */
 function files(folder: string): string[] {

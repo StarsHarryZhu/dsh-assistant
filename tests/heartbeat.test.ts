@@ -411,6 +411,7 @@ describe('the heartbeat itself', () => {
     const text = heartbeatText({ now: at('2026-11-05T21:30'), zone: ZONE, nextBeat: at('2026-11-06T08:00'), wakes: [], chat: false, inQuiet: false })
     expect(text).toContain('Local time 2026-11-05 周四 21:30 (Asia/Shanghai)')
     expect(text).toContain('Next heartbeat around 11/06 周五 08:00')
+    expect(text).toContain('Do not resend replies or files that were already routed with `im_route`')
   })
 })
 

@@ -76,7 +76,7 @@ describe('the bundle patch', () => {
 describe('the manifest', () => {
   it('pins the identity, the engine range, and the entries', () => {
     expect(manifest.name).toBe('@starsharryzhu/dsh-assistant')
-    expect(manifest.version).toBe('1.0.5')
+    expect(manifest.version).toBe('1.0.6')
     expect(manifest.license).toBe('SEE LICENSE IN LICENSE')
     expect(manifest.engines.node).toBe('^24.22.3 || >=26.13.1')
     // Start at alpha.2 and stop before 0.4.2 stable.

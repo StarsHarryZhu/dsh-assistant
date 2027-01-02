@@ -43,6 +43,7 @@ import { pruneOldFiles, wechatFolder } from './host/inbox.ts'
 import { processZone, readProfileZone } from './shared/time.ts'
 import { Heartbeat, clearAutomationTasks } from './host/heartbeat.ts'
 import { greetingText, introductionText, mergePeople, needingSessions, removedPeople } from './host/people.ts'
+import { findDuplicateFiles } from './host/outbound.ts'
 import { quietSpanAt } from './host/quiet.ts'
 import { ASSISTANT_FOLDER, PROFILE_FILE, TASKS_FILE, TEMP_FOLDER } from './shared/files.ts'
 import { TEMP_DAYS } from './host/week-image.ts'
@@ -251,6 +252,7 @@ export function apply(ctx: Context, config: Config): void {
     const status = robot.status(person.id)
     return status.bound && status.enabled && status.connected && status.sessionId === person.sessionId
   }
+  const chatDelivery = (person: Person) => (chatConnected(person) && robot?.delivery !== undefined ? robot.delivery(person.id) : undefined)
 
   // Everyone uses the same account. Share an in-flight request without advancing
   // another assistant's polling deadline or overwriting its last reminder.
@@ -275,6 +277,7 @@ export function apply(ctx: Context, config: Config): void {
     replies,
     zoneFor: session => zoneOfFolder(session === undefined ? undefined : service.personForSession(session.id)?.cwd ?? session.header.cwd),
     chatConnected,
+    chatDelivery,
     routeChat: (person, sessionId, send, selected) => {
       if (!chatConnected(person) || robot === undefined) return { status: 'unavailable' }
       if (!send) {
@@ -284,8 +287,13 @@ export function apply(ctx: Context, config: Config): void {
         return { status: 'kept' }
       }
       const files = selected ?? turnFiles.get(sessionId) ?? []
-      const quiet = quietSpanAt(assistantSettings(person), Date.now(), zoneOfFolder(person.cwd))
+      const now = Date.now()
       const turn = replies.current(sessionId)
+      if (files.length > 0 && !turn?.fromUser) {
+        const duplicates = findDuplicateFiles(files, chatDelivery(person), now)
+        if (duplicates.length > 0) return { status: 'duplicate-files', duplicates }
+      }
+      const quiet = quietSpanAt(assistantSettings(person), now, zoneOfFolder(person.cwd))
       const held = quiet !== undefined && !turn?.fromUser && !turn?.throughQuiet
       const route = { chat: true, ...(held ? { notBefore: quiet.end } : {}), ...(files.length === 0 ? {} : { files }) }
       if (!robot.route(person.id, route)) {

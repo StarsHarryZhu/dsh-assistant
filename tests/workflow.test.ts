@@ -359,4 +359,10 @@ describe('0.4.1-alpha.2 assistant and worker guidance', () => {
     expect(worker).toContain('never call `ask_user_question`')
     expect(worker).toContain('host `schedule_*` automation tasks')
   })
+
+  it('teaches the assistant to trust the WeChat outbox across restarts and never schedule wakeups or resend files on auto wakeups', () => {
+    expect(assistant).toContain('never use `wake_after` or `heartbeat_note` to check whether a WeChat message or file went out')
+    expect(assistant).toContain('check the WeChat delivery status in the channel context; never resend files or replies from a completed turn on an automatic wake-up')
+    expect(assistant).toContain('Replies and files you already routed with `im_route` in a completed turn are handled by the host\'s WeChat outbox across restarts')
+  })
 })

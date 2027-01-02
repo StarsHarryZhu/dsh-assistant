@@ -196,10 +196,16 @@ export interface WorkspaceRegistryLike {
 }
 
 /** What the assistant's own im-robot (`own-wechat.ts`) reports and takes; its types come from the vendored copy. */
-export type { BindingStatus as ImBindingStatus, LoginState as ImLoginState } from '../../vendor/im-robot/types.js'
+export type {
+  BindingStatus as ImBindingStatus,
+  DeliveryRecord as ImDeliveryRecord,
+  DeliveryStatus as ImDeliveryStatus,
+  LoginState as ImLoginState,
+  QueuedDelivery as ImQueuedDelivery,
+} from '../../vendor/im-robot/types.js'
 
 /** The calls this package makes to its own im-robot. */
-export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose' | 'detachSessions'>
+export type ImRobotLike = Pick<ImRobotService, 'login' | 'bind' | 'unbind' | 'status' | 'setBindingOptions' | 'send' | 'route' | 'reconnect' | 'diagnose' | 'delivery' | 'detachSessions'>
 
 /** A stored automation task (`ScheduleRecord` of `@deepseek-ai/dsh-schedule`). */
 export interface ReminderRecordLike {

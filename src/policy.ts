@@ -63,6 +63,7 @@ import type {
   AgentsLike,
   AssemblyLike,
   CommandsLike,
+  ImDeliveryStatus,
   PresentationLike,
   SandboxPolicyLike,
   SessionLike,
@@ -193,8 +194,61 @@ export function permissionText(mode: SandboxMode): string {
   return ''
 }
 
+/** Most queued or recent WeChat deliveries surfaced in the channel context. */
+const DELIVERY_CONTEXT_LIMIT = 5
+
+/** @returns "MM/DD HH:MM" in the user's zone, stable across minutes. */
+function deliveryStamp(ms: number, zone: string): string {
+  const at = local(ms, zone)
+  return `${at.short} ${at.time}`
+}
+
+/** @returns compact description of one outbound WeChat item. */
+function deliveryItem(item: { readonly kind: 'text' | 'file'; readonly label: string }): string {
+  return item.kind === 'file' ? `file ${item.label}` : `text "${item.label}"`
+}
+
+/** @returns 1-2 factual lines of WeChat outbox and recent delivery state, or empty when nothing has been queued or sent. */
+export function deliveryContext(delivery: ImDeliveryStatus | undefined, zone: string): string {
+  if (delivery === undefined) return ''
+  const queued = delivery.queued
+  const recent = delivery.recent.slice(0, DELIVERY_CONTEXT_LIMIT)
+  if (queued.length === 0 && recent.length === 0 && !delivery.awaitingMessage && delivery.lastError === undefined) return ''
+  const lines: string[] = []
+  if (queued.length === 0) {
+    lines.push(delivery.lastError === undefined
+      ? 'WeChat outbox: empty.'
+      : `WeChat outbox: empty (latest send note: ${delivery.lastError}).`)
+  } else {
+    const shown = queued.slice(0, DELIVERY_CONTEXT_LIMIT).map((item) => {
+      const detail = delivery.awaitingMessage
+        ? 'waiting for user reply'
+        : item.notBefore !== undefined
+          ? `held until ${deliveryStamp(item.notBefore, zone)}`
+          : item.failures > 0
+            ? `retrying, ${item.failures} failed`
+            : 'sending'
+      return `${deliveryItem(item)} (${detail})`
+    })
+    const extra = queued.length > DELIVERY_CONTEXT_LIMIT ? `; +${queued.length - DELIVERY_CONTEXT_LIMIT} more` : ''
+    const suffix = delivery.awaitingMessage
+      ? ' Waiting for the user\'s next WeChat message to reopen the reply window; do not resend.'
+      : ' The host uploads and retries queued items automatically (including after restarts); do not resend them.'
+    lines.push(`WeChat outbox: ${queued.length} queued (${shown.join('; ')}${extra}).${suffix}`)
+  }
+  if (recent.length > 0) {
+    const entries = recent.map((item) => {
+      const stamp = deliveryStamp(item.at, zone)
+      const outcome = item.status === 'sent' ? 'sent' : `FAILED${item.error ? ` (${item.error})` : ''}`
+      return `${stamp} ${outcome} ${deliveryItem(item)}`
+    })
+    lines.push(`Recent WeChat deliveries: ${entries.join('; ')}.`)
+  }
+  return lines.join('\n')
+}
+
 /** @returns the chat app's rules while one is connected, by what this turn actually received; else an empty string. */
-export function channelText(service: AssistantService, sessionId: string): string {
+export function channelText(service: AssistantService, sessionId: string, zone = processZone()): string {
   const person = service.personForSession(sessionId)
   if (person === undefined || !service.chatConnected(person)) return ''
   const chars = assistantSettings(person).wechatReplyMaxChars
@@ -207,11 +261,14 @@ export function channelText(service: AssistantService, sessionId: string): strin
       : turn?.report
         ? 'This turn received a worker report, not a WeChat message. A previous WeChat request does NOT route this result. Before a final result, question or failure, choose im_route explicitly.'
         : 'No WeChat message entered this turn. A proactive reply stays in the app unless you route it.'
-  return [
+  const delivery = deliveryContext(service.chatDelivery(person), zone)
+  const blocks = [
     '# Chat app: WeChat', origin,
     'Use im_route with send true before writing anything they must see on WeChat, including a worker result, decision, failure or daily brief. Use send false for app only. Stay silent for internal updates. The app always shows the answer.',
     `Write brief, complete sentences in plain text without Markdown. Give only the result or the decision they need to make. WeChat messages split at sentence breaks at up to ${chars} characters. Use <keep> and </keep> only to keep a list or steps together (up to 2000 characters). These markers control splitting only and never send anything.`,
-  ].join('\n\n')
+  ]
+  if (delivery !== '') blocks.push(delivery)
+  return blocks.join('\n\n')
 }
 
 /** What the assistant must know while the own complete-subagent's row is off. */
@@ -514,7 +571,7 @@ export function apply(ctx: Context, config: Config): void {
     return scheduleView(parseSchedule(scheduleOf(agent)), today, zone)
   })
   context('balance', 108, agent => balanceText(service, agent?.session.id))
-  context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id)))
+  context('channel', 109, agent => (agent === undefined ? '' : channelText(service, agent.session.id, zoneOf(agent))))
   context('permission', 110, agent => permissionText(modeOf(agent)))
   context('takeover', 112, agent => takeoverText(takenOver(agent), modeOf(agent)))
   context('delegation', 114, () => (service.delegating() ? '' : NO_DELEGATION))

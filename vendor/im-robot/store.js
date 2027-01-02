@@ -21,6 +21,8 @@ export function isMediaDir(value) {
 }
 /** Smallest accepted `replyMaxChars`. */
 export const MIN_REPLY_MAX_CHARS = 10;
+/** Most recent finished deliveries kept per binding in its state file. */
+export const MAX_RECENT_DELIVERIES = 8;
 /** Whether a value is usable as a `replyMaxChars`. */
 export function isReplyMaxChars(value) {
     return Number.isInteger(value) && value >= MIN_REPLY_MAX_CHARS;
@@ -58,6 +60,7 @@ function isOutboxEntry(value) {
     const entry = value;
     return typeof entry.id === 'string' && typeof entry.text === 'string'
         && (entry.file === undefined || typeof entry.file === 'string')
+        && (entry.fileHash === undefined || typeof entry.fileHash === 'string')
         && (entry.context === undefined || typeof entry.context === 'string')
         && typeof entry.createdAt === 'number' && Number.isInteger(entry.failures) && entry.failures >= 0
         && (entry.notBefore === undefined || (typeof entry.notBefore === 'number' && Number.isFinite(entry.notBefore)));
@@ -83,14 +86,43 @@ function isStoredBinding(value) {
 function stamp(value) {
     return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
+/** Parse one persisted {@link DeliveryRecord}, returning undefined when malformed. */
+function parseDeliveryRecord(value) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+        return undefined;
+    const item = value;
+    const at = stamp(item.at);
+    if ((item.kind !== 'text' && item.kind !== 'file') || (item.status !== 'sent' && item.status !== 'failed'))
+        return undefined;
+    if (typeof item.label !== 'string' || at === undefined)
+        return undefined;
+    if (item.file !== undefined && typeof item.file !== 'string')
+        return undefined;
+    if (item.fileHash !== undefined && typeof item.fileHash !== 'string')
+        return undefined;
+    if (item.error !== undefined && typeof item.error !== 'string')
+        return undefined;
+    return {
+        kind: item.kind,
+        label: item.label,
+        ...(item.file === undefined ? {} : { file: item.file }),
+        ...(item.fileHash === undefined ? {} : { fileHash: item.fileHash }),
+        at,
+        status: item.status,
+        ...(item.error === undefined ? {} : { error: item.error }),
+    };
+}
 /** A stored binding with defaults for the fields older or hand-edited files lack or got wrong. */
 function normalize(parsed) {
-    const { outbox, options, lastInboundAt, lastOutboundAt, lastSendFailure, ...rest } = parsed;
+    const { outbox, options, lastInboundAt, lastOutboundAt, lastSendFailure, recentDeliveries, ...rest } = parsed;
     const given = (typeof options === 'object' && options !== null ? options : {});
     const inbound = stamp(lastInboundAt);
     const outbound = stamp(lastOutboundAt);
     const failure = (typeof lastSendFailure === 'object' && lastSendFailure !== null ? lastSendFailure : {});
     const failedAt = stamp(failure.at);
+    const recent = Array.isArray(recentDeliveries)
+        ? recentDeliveries.map(parseDeliveryRecord).filter((item) => item !== undefined).slice(0, MAX_RECENT_DELIVERIES)
+        : [];
     return {
         ...rest,
         outbox: Array.isArray(outbox) ? outbox : [],
@@ -104,6 +136,7 @@ function normalize(parsed) {
         ...(inbound === undefined ? {} : { lastInboundAt: inbound }),
         ...(outbound === undefined ? {} : { lastOutboundAt: outbound }),
         ...(failedAt === undefined || typeof failure.error !== 'string' ? {} : { lastSendFailure: { at: failedAt, error: failure.error } }),
+        ...(recent.length === 0 ? {} : { recentDeliveries: recent }),
     };
 }
 /** Reads and writes binding state files. */

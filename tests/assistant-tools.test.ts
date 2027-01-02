@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assistantTools } from '../src/host/assistant-tools.ts'
 import { copyFromInbox, inboxPath, copyName, pruneOldFiles } from '../src/host/inbox.ts'
-import { MAX_OUTBOUND_FILE_BYTES, outboundFiles, workspaceName } from '../src/host/outbound.ts'
+import { DUPLICATE_FILE_WINDOW_MS, MAX_OUTBOUND_FILE_BYTES, fileFingerprint, findDuplicateFiles, outboundFiles, workspaceName } from '../src/host/outbound.ts'
 import { parsePeakHours } from '../src/shared/peak.ts'
 import { recordToolTitle } from '../src/shared/record-tools.ts'
 import type { WakeRequest } from '../src/host/heartbeat.ts'
@@ -84,6 +84,8 @@ describe('im_route', () => {
     expect(result).toMatchObject({ ok: true, message: expect.stringContaining('report.pdf, .assistant/IM/WeChat/photo.jpg go after it') })
     expect(result.message).toContain('do not repeat their paths')
     expect(result.message).toContain('Upload starts only after this turn ends')
+    expect(result.message).toContain('queues, uploads, and retries it automatically')
+    expect(result.message).not.toContain('This is not delivery confirmation')
     const real = realpathSync(root)
     expect(routed).toEqual([{ send: true, files: [join(real, 'report.pdf'), join(real, '.assistant', 'IM', 'WeChat', 'photo.jpg')] }])
     await call('im_route', { send: true })
@@ -112,6 +114,29 @@ describe('im_route', () => {
     const { service, call } = setup({ id: 'mom', name: '阿福', cwd: root })
     service.routeChat = () => ({ status: 'unavailable' })
     expect((await call('im_route', { send: true, files: ['ok.pdf'] })).message).toContain('no file was sent')
+  })
+
+  it('explains blocked duplicate file sends on automatic turns with clear state and [silent] fallback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsa-dup-'))
+    writeFileSync(join(root, 'week.png'), 'png')
+    const real = realpathSync(join(root, 'week.png'))
+    const { service, call } = setup({ id: 'mom', name: '阿福', cwd: root })
+
+    service.routeChat = () => ({ status: 'duplicate-files', duplicates: [{ path: real, state: 'sent', at: Date.parse('2026-11-05T11:42:00+08:00') }] })
+    const sent = await call('im_route', { send: true, files: ['week.png'] })
+    expect(sent.ok).toBe(false)
+    expect(sent.message).toContain('week.png (already sent at 11/05 11:42)')
+    expect(sent.message).toContain('Nothing was routed')
+    expect(sent.message).toContain('[silent]')
+
+    service.routeChat = () => ({ status: 'duplicate-files', duplicates: [{ path: real, state: 'held', at: Date.parse('2026-11-06T08:00:00+08:00') }] })
+    expect((await call('im_route', { send: true, files: ['week.png'] })).message).toContain('held until 11/06 08:00')
+
+    service.routeChat = () => ({ status: 'duplicate-files', duplicates: [{ path: real, state: 'awaiting-message', at: NOW }] })
+    expect((await call('im_route', { send: true, files: ['week.png'] })).message).toContain('waiting for the user\'s next WeChat message')
+
+    service.routeChat = () => ({ status: 'duplicate-files', duplicates: [{ path: real, state: 'queued', at: Date.parse('2026-11-05T13:55:00+08:00') }] })
+    expect((await call('im_route', { send: true, files: ['week.png'] })).message).toContain('already queued since 11/05 13:55')
   })
 })
 
@@ -162,6 +187,59 @@ describe('outboundFiles', () => {
     writeFileSync(big, '')
     truncateSync(big, MAX_OUTBOUND_FILE_BYTES + 1)
     expect(outboundFiles(root, ['big.mp4'])).toMatchObject({ ok: false, message: expect.stringContaining('over 100 MB') })
+  })
+
+  it('detects queued and recently sent duplicate files by content hash while allowing modified files, failed retries, and expired entries', () => {
+    const fileA = realpathSync(join(root, 'a.png'))
+    const copyPath = join(root, 'copy.png')
+    writeFileSync(copyPath, 'png')
+    const fileCopy = realpathSync(copyPath)
+    const hashA = fileFingerprint(fileA)!
+    expect(hashA).toMatch(/^sha256:[0-9a-f]{64}$/u)
+
+    // Identical content recently sent is blocked even at a different path.
+    expect(findDuplicateFiles([fileCopy], {
+      queued: [],
+      recent: [{ kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, at: NOW - 60_000, status: 'sent' }],
+      awaitingMessage: false,
+    }, NOW)).toEqual([{ path: fileCopy, state: 'sent', at: NOW - 60_000 }])
+
+    // Once outside the dedup window, sending is allowed again.
+    expect(findDuplicateFiles([fileA], {
+      queued: [],
+      recent: [{ kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, at: NOW - DUPLICATE_FILE_WINDOW_MS - 1, status: 'sent' }],
+      awaitingMessage: false,
+    }, NOW)).toEqual([])
+
+    // If the latest delivery failed, retrying is allowed.
+    expect(findDuplicateFiles([fileA], {
+      queued: [],
+      recent: [
+        { kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, at: NOW - 10_000, status: 'failed', error: 'timeout' },
+        { kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, at: NOW - 60_000, status: 'sent' },
+      ],
+      awaitingMessage: false,
+    }, NOW)).toEqual([])
+
+    // Queued / held / awaiting-message entries are all caught.
+    expect(findDuplicateFiles([fileA], {
+      queued: [{ kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, createdAt: NOW - 5000, notBefore: NOW + 60_000, failures: 0 }],
+      recent: [],
+      awaitingMessage: false,
+    }, NOW)).toEqual([{ path: fileA, state: 'held', at: NOW + 60_000 }])
+    expect(findDuplicateFiles([fileA], {
+      queued: [{ kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, createdAt: NOW - 5000, failures: 0 }],
+      recent: [],
+      awaitingMessage: true,
+    }, NOW)).toEqual([{ path: fileA, state: 'awaiting-message', at: NOW - 5000 }])
+
+    // A modified file at the same path gets a new hash and is NOT blocked.
+    writeFileSync(fileA, 'updated-png-content')
+    expect(findDuplicateFiles([fileA], {
+      queued: [],
+      recent: [{ kind: 'file', label: 'a.png', file: fileA, fileHash: hashA, at: NOW - 60_000, status: 'sent' }],
+      awaitingMessage: false,
+    }, NOW)).toEqual([])
   })
 })
 

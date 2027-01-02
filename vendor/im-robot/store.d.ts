@@ -5,13 +5,15 @@
  * binding except its secret, which lives in `ctx.credentials`.
  * @module im-robot/store
  */
-import type { BindingOptions, Channel, SendMode } from './types.ts';
+import type { BindingOptions, Channel, DeliveryRecord, SendMode } from './types.ts';
 /** Send modes a stored binding may name. */
 export declare const SEND_MODES: readonly SendMode[];
 /** Whether a value is usable as a `mediaDir`. */
 export declare function isMediaDir(value: unknown): value is string;
 /** Smallest accepted `replyMaxChars`. */
 export declare const MIN_REPLY_MAX_CHARS = 10;
+/** Most recent finished deliveries kept per binding in its state file. */
+export declare const MAX_RECENT_DELIVERIES = 8;
 /** Whether a value is usable as a `replyMaxChars`. */
 export declare function isReplyMaxChars(value: unknown): value is number;
 /** A binding's options with every default filled in; an unset `replyMaxChars` follows the global value. */
@@ -28,6 +30,8 @@ export interface OutboxEntry {
     text: string;
     /** A file to send instead of text: its absolute path, read when it is sent. */
     file?: string;
+    /** Content fingerprint (`sha256:...` or `meta:...`) when `file` was queued. */
+    fileHash?: string;
     /** The reply context when the reply was made (WeChat: its `context_token`). */
     context?: string;
     /** When the reply was made, epoch milliseconds. */
@@ -62,6 +66,8 @@ export interface StoredBinding {
     lastOutboundAt?: number;
     /** The latest failed send: when, and what the platform said, for diagnosis. */
     lastSendFailure?: SendFailure;
+    /** Recent completed or dropped deliveries, newest first, persisted across restarts. */
+    recentDeliveries?: DeliveryRecord[];
 }
 /** One failed send as kept for diagnosis. */
 export interface SendFailure {
