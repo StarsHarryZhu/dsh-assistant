@@ -381,9 +381,15 @@ export function apply(ctx: Context, config: Config): void {
   const fence = createToolFence(host.tools, () => (service.delegating() ? DENIED_TOOLS[role] : [...DENIED_TOOLS[role], ...DELEGATION_TOOLS]))
   // Desktop 0.4.0 can attach tools such as cua_run_code directly to an agent.
   // Such registrations bypass inherited restrictions, but still pass the preset's dispatch guards.
+  // Tools registered by this preset itself (such as schedule_image under the schedule_* block) are never self-blocked.
+  const ownTools = new Set<string>()
+  const registerOwn = (tool: Parameters<ToolsLike['register']>[0]): void => {
+    ownTools.add((tool as { name: string }).name)
+    ctx.effect(() => host.tools.register(tool))
+  }
   if (role === 'assistant') {
     const blocked = blockMatcher(DENIED_TOOLS.assistant)
-    ctx.effect(() => host.tools.guard(({ name }) => blocked(name) ? `The assistant cannot use ${name}.` : undefined))
+    ctx.effect(() => host.tools.guard(({ name }) => !ownTools.has(name) && blocked(name) ? `The assistant cannot use ${name}.` : undefined))
   }
   const warn = (message: string): void => { ctx.logger.warn(message) }
   host.on('tools/change', guarded(warn, 'tool fence', () => { fence.refresh() }) as never)
@@ -472,14 +478,14 @@ export function apply(ctx: Context, config: Config): void {
     },
     settings: agent => service.settings(assistantSessionOf(agent)?.id),
     workState: worker => service.workState(worker),
-  })) ctx.effect(() => host.tools.register(tool))
+  })) registerOwn(tool)
 
   if (role === 'worker') {
     nestedWorkers()
     return
   }
 
-  for (const tool of assistantTools({ service, person: personOf, zone: zoneOf, canWrite: agent => modeOf(agent) !== 'read-only' })) ctx.effect(() => host.tools.register(tool))
+  for (const tool of assistantTools({ service, person: personOf, zone: zoneOf, canWrite: agent => modeOf(agent) !== 'read-only' })) registerOwn(tool)
 
   // ---- the standard workspaces this assistant took over: writable for its conversation, so it can start workers and approve writes there ----
   const writable = new WritableRoots(() => host.get('sandboxPolicy'), warn)
@@ -540,7 +546,7 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   // ---- the balance tool and /ddl ----
-  ctx.effect(() => host.tools.register(defineTool({
+  registerOwn(defineTool({
     name: 'balance_check',
     description: 'Check the RMB balance of the account the assistant runs on, and whether it is below the recharge reminder threshold.',
     parameters: {},
@@ -570,7 +576,7 @@ export function apply(ctx: Context, config: Config): void {
         ? { known: true, yuan: state.yuan, threshold, low: state.yuan < threshold }
         : { known: false, threshold, low: false }
     },
-  })))
+  }))
   const commands = host.get('commands')
   if (commands !== undefined) {
     ctx.effect(() => commands.register({

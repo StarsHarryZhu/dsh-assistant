@@ -78,14 +78,14 @@ describe('the assistant policy', () => {
     expect(DENIED_TOOLS.assistant).toContain('bash')
   })
 
-  it('checks agent-local tools before dispatch only in the assistant preset', () => {
+  it('checks agent-local tools before dispatch only in the assistant preset, never blocking its own scoped tools', () => {
     const { ctx, tools } = mount('assistant')
     const [check] = tools.guards
-    for (const name of ['cua_run_code', 'enter_worktree', 'terminal_send', 'session_send_message']) {
+    for (const name of ['cua_run_code', 'enter_worktree', 'terminal_send', 'session_send_message', 'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']) {
       expect(check({ name })).toContain(name)
     }
-    for (const name of ['delegate', 'send_message', 'compress', 'brand_new_plugin_tool']) {
-      expect(check({ name })).toBeUndefined()
+    for (const name of ['delegate', 'send_message', 'compress', 'brand_new_plugin_tool', 'schedule_image', ...tools.scoped.map(tool => tool.name)]) {
+      expect(check({ name }), name).toBeUndefined()
     }
     expect(mount('worker').tools.guards.size).toBe(0)
     ctx.dispose()
