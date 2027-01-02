@@ -14,10 +14,10 @@ All source of the package. The entry modules at this level are the plugins the b
 
 ## 3. Contents
 
-- `index.ts` — the settings row: settings, assistant list, `dshAssisstant` service, running the own complete-subagent and im-robot for as long as their rows are on, with the data taken over from earlier versions, the workers' model list, conversation titles, balance polling, WeChat link, watchdog, heartbeat, the ledger of running work, DeepSeek's peak hours, the user's time zone. The settings row also carries workspace ZIP requests and writes their results.
+- `index.ts` — the settings row: settings, assistant list, `dshAssisstant` service, running the own complete-subagent and im-robot for as long as their rows are on, with the data taken over from earlier versions, the workers' model list, conversation titles, balance polling, WeChat link, watchdog, heartbeat, the ledger of running work, DeepSeek's peak hours, the user's time zone, and `workspace/session-deleted` cleanup and recovery. The settings row also carries workspace ZIP requests and writes their results.
 - `complete-subagent.ts` — the own complete-subagent's row, which asks the settings row to run it.
 - `im-robot.ts` — the own im-robot's row, which asks the settings row to run it.
-- `policy.ts` — the policy for the assistant and worker presets: prompts, contexts, the clock in the user's zone, live DSH `sandboxPolicy` tracking (without overwriting native permissions), the own complete-subagent's tools, tool fence (each role's block list `DENIED_TOOLS`; every other global tool passes), the assistant's own tools, the off-peak context, balance tool, `/ddl`, and for workers keeping one waiting for its nested workers.
+- `policy.ts` — the policy for the assistant and worker presets: prompts, contexts, the clock in the user's zone, live DSH `sandboxPolicy` tracking (without overwriting native permissions), the own complete-subagent's tools, tool fence (each role's block list `DENIED_TOOLS` plus scoped dispatch guard with `ownTools` exemption so preset-local tools like `schedule_image` bypass prefix denials such as `schedule_*`; every other global tool passes), the assistant's own tools, the off-peak context, balance tool, `/ddl`, and for workers keeping one waiting for its nested workers.
 - `compactor.ts` — compacts an assistant conversation after a turn that reached the configured ratio.
 - `host` — host modules and the two prompts.
 - `shared` — identities, defaults, and data shapes shared by both halves.
@@ -43,5 +43,6 @@ All source of the package. The entry modules at this level are the plugins the b
 - Done (2026-12-03, user request): the settings row starts the assistant's own copies of both sub-plugins, the policy mounts the delegation tools in its preset, and the sub-plugin group is gone.
 - Done (2026-12-03, user request): each sub-plugin has a row of its own again, over the same copies; the policy tells the conversation when background work is off.
 - Done (2026-12-29): removed permission pinning from `policy.ts` (now reads live `sandboxPolicy`, failing closed to `read-only` if unavailable) and wired `host/chat-fallback.ts` from `index.ts` for per-assistant balance-exhaustion fallback.
+- Done (2027-01-02): handled `workspace/session-deleted` in `index.ts` (detaching WeChat, clearing runtime state, and letting reconcile recreate the conversation) and hardened `ctx.inject` callbacks to read from the callback scope; exempted preset-local `ownTools` (`registerOwn`, including `schedule_image`) from the assistant dispatch guard in `policy.ts`.
 - Open: nothing here beyond the root file's list.
 - Goal later: nothing planned.

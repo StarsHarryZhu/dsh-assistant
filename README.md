@@ -67,7 +67,7 @@ The ZIP comment preserves the assistant's name and how it addresses you. For an 
 
 Use a single, unencrypted ZIP with regular files and directories, under 4 GiB both packed and unpacked, with at most 65,534 entries. Stored and Deflate entries are supported. Symlinks, special files and ZIP64 archives are rejected. If a file and a directory share a path, resolve the conflict before importing. Exporting to a folder that already contains a ZIP of the same name leaves that ZIP intact.
 
-**Delete this assistant** in **Settings → Basics and workspaces** asks for confirmation. Deletion clears the WeChat inbox `IM/`, `profile.md`, `schedule.json`, `tasks.json`, the old task file and both schedule and task migration backups inside `.assistant/`. Export first to keep a copy.
+**Delete this assistant** in **Settings → Basics and workspaces** asks for confirmation. Deletion permanently removes the assistant conversation together with its worker subagents, side conversations, and scheduled tasks, and clears the WeChat inbox `IM/`, `profile.md`, `schedule.json`, `tasks.json`, the old task file and both schedule and task migration backups inside `.assistant/`. Export first to keep a copy.
 
 The hidden `.assistant/` folder keeps the persona, memos, lists, logs, project records and temporary files. Look for `assistant-readme.md` at the workspace root. A new assistant in the same workspace can use the retained records. Existing ZIP exports stay intact.
 
